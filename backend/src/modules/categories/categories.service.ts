@@ -28,7 +28,9 @@ export class CategoriesService {
   async createCategory(dto: CreateCategoryDto) {
     return this.prisma.category.create({
       data: {
+        code: dto.code?.trim() ?? null,
         name: dto.name.trim(),
+        note: dto.note?.trim() ?? null,
         sortOrder: dto.sortOrder ?? 0,
         isHidden: false,
       },
@@ -44,7 +46,9 @@ export class CategoriesService {
     return this.prisma.category.update({
       where: { id },
       data: {
+        ...(dto.code !== undefined ? { code: dto.code?.trim() } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.note !== undefined ? { note: dto.note?.trim() } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },

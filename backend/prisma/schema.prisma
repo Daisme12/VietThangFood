@@ -12,6 +12,7 @@ model User {
   username       String          @unique @db.VarChar(50)
   passwordHash   String          @map("password_hash") @db.VarChar(255)
   fullName       String          @map("full_name") @db.VarChar(100)
+  phone          String?         @db.VarChar(30)
   role           UserRole        @default(staff)
   isHidden       Boolean         @default(false) @map("is_hidden")
   createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(0)
@@ -27,8 +28,12 @@ model Supplier {
   id            Int            @id @default(autoincrement())
   code          String         @unique @db.VarChar(30)
   name          String         @db.VarChar(150)
+  contactName   String?        @map("contact_name") @db.VarChar(100)
   phone         String?        @db.VarChar(30)
+  email         String?        @db.VarChar(100)
+  taxCode       String?        @map("tax_code") @db.VarChar(30)
   address       String?        @db.VarChar(255)
+  note          String?        @db.VarChar(255)
   isHidden      Boolean        @default(false) @map("is_hidden")
   materials     Material[]
   purchaseItems PurchaseItem[]
@@ -45,6 +50,8 @@ model PurchaseItem {
   materialId    Int      @map("material_id")
   qty           Decimal  @db.Decimal(15, 3)
   unitPrice     Decimal  @map("unit_price") @db.Decimal(15, 2)
+  vatRate       Decimal  @default(0.00) @map("vat_rate") @db.Decimal(5, 2)
+  vatAmount     Decimal  @default(0.00) @map("vat_amount") @db.Decimal(15, 2)
   lineTotal     Decimal  @map("line_total") @db.Decimal(15, 2)
   note          String?  @db.VarChar(255)
   createdBy     Int      @map("created_by")
@@ -68,7 +75,9 @@ model Material {
   code           String          @unique @db.VarChar(30)
   name           String          @db.VarChar(150)
   unit           String          @db.VarChar(30)
+  unitPrice      Decimal         @default(0.00) @map("unit_price") @db.Decimal(15, 2)
   minStock       Decimal         @default(0.000) @map("min_stock") @db.Decimal(15, 3)
+  note           String?         @db.VarChar(255)
   isHidden       Boolean         @default(false) @map("is_hidden")
   supplier       Supplier?       @relation(fields: [supplierId], references: [id])
   purchaseItems  PurchaseItem[]
@@ -82,7 +91,9 @@ model Material {
 
 model Category {
   id        Int       @id @default(autoincrement())
+  code      String?   @db.VarChar(30)
   name      String    @db.VarChar(100)
+  note      String?   @db.VarChar(255)
   sortOrder Int       @default(0) @map("sort_order")
   isHidden  Boolean   @default(false) @map("is_hidden")
   products  Product[]
@@ -92,21 +103,26 @@ model Category {
 }
 
 model Product {
-  id             Int             @id @default(autoincrement())
-  categoryId     Int             @map("category_id")
-  code           String          @unique @db.VarChar(30)
-  name           String          @db.VarChar(150)
-  packageSpec    String?         @map("package_spec") @db.VarChar(50)
-  unit           String          @db.VarChar(30)
-  price          Decimal         @db.Decimal(15, 2)
-  vatRate        Decimal         @default(10.00) @map("vat_rate") @db.Decimal(5, 2)
-  safetyStock    Decimal         @default(0.000) @map("safety_stock") @db.Decimal(15, 3)
-  isHidden       Boolean         @default(false) @map("is_hidden")
-  createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(0)
-  orderItems     OrderItem[]
-  category       Category        @relation(fields: [categoryId], references: [id])
-  recipeItems    RecipeItem[]
-  stockMovements StockMovement[]
+  id                Int                @id @default(autoincrement())
+  categoryId        Int                @map("category_id")
+  code              String             @unique @db.VarChar(30)
+  name              String             @db.VarChar(150)
+  packageSpec       String?            @map("package_spec") @db.VarChar(50)
+  unit              String             @db.VarChar(30)
+  costPrice         Decimal            @default(0.00) @map("cost_price") @db.Decimal(15, 2)
+  price             Decimal            @db.Decimal(15, 2)
+  vatRate           Decimal            @default(8.00) @map("vat_rate") @db.Decimal(5, 2)
+  batchSize         Int                @default(50) @map("batch_size")
+  safetyStock       Decimal            @default(0.000) @map("safety_stock") @db.Decimal(15, 3)
+  note              String?            @db.VarChar(255)
+  isHidden          Boolean            @default(false) @map("is_hidden")
+  createdAt         DateTime           @default(now()) @map("created_at") @db.DateTime(0)
+  orderItems        OrderItem[]
+  category          Category           @relation(fields: [categoryId], references: [id])
+  recipeItems       RecipeItem[]
+  stockMovements    StockMovement[]
+  dailyKitchenPlans DailyKitchenPlan[]
+  regionPrices      ProductRegionPrice[]
 
   @@index([categoryId], map: "idx_products_category_id")
   @@index([isHidden], map: "idx_products_hidden")
@@ -114,12 +130,14 @@ model Product {
 }
 
 model RecipeItem {
-  id         Int      @id @default(autoincrement())
-  productId  Int      @map("product_id")
-  materialId Int      @map("material_id")
-  qty        Decimal  @db.Decimal(15, 4)
-  material   Material @relation(fields: [materialId], references: [id])
-  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  id          Int      @id @default(autoincrement())
+  productId   Int      @map("product_id")
+  materialId  Int      @map("material_id")
+  qty         Decimal  @default(0.0000) @db.Decimal(15, 4)
+  qtyPerBatch Decimal  @default(0.0000) @map("qty_per_batch") @db.Decimal(15, 4)
+  unitPrice   Decimal  @default(0.00) @map("unit_price") @db.Decimal(15, 2)
+  material    Material @relation(fields: [materialId], references: [id])
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@unique([productId, materialId], map: "uq_recipe_items_product_material")
   @@index([productId], map: "idx_recipe_items_product_id")
@@ -127,13 +145,58 @@ model RecipeItem {
   @@map("recipe_items")
 }
 
+model Region {
+  id          Int                @id @default(autoincrement())
+  code        String             @unique @db.VarChar(30)
+  name        String             @db.VarChar(150)
+  description String?            @db.VarChar(255)
+  note        String?            @db.VarChar(255)
+  isHidden     Boolean              @default(false) @map("is_hidden")
+  locations    CustomerLocation[]
+  regionPrices ProductRegionPrice[]
+
+  @@index([isHidden], map: "idx_regions_hidden")
+  @@map("regions")
+}
+
+model ProductRegionPrice {
+  id        Int      @id @default(autoincrement())
+  productId Int      @map("product_id")
+  regionId  Int      @map("region_id")
+  unitPrice Decimal  @map("unit_price") @db.Decimal(15, 2)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  region    Region   @relation(fields: [regionId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, regionId], map: "uq_product_region_prices_product_region")
+  @@index([regionId], map: "idx_product_region_prices_region_id")
+  @@map("product_region_prices")
+}
+
+model Shipper {
+  id          Int     @id @default(autoincrement())
+  code        String  @unique @db.VarChar(30)
+  name        String  @db.VarChar(150)
+  phone       String? @db.VarChar(30)
+  vehicleType String? @map("vehicle_type") @db.VarChar(150)
+  note        String? @db.VarChar(255)
+  isHidden    Boolean            @default(false) @map("is_hidden")
+  orders      Order[]
+  locations   CustomerLocation[]
+
+  @@index([isHidden], map: "idx_shippers_hidden")
+  @@map("shippers")
+}
+
 model Customer {
   id        Int                @id @default(autoincrement())
   code      String             @unique @db.VarChar(30)
   name      String             @db.VarChar(150)
-  taxCode   String?            @map("tax_code") @db.VarChar(30)
-  phone     String?            @db.VarChar(30)
-  note      String?            @db.Text
+  taxCode        String?            @map("tax_code") @db.VarChar(30)
+  phone          String?            @db.VarChar(30)
+  address        String?            @db.VarChar(255)
+  representative String?            @db.VarChar(150)
+  note           String?            @db.Text
   isHidden  Boolean            @default(false) @map("is_hidden")
   createdAt DateTime           @default(now()) @map("created_at") @db.DateTime(0)
   locations CustomerLocation[]
@@ -146,29 +209,44 @@ model Customer {
 model CustomerLocation {
   id            Int      @id @default(autoincrement())
   customerId    Int      @map("customer_id")
+  regionId      Int?     @map("region_id")
+  shipperId     Int?     @map("shipper_id")
+  code          String?  @db.VarChar(30)
   name          String   @db.VarChar(150)
   address       String   @db.VarChar(255)
-  receiverName  String?  @map("receiver_name") @db.VarChar(100)
+  receiverName  String?  @map("receiver_name") @db.VarChar(150)
   receiverPhone String?  @map("receiver_phone") @db.VarChar(30)
+  salesPerson   String?  @map("sales_person") @db.VarChar(150)
+  printCopies   Int      @default(2) @map("print_copies")
+  applyVat      Boolean  @default(true) @map("apply_vat")
   isHidden      Boolean  @default(false) @map("is_hidden")
   customer      Customer @relation(fields: [customerId], references: [id])
+  region        Region?  @relation(fields: [regionId], references: [id])
+  shipper       Shipper? @relation(fields: [shipperId], references: [id])
   orders        Order[]
 
   @@index([customerId, isHidden], map: "idx_customer_locations_customer_hidden")
+  @@index([regionId], map: "idx_customer_locations_region_id")
+  @@index([shipperId], map: "idx_customer_locations_shipper_id")
   @@map("customer_locations")
 }
 
 model Order {
   id                 BigInt           @id @default(autoincrement())
   code               String           @unique @db.VarChar(30)
+  kind               String           @default("pgh") @db.VarChar(10)
   orderType          OrderType        @default(standard) @map("order_type")
   parentOrderId      BigInt?          @map("parent_order_id")
   customerId         Int              @map("customer_id")
   locationId         Int              @map("location_id")
+  shipperId          Int?             @map("shipper_id")
+  shipperName        String?          @map("shipper_name") @db.VarChar(100)
   orderDate          DateTime         @map("order_date") @db.Date
   deliveryAt         DateTime         @map("delivery_at") @db.DateTime(0)
   status             OrderStatus      @default(draft)
   checkLevel         CheckLevel?      @map("check_level")
+  isPaid             Boolean          @default(false) @map("is_paid")
+  paidAt             DateTime?        @map("paid_at") @db.DateTime(0)
   note               String?          @db.Text
   cancelReason       String?          @map("cancel_reason") @db.VarChar(500)
   cancelledAt        DateTime?        @map("cancelled_at") @db.DateTime(0)
@@ -186,6 +264,7 @@ model Order {
   createdByUser      User             @relation(fields: [createdBy], references: [id])
   customer           Customer         @relation(fields: [customerId], references: [id])
   location           CustomerLocation @relation(fields: [locationId], references: [id])
+  shipper            Shipper?         @relation(fields: [shipperId], references: [id])
   parentOrder        Order?           @relation("OrderCompensationHierarchy", fields: [parentOrderId], references: [id])
   compensationOrders Order[]          @relation("OrderCompensationHierarchy")
 
@@ -194,6 +273,7 @@ model Order {
   @@index([status], map: "idx_orders_status")
   @@index([customerId], map: "idx_orders_customer_id")
   @@index([locationId], map: "idx_orders_location_id")
+  @@index([shipperId], map: "idx_orders_shipper_id")
   @@index([parentOrderId], map: "idx_orders_parent_order_id")
   @@index([status, checkLevel, deliveryAt], map: "idx_orders_status_check_delivery")
   @@index([createdBy], map: "orders_created_by_fkey")
@@ -205,6 +285,7 @@ model OrderItem {
   orderId          BigInt       @map("order_id")
   productId        Int          @map("product_id")
   qtyOrdered       Decimal      @map("qty_ordered") @db.Decimal(15, 3)
+  qtyReturned      Decimal      @default(0.000) @map("qty_returned") @db.Decimal(15, 3)
   unitPrice        Decimal      @map("unit_price") @db.Decimal(15, 2)
   vatRate          Decimal      @map("vat_rate") @db.Decimal(5, 2)
   qtyFromStock     Decimal      @default(0.000) @map("qty_from_stock") @db.Decimal(15, 3)
@@ -223,6 +304,21 @@ model OrderItem {
   @@index([productId], map: "idx_order_items_product_id")
   @@index([makeUpOrderId], map: "idx_order_items_make_up_order_id")
   @@map("order_items")
+}
+
+model DailyKitchenPlan {
+  id                  BigInt   @id @default(autoincrement())
+  planDate            DateTime @map("plan_date") @db.Date
+  productId           Int      @map("product_id")
+  morningStock        Decimal  @default(0.000) @map("morning_stock") @db.Decimal(15, 3)
+  safetyBufferPercent Decimal  @default(10.00) @map("safety_buffer_percent") @db.Decimal(5, 2)
+  batchCount          Decimal? @map("batch_count") @db.Decimal(10, 2)
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  product             Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([planDate, productId], map: "uq_daily_kitchen_plan_date_product")
+  @@index([planDate], map: "idx_daily_kitchen_plan_date")
+  @@map("daily_kitchen_plans")
 }
 
 model StockMovement {

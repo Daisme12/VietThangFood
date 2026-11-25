@@ -5,7 +5,6 @@ import {
   CheckOutlined,
   CloseOutlined,
   ReloadOutlined,
-  InfoCircleOutlined,
 } from '@ant-design/icons';
 import {
   SafetyBufferConfig,
@@ -89,10 +88,11 @@ export const SafetyBufferModal: React.FC<SafetyBufferModalProps> = ({
   const previewSummary = items.reduce(
     (acc, it) => {
       const pct = tempOverrides[it.sku] !== undefined ? tempOverrides[it.sku] : tempDefaultPercent;
-      const buf = Math.ceil((it.neededQty * pct) / 100);
-      acc.totalNeeded += it.neededQty;
+      const baseQty = it.shortageQty !== undefined ? it.shortageQty : it.neededQty;
+      const buf = Math.ceil((baseQty * pct) / 100);
+      acc.totalNeeded += baseQty;
       acc.totalBuffer += buf;
-      acc.totalPlan += it.neededQty + buf;
+      acc.totalPlan += baseQty + buf;
       return acc;
     },
     { totalNeeded: 0, totalBuffer: 0, totalPlan: 0 }
@@ -100,59 +100,99 @@ export const SafetyBufferModal: React.FC<SafetyBufferModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 overflow-y-auto animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 lg:p-6 overflow-y-auto animate-in fade-in duration-150"
       onClick={onClose}
     >
+      {/* KHUNG POPUP FULL DÀI NGANG */}
       <div
-        className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]"
+        className="relative w-full max-w-[95vw] xl:max-w-[1320px] h-[88vh] max-h-[88vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header Modal */}
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-xl shrink-0">
+        {/* HEADER MODAL GỌN 1 DÒNG */}
+        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4 shrink-0 shadow-2xs">
+          {/* Bên trái: Icon & Tiêu đề */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg shrink-0">
               <SafetyCertificateOutlined />
             </div>
-            <div>
-              <h3 className="text-base font-black text-slate-900 uppercase tracking-wide">
-                CẤU HÌNH ĐỊNH MỨC AN TOÀN SẢN XUẤT BẾP
-              </h3>
-              <p className="text-xs text-slate-500 font-medium">
-                Tự động cộng thêm tỷ lệ dự phòng hao hụt/đơn phát sinh vào số lượng nấu
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                <h2 className="text-base font-black text-slate-900 uppercase tracking-wide">
+                  CẤU HÌNH ĐỊNH MỨC AN TOÀN
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                  Mặc định +{tempDefaultPercent}%
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 font-medium truncate">
+                Tự động cộng thêm tỷ lệ dự phòng hao hụt/đơn phát sinh vào số lượng cần sản xuất
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-8 w-8 rounded-lg border border-slate-200 text-slate-400 hover:text-slate-600 hover:bg-slate-50 flex items-center justify-center cursor-pointer transition"
-          >
-            <CloseOutlined />
-          </button>
-        </header>
 
-        {/* Body Modal */}
-        <div className="p-6 space-y-5 overflow-y-auto">
-          {/* Khối 1: Tỷ lệ an toàn chung mặc định */}
-          <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                <span>Định mức an toàn chung (%)</span>
-                <span className="text-rose-500">*</span>
-              </label>
-              <span className="text-xs text-slate-500">
-                Áp dụng mặc định cho tất cả món
+          {/* Bên phải: Thống kê tổng hợp trực tiếp + Cụm nút hành động */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="hidden lg:flex items-center gap-2 bg-slate-50 border border-slate-200 px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap">
+              <span className="text-slate-500 font-medium">Cần nấu bù:</span>
+              <span className="font-bold text-slate-800">
+                {previewSummary.totalNeeded.toLocaleString('vi-VN')} SP
+              </span>
+              <span className="text-slate-300">+</span>
+              <span className="text-slate-500 font-medium">Bù an toàn:</span>
+              <span className="font-bold text-amber-600">
+                +{previewSummary.totalBuffer.toLocaleString('vi-VN')} SP
+              </span>
+              <span className="text-slate-300">=</span>
+              <span className="text-slate-600 font-bold">TỔNG SẢN XUẤT:</span>
+              <span className="font-black text-rose-600 text-sm">
+                {previewSummary.totalPlan.toLocaleString('vi-VN')} SP
               </span>
             </div>
 
-            {/* Các nút chọn nhanh */}
-            <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Đặt lại mặc định 10% cho tất cả mặt hàng"
+            >
+              <ReloadOutlined />
+              <span>Mặc định (10%)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSave}
+              className="h-9 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+            >
+              <CheckOutlined />
+              <span>Lưu & Áp dụng ngay</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-400 text-sm font-bold transition flex items-center justify-center cursor-pointer shadow-2xs"
+              title="Đóng (ESC)"
+            >
+              <CloseOutlined />
+            </button>
+          </div>
+        </header>
+
+        {/* THANH CHỌN NHANH ĐỊNH MỨC CHUNG NẰM NGANG 1 DÒNG */}
+        <div className="bg-slate-50 border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider whitespace-nowrap">
+              Định mức an toàn chung (%):
+            </span>
+
+            <div className="flex flex-wrap items-center gap-1.5">
               {PRESET_PERCENTS.map((pct) => (
                 <button
                   key={pct}
                   type="button"
                   onClick={() => handleApplyPreset(pct)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer border ${
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer border whitespace-nowrap ${
                     tempDefaultPercent === pct
                       ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
                       : 'bg-white text-slate-700 hover:bg-slate-100 border-slate-200'
@@ -163,10 +203,11 @@ export const SafetyBufferModal: React.FC<SafetyBufferModalProps> = ({
               ))}
             </div>
 
-            {/* Input nhập số tùy biến */}
-            <div className="flex items-center gap-3 pt-1">
-              <span className="text-xs font-medium text-slate-600">Hoặc nhập % tùy chỉnh:</span>
-              <div className="relative w-32">
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <span className="text-xs font-medium text-slate-600 whitespace-nowrap">
+                Tùy chỉnh:
+              </span>
+              <div className="relative w-20">
                 <input
                   type="number"
                   min="0"
@@ -174,78 +215,59 @@ export const SafetyBufferModal: React.FC<SafetyBufferModalProps> = ({
                   step="1"
                   value={tempDefaultPercent}
                   onChange={(e) => setTempDefaultPercent(parseFloat(e.target.value) || 0)}
-                  className="w-full h-9 px-3 pr-8 rounded-lg border border-slate-300 text-sm font-bold text-slate-900 focus:border-amber-500 focus:outline-none"
+                  className="w-full h-8 px-2 pr-6 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:border-amber-500 focus:outline-none text-center"
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
                   %
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Khối 2: Xem trước kết quả tính toán */}
-          <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 flex items-center justify-around text-center text-xs">
-            <div>
-              <span className="text-slate-500 block mb-0.5">SL Đơn cần SX</span>
-              <span className="text-sm font-bold text-slate-800">
-                {previewSummary.totalNeeded.toLocaleString('vi-VN')} SP
-              </span>
-            </div>
-            <div className="text-slate-400 font-bold text-base">+</div>
-            <div>
-              <span className="text-amber-700 block mb-0.5">Bù an toàn</span>
-              <span className="text-sm font-bold text-amber-600">
-                +{previewSummary.totalBuffer.toLocaleString('vi-VN')} SP
-              </span>
-            </div>
-            <div className="text-slate-400 font-bold text-base">=</div>
-            <div>
-              <span className="text-rose-700 block mb-0.5 font-bold">TỔNG BẾP NẤU THỰC TẾ</span>
-              <span className="text-base font-black text-rose-600">
-                {previewSummary.totalPlan.toLocaleString('vi-VN')} SP
-              </span>
-            </div>
+          <div className="text-xs text-slate-500 font-medium whitespace-nowrap">
+            Để trống ô bên dưới sẽ tự động nhận theo mức chung (<strong>+{tempDefaultPercent}%</strong>)
           </div>
+        </div>
 
-          {/* Khối 3: Tùy biến % riêng theo từng sản phẩm */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                Tùy biến % theo từng mặt hàng (Không bắt buộc)
-              </span>
-              <span className="text-[11px] text-slate-400">
-                Để trống sẽ tự động nhận theo mức chung (+{tempDefaultPercent}%)
-              </span>
-            </div>
+        {/* NỘI DUNG BẢNG TINH GỌN 7 CỘT (HIỂN THỊ TRỌN VẸN CỘT TỔNG SẢN XUẤT KHÔNG BỊ KHUẤT) */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-slate-100/60">
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-[#0f172a] text-white font-bold uppercase tracking-wider sticky top-0 z-10 shadow-xs">
+                <tr>
+                  <th className="px-4 py-3 w-32 text-left whitespace-nowrap">MÃ SP</th>
+                  <th className="px-4 py-3 text-left whitespace-nowrap">TÊN SẢN PHẨM / MÓN BẾP NẤU</th>
+                  <th className="px-3 py-3 w-20 text-center whitespace-nowrap">ĐVT</th>
+                  <th className="px-4 py-3 w-32 text-right whitespace-nowrap">CẦN NẤU BÙ</th>
+                  <th className="px-4 py-3 w-40 text-center whitespace-nowrap text-amber-300">ĐỊNH MỨC AT (%)</th>
+                  <th className="px-4 py-3 w-32 text-right whitespace-nowrap text-amber-300">BÙ AN TOÀN</th>
+                  <th className="px-5 py-3 w-40 text-right whitespace-nowrap text-rose-300">TỔNG SẢN XUẤT</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {items.map((it) => {
+                  const customPct = tempOverrides[it.sku];
+                  const activePct = customPct !== undefined ? customPct : tempDefaultPercent;
+                  const baseQty = it.shortageQty !== undefined ? it.shortageQty : it.neededQty;
+                  const buf = Math.ceil((baseQty * activePct) / 100);
+                  const totalCook = baseQty + buf;
 
-            <div className="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 sticky top-0">
-                  <tr>
-                    <th className="px-3.5 py-2">MÃ SP</th>
-                    <th className="px-3.5 py-2">TÊN MÓN</th>
-                    <th className="px-3.5 py-2 text-right">ĐƠN CẦN SX</th>
-                    <th className="px-3.5 py-2 text-center w-28">ĐỊNH MỨC (%)</th>
-                    <th className="px-3.5 py-2 text-right">TỔNG NẤU</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {items.map((it) => {
-                    const customPct = tempOverrides[it.sku];
-                    const activePct = customPct !== undefined ? customPct : tempDefaultPercent;
-                    const buf = Math.ceil((it.neededQty * activePct) / 100);
-                    return (
-                      <tr key={it.id || it.sku} className="hover:bg-slate-50">
-                        <td className="px-3.5 py-2 font-medium text-slate-500 whitespace-nowrap">
-                          {it.sku}
-                        </td>
-                        <td className="px-3.5 py-2 font-bold text-slate-800">
-                          {it.name}
-                        </td>
-                        <td className="px-3.5 py-2 text-right font-medium text-slate-700">
-                          {it.neededQty} {it.unit}
-                        </td>
-                        <td className="px-3.5 py-2 text-center">
+                  return (
+                    <tr key={it.id || it.sku} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-4 py-2.5 font-semibold text-slate-500 whitespace-nowrap">
+                        {it.sku}
+                      </td>
+                      <td className="px-4 py-2.5 font-bold text-slate-900 uppercase">
+                        {it.name}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-medium text-slate-600 whitespace-nowrap">
+                        {it.unit}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-bold text-slate-800 text-sm whitespace-nowrap">
+                        {baseQty.toLocaleString('vi-VN')}
+                      </td>
+                      <td className="px-4 py-2.5 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-1">
                           <input
                             type="number"
                             min="0"
@@ -253,59 +275,47 @@ export const SafetyBufferModal: React.FC<SafetyBufferModalProps> = ({
                             placeholder={String(tempDefaultPercent)}
                             value={customPct !== undefined ? customPct : ''}
                             onChange={(e) => handleOverrideChange(it.sku, e.target.value)}
-                            className="w-16 h-7 text-center rounded border border-slate-300 text-xs font-bold text-slate-800 focus:border-amber-500 focus:outline-none"
+                            className={`w-20 h-8 text-center rounded-lg border text-xs font-bold focus:outline-none transition ${
+                              customPct !== undefined
+                                ? 'border-amber-500 bg-amber-50 text-amber-900'
+                                : 'border-slate-300 bg-white text-slate-800 focus:border-amber-500'
+                            }`}
                           />
-                        </td>
-                        <td className="px-3.5 py-2 text-right font-bold text-rose-600">
-                          {it.neededQty + buf} {it.unit}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Ghi chú hướng dẫn */}
-          <div className="flex items-start gap-2 text-slate-500 text-[11px] bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <InfoCircleOutlined className="text-amber-500 text-sm mt-0.5 shrink-0" />
-            <span>
-              Công thức: <strong>Tổng cần nấu = SL Đơn cần SX + Làm tròn lên(SL Đơn cần SX × % Định mức an toàn)</strong>. 
-              Các đơn hàng Đủ hàng (Xanh) khi duyệt sẽ <strong>không cộng vào bếp</strong> để tránh nấu thừa tồn kho.
-            </span>
+                          <span className="text-slate-400 font-bold">%</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-bold text-amber-600 text-sm whitespace-nowrap">
+                        +{buf.toLocaleString('vi-VN')}
+                      </td>
+                      <td className="px-5 py-2.5 text-right font-black text-rose-600 text-base whitespace-nowrap">
+                        {totalCook.toLocaleString('vi-VN')}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot className="bg-slate-100 text-slate-900 font-bold text-xs border-t-2 border-slate-300">
+                <tr>
+                  <td colSpan={3} className="px-4 py-2.5 text-right uppercase tracking-wider font-extrabold text-slate-800 border border-slate-300">
+                    TỔNG CỘNG ({items.length} MÓN):
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-sm font-black text-slate-900 border border-slate-300">
+                    {previewSummary.totalNeeded.toLocaleString('vi-VN')}
+                  </td>
+                  <td className="px-4 py-2.5 text-center text-slate-500 font-bold border border-slate-300">
+                    +{tempDefaultPercent}%
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-sm font-black text-emerald-700 border border-slate-300">
+                    +{previewSummary.totalBuffer.toLocaleString('vi-VN')}
+                  </td>
+                  <td className="px-5 py-2.5 text-right text-base font-black text-rose-600 border border-slate-300">
+                    {previewSummary.totalPlan.toLocaleString('vi-VN')} SP
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
         </div>
-
-        {/* Footer Modal */}
-        <footer className="bg-slate-50 border-t border-slate-200 px-6 py-3.5 flex items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={handleResetDefaults}
-            className="px-3.5 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-          >
-            <ReloadOutlined />
-            <span>Khôi phục mặc định (10%)</span>
-          </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition cursor-pointer"
-            >
-              Hủy
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
-            >
-              <CheckOutlined />
-              <span>Lưu & Áp dụng ngay</span>
-            </button>
-          </div>
-        </footer>
       </div>
     </div>,
     document.body

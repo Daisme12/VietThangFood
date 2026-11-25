@@ -61,8 +61,12 @@ export class SuppliersService {
         id: s.id,
         code: s.code,
         name: s.name,
+        contactName: s.contactName,
         phone: s.phone,
+        email: s.email,
+        taxCode: s.taxCode,
         address: s.address,
+        note: s.note,
         isHidden: s.isHidden,
         materialsCount: s.materials.length,
         materials: s.materials,
@@ -99,8 +103,12 @@ export class SuppliersService {
       data: {
         code: dto.code.trim(),
         name: dto.name.trim(),
+        contactName: dto.contactName?.trim() ?? null,
         phone: dto.phone?.trim() ?? null,
+        email: dto.email?.trim() ?? null,
+        taxCode: dto.taxCode?.trim() ?? null,
         address: dto.address?.trim() ?? null,
+        note: dto.note?.trim() ?? null,
         isHidden: false,
       },
     });
@@ -118,9 +126,14 @@ export class SuppliersService {
     return this.prisma.supplier.update({
       where: { id },
       data: {
+        ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.contactName !== undefined ? { contactName: dto.contactName } : {}),
         ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+        ...(dto.email !== undefined ? { email: dto.email } : {}),
+        ...(dto.taxCode !== undefined ? { taxCode: dto.taxCode } : {}),
         ...(dto.address !== undefined ? { address: dto.address } : {}),
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },
     });

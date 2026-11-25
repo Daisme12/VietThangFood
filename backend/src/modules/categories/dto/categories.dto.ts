@@ -15,9 +15,17 @@ export class QueryCategoriesDto {
 }
 
 export class CreateCategoryDto {
+  @IsOptional()
+  @IsString()
+  code?: string;
+
   @IsString()
   @IsNotEmpty({ message: 'Tên danh mục không được để trống.' })
   name!: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
 
   @IsOptional()
   @Type(() => Number)
@@ -28,7 +36,15 @@ export class CreateCategoryDto {
 export class UpdateCategoryDto {
   @IsOptional()
   @IsString()
+  code?: string;
+
+  @IsOptional()
+  @IsString()
   name?: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
 
   @IsOptional()
   @Type(() => Number)

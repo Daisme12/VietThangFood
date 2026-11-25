@@ -5,7 +5,6 @@ import {
   EnvironmentOutlined,
   UserOutlined,
   PhoneOutlined,
-  CalendarOutlined,
   PrinterOutlined,
 } from '@ant-design/icons';
 import {
@@ -14,6 +13,11 @@ import {
 } from '../../../lib/companySettings';
 import { getCopiesForLocation } from '../../../lib/locationSettings';
 import { convertNumberToVietnameseWords, getTodayDateStr } from '../../../lib/formatters';
+import {
+  MASTER_KEYS,
+  MasterLocation,
+  readMasterList,
+} from '../../../lib/masterDataStore';
 
 export interface DeliverySlipItem {
   id: string;
@@ -44,6 +48,8 @@ export interface DeliverySlipData {
   copyLabel?: string;
   copyIndex?: number;
   totalCopies?: number;
+  locationName?: string;
+  hideVat?: boolean;
 }
 
 export interface DeliverySlipModalProps {
@@ -60,7 +66,7 @@ export const DEFAULT_PREVIEW_SLIP: DeliverySlipData = {
   createdDate: getTodayDateStr(),
   customerName: 'UBF_THCS NHA TRANG - THÁI NGUYÊN',
   address: 'Tổ 18, Phường Phan Đình Phùng, Thành phố Thái Nguyên, Tỉnh Thái Nguyên',
-  salesPerson: 'Chị Ly - 086.709.9978',
+  salesPerson: '',
   contactPerson: 'Dung - 097.484.6310',
   shipperName: 'Ship_UBF_TN',
   note: '',
@@ -92,6 +98,36 @@ export const DeliverySlipSingleView: React.FC<{
   order: DeliverySlipData;
   companyInfo: CompanyDeliveryInfo;
 }> = ({ order: activeOrder, companyInfo }) => {
+  // Tự động tra cứu Địa điểm giao hàng để lấy Địa chỉ, Người liên hệ, Phụ trách bán hàng & Cấu hình VAT
+  const matchedLocation = useMemo(() => {
+    const locations = readMasterList<MasterLocation>(MASTER_KEYS.locations);
+    const locNameTarget = (activeOrder.locationName || '').trim().toLowerCase();
+    const custNameTarget = (activeOrder.customerName || '').trim().toLowerCase();
+    const addrTarget = (activeOrder.address || '').trim().toLowerCase();
+    const contactTarget = (activeOrder.contactPerson || '').trim().toLowerCase();
+
+    return locations.find((l) => {
+      const lName = (l.name || '').trim().toLowerCase();
+      const lAddr = (l.address || '').trim().toLowerCase();
+      if (locNameTarget && lName === locNameTarget) return true;
+      if (custNameTarget && lName === custNameTarget) return true;
+      if (addrTarget && lAddr && lAddr === addrTarget) return true;
+      if (contactTarget && lName && contactTarget.includes(lName)) return true;
+      return false;
+    });
+  }, [activeOrder]);
+
+  const shouldHideVat = useMemo(() => {
+    if (activeOrder.hideVat !== undefined) return activeOrder.hideVat;
+    return matchedLocation ? matchedLocation.applyVat === false : false;
+  }, [activeOrder.hideVat, matchedLocation]);
+
+  const effectiveAddress = matchedLocation?.address || activeOrder.address;
+  const effectiveContactPerson =
+    matchedLocation?.contactName || activeOrder.contactPerson;
+  const effectiveSalesPerson =
+    matchedLocation?.salesPerson || activeOrder.salesPerson;
+
   // Tính toán số liệu Giá, VAT, Thành tiền (tự động theo SL Giao - SL Trả thực tế)
   const subtotalPrice = useMemo(() => {
     return activeOrder.items.reduce((sum, item) => {
@@ -104,6 +140,7 @@ export const DeliverySlipSingleView: React.FC<{
   }, [activeOrder]);
 
   const totalVat = useMemo(() => {
+    if (shouldHideVat) return 0;
     return activeOrder.items.reduce((sum, item) => {
       const priceNum = Number(item.price) || 0;
       const qtyNum = Number(item.quantity) || 0;
@@ -114,7 +151,7 @@ export const DeliverySlipSingleView: React.FC<{
         Math.round(priceNum * effectiveQty * ((Number(item.vatRate) || 0) / 100))
       );
     }, 0);
-  }, [activeOrder]);
+  }, [activeOrder, shouldHideVat]);
 
   const grandTotal = useMemo(() => {
     return subtotalPrice + totalVat;
@@ -140,29 +177,36 @@ export const DeliverySlipSingleView: React.FC<{
 
   return (
     <div className="space-y-4 print:space-y-3 text-slate-800 text-xs">
-      {/* PHẦN 1: THÔNG TIN ĐƠN VỊ GIAO HÀNG (GÓC TRÊN TRÁI) */}
-      <div className="space-y-1 text-slate-700 leading-relaxed max-w-xl">
-        <div className="text-xs font-normal">
-          <span className="text-slate-600">Đơn vị giao hàng: </span>
-          <strong className="text-slate-900 font-bold uppercase tracking-wide">
-            {companyInfo.companyName}
-          </strong>
-        </div>
-        <div className="text-xs font-normal text-slate-600">
-          <span>Địa chỉ: </span>
-          <span className="text-slate-800">{companyInfo.address}</span>
-        </div>
-        <div className="text-xs font-normal text-slate-600">
-          <span>MST: </span>
-          <span className="text-slate-800 font-medium">{companyInfo.taxId}</span>
-        </div>
-        <div className="text-xs font-normal text-slate-600">
-          <span>Đại diện: </span>
-          <span className="text-slate-800 font-medium">{companyInfo.representative}</span>
-        </div>
-        <div className="text-xs font-normal text-slate-600">
-          <span>Liên hệ: </span>
-          <span className="text-slate-800 font-semibold">{companyInfo.phone}</span>
+      {/* PHẦN 1: THÔNG TIN ĐƠN VỊ GIAO HÀNG & LOGO ICON CÔNG TY (KHỚP ẢNH MẪU media_1795026579697_4e2dc8d7.jpg) */}
+      <div className="flex items-center gap-3 sm:gap-4">
+        <img
+          src="/logo-leaf.png"
+          alt="VietThangFood Icon"
+          className="h-16 sm:h-20 w-auto object-contain shrink-0"
+        />
+        <div className="space-y-0.5 text-slate-700 leading-relaxed text-xs">
+          <div>
+            <span className="text-slate-600">Đơn vị giao hàng: </span>
+            <strong className="text-slate-900 font-bold uppercase tracking-wide">
+              {companyInfo.companyName}
+            </strong>
+          </div>
+          <div className="text-slate-600">
+            <span>Địa chỉ: </span>
+            <span className="text-slate-800">{companyInfo.address}</span>
+          </div>
+          <div className="text-slate-600">
+            <span>MST: </span>
+            <span className="text-slate-800 font-medium">{companyInfo.taxId}</span>
+          </div>
+          <div className="text-slate-600">
+            <span>Đại diện: </span>
+            <span className="text-slate-800 font-medium">{companyInfo.representative}</span>
+          </div>
+          <div className="text-slate-600">
+            <span>Liên hệ: </span>
+            <span className="text-slate-800 font-semibold">{companyInfo.phone}</span>
+          </div>
         </div>
       </div>
 
@@ -176,8 +220,7 @@ export const DeliverySlipSingleView: React.FC<{
         <div className={`text-base font-black tracking-wider flex items-center justify-center gap-2 flex-wrap ${activeOrder.orderCode.startsWith('PXK') ? 'text-emerald-700' : 'text-rose-600'}`}>
           <span>{activeOrder.orderCode}</span>
         </div>
-        <div className="text-[11px] font-medium text-slate-500 flex items-center justify-center gap-1.5">
-          <CalendarOutlined className="text-xs" />
+        <div className="text-[13px] font-medium text-slate-500 flex items-center justify-center gap-1.5">
           <span>Ngày tạo phiếu: {activeOrder.createdDate}</span>
         </div>
       </div>
@@ -193,31 +236,31 @@ export const DeliverySlipSingleView: React.FC<{
           <div className="flex items-start gap-1.5">
             <EnvironmentOutlined className="text-slate-600 mt-0.5 shrink-0" />
             <span>
-              <strong>Địa chỉ : </strong> {activeOrder.address}
+              <strong>Địa chỉ : </strong> {effectiveAddress}
             </span>
           </div>
 
-          {activeOrder.contactPerson ? (
+          {effectiveContactPerson ? (
             <div className="flex items-center gap-1.5">
               <PhoneOutlined className="text-slate-600 shrink-0" />
               <span>
-                <strong>Liên hệ : </strong> {activeOrder.contactPerson}
+                <strong>Liên hệ : </strong> {effectiveContactPerson}
               </span>
             </div>
-          ) : activeOrder.salesPerson ? (
+          ) : effectiveSalesPerson ? (
             <div className="flex items-center gap-1.5">
               <UserOutlined className="text-slate-600 shrink-0" />
               <span>
-                <strong>Phụ trách bán hàng : </strong> {activeOrder.salesPerson}
+                <strong>Phụ trách bán hàng : </strong> {effectiveSalesPerson}
               </span>
             </div>
           ) : null}
 
-          {activeOrder.salesPerson && activeOrder.contactPerson && (
+          {effectiveSalesPerson && effectiveContactPerson && (
             <div className="flex items-center gap-1.5">
               <UserOutlined className="text-slate-600 shrink-0" />
               <span>
-                <strong>Phụ trách bán hàng : </strong> {activeOrder.salesPerson}
+                <strong>Phụ trách bán hàng : </strong> {effectiveSalesPerson}
               </span>
             </div>
           )}
@@ -231,12 +274,14 @@ export const DeliverySlipSingleView: React.FC<{
             <tr>
               <th className="w-[5%] px-1 py-2.5 text-center">STT</th>
               <th className="w-[13%] px-2 py-2.5">MÃ</th>
-              <th className="w-[32%] px-2.5 py-2.5">TÊN</th>
+              <th className={`${shouldHideVat ? 'w-[38%]' : 'w-[32%]'} px-2.5 py-2.5`}>TÊN</th>
               <th className="w-[6%] px-1 py-2.5 text-center">ĐVT</th>
               <th className="w-[7%] px-1 py-2.5 text-center">SL GIAO</th>
               <th className="w-[7%] px-1 py-2.5 text-center">SL TRẢ</th>
               <th className="w-[11%] px-2 py-2.5 text-right">GIÁ</th>
-              <th className="w-[6%] px-1 py-2.5 text-center">VAT</th>
+              {!shouldHideVat && (
+                <th className="w-[6%] px-1 py-2.5 text-center">VAT</th>
+              )}
               <th className="w-[13%] px-2 py-2.5 text-right">THÀNH TIỀN</th>
             </tr>
           </thead>
@@ -271,9 +316,11 @@ export const DeliverySlipSingleView: React.FC<{
                     <td className="px-2 py-2 text-right font-semibold text-slate-900 whitespace-nowrap">
                       {priceNum.toLocaleString('vi-VN')}
                     </td>
-                    <td className="px-1 py-2 text-center font-semibold text-slate-800">
-                      {item.vatRate}%
-                    </td>
+                    {!shouldHideVat && (
+                      <td className="px-1 py-2 text-center font-semibold text-slate-800">
+                        {item.vatRate}%
+                      </td>
+                    )}
                     <td className="px-2 py-2 text-right font-bold text-slate-900 whitespace-nowrap">
                       {lineTotal.toLocaleString('vi-VN')}
                     </td>
@@ -282,35 +329,39 @@ export const DeliverySlipSingleView: React.FC<{
               })
             ) : (
               <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                <td colSpan={shouldHideVat ? 8 : 9} className="px-4 py-8 text-center text-slate-400">
                   Chưa có mặt hàng nào trong phiếu
                 </td>
               </tr>
             )}
 
-            {/* DÒNG 1: TỔNG GIÁ TRỊ TRƯỚC THUẾ */}
-            <tr className="border-t border-slate-200 bg-slate-50/40">
-              <td colSpan={6} className="px-3 py-2 text-right font-bold text-slate-800">
-                Tổng giá trị trước thuế:
-              </td>
-              <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
-                {subtotalPrice.toLocaleString('vi-VN')} đ
-              </td>
-            </tr>
+            {!shouldHideVat && (
+              <>
+                {/* DÒNG 1: TỔNG GIÁ TRỊ TRƯỚC THUẾ */}
+                <tr className="border-t border-slate-200 bg-slate-50/40">
+                  <td colSpan={6} className="px-3 py-2 text-right font-bold text-slate-800">
+                    Tổng giá trị trước thuế:
+                  </td>
+                  <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
+                    {subtotalPrice.toLocaleString('vi-VN')} đ
+                  </td>
+                </tr>
 
-            {/* DÒNG 2: TỔNG VAT */}
-            <tr className="bg-slate-50/40">
-              <td colSpan={6} className="px-3 py-2 text-right font-bold text-slate-800">
-                Tổng VAT:
-              </td>
-              <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
-                {totalVat.toLocaleString('vi-VN')} đ
-              </td>
-            </tr>
+                {/* DÒNG 2: TỔNG VAT */}
+                <tr className="bg-slate-50/40">
+                  <td colSpan={6} className="px-3 py-2 text-right font-bold text-slate-800">
+                    Tổng VAT:
+                  </td>
+                  <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
+                    {totalVat.toLocaleString('vi-VN')} đ
+                  </td>
+                </tr>
+              </>
+            )}
 
             {/* DÒNG 3: TỔNG GIÁ TRỊ ĐƠN HÀNG */}
             <tr className="bg-slate-100/60 border-t border-slate-200">
-              <td colSpan={6} className="px-3 py-2.5 text-right font-black text-slate-900 text-xs sm:text-sm">
+              <td colSpan={shouldHideVat ? 5 : 6} className="px-3 py-2.5 text-right font-black text-slate-900 text-xs sm:text-sm">
                 Tổng giá trị đơn hàng:
               </td>
               <td colSpan={3} className="px-3 py-2.5 text-right font-black text-slate-900 text-xs sm:text-sm">
@@ -320,7 +371,7 @@ export const DeliverySlipSingleView: React.FC<{
 
             {/* DÒNG 4: SỐ TIỀN BẰNG CHỮ */}
             <tr className="bg-slate-50/20">
-              <td colSpan={9} className="px-4 py-2.5 text-right text-slate-700">
+              <td colSpan={shouldHideVat ? 8 : 9} className="px-4 py-2.5 text-right text-slate-700">
                 <span className="font-semibold text-slate-800">Số tiền bằng chữ: </span>
                 <span className="font-bold text-slate-900 italic">{amountInWords}</span>
               </td>
@@ -333,12 +384,16 @@ export const DeliverySlipSingleView: React.FC<{
       <div className="!mt-2 space-y-1.5">
         {/* HÀNG TRÊN: BÊN TRÁI LÀ GHI CHÚ, BÊN PHẢI LÀ NGÀY THÁNG SÁT LÊN TRÊN */}
         <div className="grid grid-cols-2 gap-8 items-baseline">
-          <div className="text-xs text-slate-700">
-            <span className="font-bold">Ghi chú: </span>
-            <span>{slipNote || 'Giao trước 6h30 sáng'}</span>
+          <div className="text-base text-slate-700">
+            {slipNote ? (
+              <>
+                <span className="font-bold">Ghi chú: </span>
+                <span>{slipNote}</span>
+              </>
+            ) : ''}
           </div>
 
-          <div className="text-center text-slate-600 text-[11px] italic">
+          <div className="text-center text-slate-600 text-[12px] italic">
             Hà Nội, ngày {activeOrder.createdDate ? activeOrder.createdDate.split('/')[0] : '12'} tháng {activeOrder.createdDate ? activeOrder.createdDate.split('/')[1] : '11'} năm {activeOrder.createdDate ? activeOrder.createdDate.split('/')[2] : '2026'}
           </div>
         </div>
@@ -597,7 +652,7 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
         {/* NỘI DUNG TỪNG PHIẾU GIAO HÀNG (HỖ TRỢ IN GỘP NHIỀU ĐƠN CÙNG LÚC) */}
         {ordersToRender.map((ord, idx) => (
           <div
-            key={ord.orderCode || idx}
+            key={`${ord.orderCode || 'slip'}-${idx}`}
             className="single-slip-page pb-8 mb-8 border-b-2 border-dashed border-slate-300 print:border-none print:pb-0 print:mb-0 print:m-0"
           >
             <DeliverySlipSingleView order={ord} companyInfo={companyInfo} />

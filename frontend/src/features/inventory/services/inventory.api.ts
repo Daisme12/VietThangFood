@@ -60,6 +60,26 @@ export const inventoryApi = {
       body: JSON.stringify(payload),
     }),
 
+  updatePurchaseReceipt: (
+    receiptCode: string,
+    payload: CreatePurchaseReceiptPayload,
+  ): Promise<PurchaseReceiptGroup> =>
+    httpRequest<PurchaseReceiptGroup>(
+      `/inventory/purchases?code=${encodeURIComponent(receiptCode)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deletePurchaseReceipt: (receiptCode: string): Promise<boolean> =>
+    httpRequest<boolean>(
+      `/inventory/purchases?code=${encodeURIComponent(receiptCode)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
+
   // Trang 12: Kiểm kê cuối ngày
   getDailyStocktakeSheet: (
     date?: string,
@@ -76,6 +96,19 @@ export const inventoryApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  submitDailyProduction: (payload: {
+    productionDate: string;
+    note?: string;
+    items: Array<{ productId: number; qty: string | number; note?: string }>;
+  }): Promise<{ success: boolean; updatedCount: number; totalQty: number; message: string }> =>
+    httpRequest<{ success: boolean; updatedCount: number; totalQty: number; message: string }>(
+      '/inventory/daily-production',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
 
   // Trang 13: Hủy và hao hụt
   getWasteLossHistory: (

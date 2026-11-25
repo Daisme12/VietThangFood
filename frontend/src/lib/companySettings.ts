@@ -1,3 +1,5 @@
+import { httpRequest } from './httpClient';
+
 export interface CompanyDeliveryInfo {
   companyName: string;
   address: string;
@@ -28,11 +30,45 @@ export function getCompanyDeliveryInfo(): CompanyDeliveryInfo {
   return DEFAULT_COMPANY_DELIVERY_INFO;
 }
 
+export async function syncCompanyDeliveryInfoFromBackend(): Promise<CompanyDeliveryInfo> {
+  try {
+    const data = await httpRequest<{ values?: Record<string, string> }>('/settings');
+    const v = data?.values;
+    if (v) {
+      const current = getCompanyDeliveryInfo();
+      const synced: CompanyDeliveryInfo = {
+        companyName: v.company_name || current.companyName,
+        address: v.company_address || current.address,
+        taxId: v.company_tax_code || current.taxId,
+        representative: v.company_representative || current.representative,
+        phone: v.company_phone || current.phone,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(synced));
+      window.dispatchEvent(new Event('company_info_updated'));
+      return synced;
+    }
+  } catch {
+    // fallback local
+  }
+  return getCompanyDeliveryInfo();
+}
+
 export function saveCompanyDeliveryInfo(info: CompanyDeliveryInfo): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(info));
-    // Thông báo cho các component khác cập nhật
     window.dispatchEvent(new Event('company_info_updated'));
+    void httpRequest('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        settings: [
+          { settingKey: 'company_name', settingValue: info.companyName },
+          { settingKey: 'company_address', settingValue: info.address },
+          { settingKey: 'company_tax_code', settingValue: info.taxId },
+          { settingKey: 'company_representative', settingValue: info.representative },
+          { settingKey: 'company_phone', settingValue: info.phone },
+        ],
+      }),
+    }).catch(() => {});
   } catch (e) {
     console.error('Error saving company delivery info', e);
   }

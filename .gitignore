@@ -58,5 +58,7 @@ coverage/
 .stylelintcache
 .cache/
 tmp/
+backups/
+*.sql.gz
 temp/
 

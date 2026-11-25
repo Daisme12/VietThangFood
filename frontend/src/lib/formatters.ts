@@ -106,6 +106,13 @@ export function getSystemToday(): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
+// Trả về ngày mai theo đồng hồ hệ thống thực tế (mặc định 00:00:00)
+export function getSystemTomorrow(): Date {
+  const d = getSystemToday();
+  d.setDate(d.getDate() + 1);
+  return d;
+}
+
 // Chuỗi ngày DD/MM/YYYY của ngày hôm nay
 export function getTodayDateStr(): string {
   const d = getSystemToday();
@@ -191,5 +198,17 @@ export function formatDisplayDate(dateVal?: string | Date | null): string {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const year = d.getFullYear();
   return `${day}/${month}/${year}`;
+}
+
+// Định dạng số nguyên cách phần nghìn bằng dấu cách (VD: 10 843 200, hỗ trợ số âm)
+export function formatSpaceNumber(val: number): string {
+  const rounded = Math.round(Number(val) || 0);
+  const sign = rounded < 0 ? '-' : '';
+  return (
+    sign +
+    Math.abs(rounded)
+      .toString()
+      .replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+  );
 }
 

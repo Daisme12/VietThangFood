@@ -1,5 +1,6 @@
 import { StandardApiEnvelope } from '../types/common.types';
 import { mockErpStore } from './mockStore';
+import { captureErrorLog } from './errorLogger';
 import {
   CreatePurchaseReceiptPayload,
   RecordWasteLossPayload,
@@ -8,7 +9,50 @@ import {
 import { RevenueDimension } from '../features/reports/types/reports.types';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api/v1';
+  import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+
+export const NETWORK_LOADING_EVENT = 'vt-network-loading';
+
+const CLIENT_ID_KEY = 'vt_realtime_client_id';
+let memoryClientId = '';
+
+export function getApiBaseUrl(): string {
+  return API_BASE_URL;
+}
+
+export function getRealtimeClientId(): string {
+  if (memoryClientId) return memoryClientId;
+  try {
+    const existing = sessionStorage.getItem(CLIENT_ID_KEY);
+    if (existing) {
+      memoryClientId = existing;
+      return existing;
+    }
+    const created = `cli_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    sessionStorage.setItem(CLIENT_ID_KEY, created);
+    memoryClientId = created;
+    return created;
+  } catch {
+    memoryClientId = `cli_${Date.now().toString(36)}`;
+    return memoryClientId;
+  }
+}
+
+let activeNetworkRequests = 0;
+
+function notifyNetworkLoading(delta: 1 | -1) {
+  activeNetworkRequests = Math.max(0, activeNetworkRequests + delta);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(NETWORK_LOADING_EVENT, {
+        detail: {
+          isLoading: activeNetworkRequests > 0,
+          count: activeNetworkRequests,
+        },
+      }),
+    );
+  }
+}
 
 function resolveMockFallback<T>(endpoint: string, options?: RequestInit): T {
   const method = (options?.method ?? 'GET').toUpperCase();
@@ -29,6 +73,19 @@ function resolveMockFallback<T>(endpoint: string, options?: RequestInit): T {
         bodyObj as unknown as CreatePurchaseReceiptPayload,
       ) as unknown as T;
     }
+    if (method === 'PUT' && bodyObj) {
+      const url = new URL(`http://localhost${endpoint}`);
+      const code = url.searchParams.get('code') || (bodyObj as any).receiptCode;
+      return mockErpStore.updatePurchase(
+        code,
+        bodyObj as unknown as CreatePurchaseReceiptPayload,
+      ) as unknown as T;
+    }
+    if (method === 'DELETE') {
+      const url = new URL(`http://localhost${endpoint}`);
+      const code = url.searchParams.get('code');
+      return mockErpStore.deletePurchase(code || '') as unknown as T;
+    }
     return mockErpStore.getPurchases() as unknown as T;
   }
   if (endpoint.startsWith('/inventory/stocktake-sheet')) {
@@ -37,6 +94,11 @@ function resolveMockFallback<T>(endpoint: string, options?: RequestInit): T {
   if (endpoint.startsWith('/inventory/stocktake') && method === 'POST' && bodyObj) {
     return mockErpStore.submitStocktake(
       bodyObj as unknown as SubmitDailyStocktakePayload,
+    ) as unknown as T;
+  }
+  if (endpoint.startsWith('/inventory/daily-production') && method === 'POST' && bodyObj) {
+    return (mockErpStore as any).submitDailyProduction(
+      bodyObj as any,
     ) as unknown as T;
   }
   if (endpoint.startsWith('/inventory/waste-loss')) {
@@ -59,12 +121,24 @@ function resolveMockFallback<T>(endpoint: string, options?: RequestInit): T {
       'customer') as RevenueDimension;
     return mockErpStore.getRevenueReport(dim) as unknown as T;
   }
-  if (endpoint.startsWith('/reports/customer-debts')) {
+  if (
+    endpoint.startsWith('/reports/customer-debts') ||
+    endpoint.startsWith('/reports/debts')
+  ) {
     const url = new URL(`http://localhost${endpoint}`);
     const groupBy = (url.searchParams.get('groupBy') ?? 'location') as
       | 'customer'
       | 'location';
     return mockErpStore.getCustomerDebtReport(groupBy) as unknown as T;
+  }
+
+  if (endpoint.startsWith('/customers/region-prices')) {
+    try {
+      const raw = localStorage.getItem('vt_master_region_prices_v2');
+      return (raw ? JSON.parse(raw) : []) as unknown as T;
+    } catch {
+      return [] as unknown as T;
+    }
   }
 
   throw new Error(`Endpoint không khả dụng: ${endpoint}`);
@@ -77,10 +151,12 @@ export async function httpRequest<T>(
   const token = localStorage.getItem('vtf_access_token');
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
+    'X-Client-Id': getRealtimeClientId(),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options?.headers ?? {}),
   };
 
+  notifyNetworkLoading(1);
   try {
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       ...options,
@@ -90,13 +166,28 @@ export async function httpRequest<T>(
     const payload = (await response.json()) as StandardApiEnvelope<T>;
 
     if (!response.ok || !payload.success) {
-      throw new Error(
+      const serverErr = new Error(
         payload.message || `Lỗi kết nối máy chủ (HTTP ${response.status})`,
-      );
+      ) as Error & { status?: number };
+      serverErr.status = response.status;
+      throw serverErr;
     }
 
     return payload.data;
-  } catch {
+  } catch (err: any) {
+    console.error(`[httpClient] Lỗi gọi API ${options?.method ?? 'GET'} ${API_BASE_URL}${endpoint}:`, err);
+    if (!endpoint.includes('/settings/error-logs')) {
+      captureErrorLog(
+        'api',
+        `${options?.method ?? 'GET'} ${endpoint}: ${err?.message || 'Lỗi kết nối'}`,
+      );
+    }
+    // Nếu máy chủ trả về lỗi nghiệp vụ / dữ liệu (400, 401, 403, 409, 422) thì trả thẳng thông báo lỗi từ Backend, không gọi mockFallback
+    if (err?.status && err.status >= 400 && err.status < 500 && err.status !== 404) {
+      throw err;
+    }
     return resolveMockFallback<T>(endpoint, options);
+  } finally {
+    notifyNetworkLoading(-1);
   }
 }

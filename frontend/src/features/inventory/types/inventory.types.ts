@@ -47,6 +47,7 @@ export interface PurchaseReceiptLine {
   unit: string;
   qty: string;
   unitPrice: string;
+  vatRate?: string | number;
   lineTotal: string;
   note: string | null;
 }

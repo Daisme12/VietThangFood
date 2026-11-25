@@ -12,12 +12,35 @@ import {
 } from '@ant-design/icons';
 import {
   OperationalFilterBar,
-  DEFAULT_LOCATIONS,
-  DEFAULT_CUSTOMERS,
-  DEFAULT_SHIPPING_METHODS,
+  CustomerOption,
+  LocationOption,
+  ShippingOption,
 } from '../../../components/ui/OperationalFilterBar';
 import { DateRangePickerValue } from '../../../components/ui/DateRangePicker';
-import { convertNumberToVietnameseWords, getSystemToday, getTodayDateStr } from '../../../lib/formatters';
+import {
+  convertNumberToVietnameseWords,
+  getSystemTomorrow,
+  getTomorrowDateStr,
+} from '../../../lib/formatters';
+import {
+  addOrderToKitchenProduction,
+  getUnifiedOrdersList,
+  KITCHEN_PRODUCTION_EVENT,
+  syncOrdersFromBackend,
+} from '../../../lib/kitchenProductionStore';
+import { showNotify } from '../../../lib/notify';
+import { httpRequest } from '../../../lib/httpClient';
+import {
+  MASTER_KEYS,
+  MasterCategory,
+  MasterCustomer,
+  MasterLocation,
+  MasterProduct,
+  MasterRegionPrice,
+  MasterShipper,
+  readMasterList,
+  useMasterList,
+} from '../../../lib/masterDataStore';
 import {
   DeliverySlipModal,
   DeliverySlipData,
@@ -50,416 +73,6 @@ const formatMoneyNoUnit = (amount: number): string => {
   return Math.round(amount).toLocaleString('vi-VN').replace(/\./g, ' ');
 };
 
-export const MILK_TEA_CATEGORIES = [
-  'Tất cả',
-  'TRÀ SỮA 330ML',
-  'DÒNG GIÁ TỐT 250ML',
-  'TRÀ TRÁI CÂY HÀN CHÂU',
-  'PANNA COTTA',
-  'COFFEE',
-  'GIẢI PHÁP PHA CHẾ 5T',
-  'SPECIAL TEA',
-  'TRÀ GỪNG',
-];
-
-const MASTER_PRODUCTS: ProductMaster[] = [
-  // 1. TRÀ SỮA 330ML (Dòng chai Green Tea - Hàn Châu chuẩn mẫu)
-  {
-    id: 'p_ts_nuong_330',
-    name: 'Trà Sữa Nướng Hàn Châu 330ml',
-    sku: 'TS_NUONG_330',
-    category: 'TRÀ SỮA 330ML',
-    unit: 'Chai',
-    stock: 150,
-    price: 22000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_hong_330',
-    name: 'Hồng Trà Sữa Hàn Châu 330ml',
-    sku: 'TS_HONG_330',
-    category: 'TRÀ SỮA 330ML',
-    unit: 'Chai',
-    stock: 120,
-    price: 20000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_thaix_330',
-    name: 'Trà Sữa Thái Xanh Hàn Châu 330ml',
-    sku: 'TS_THAIX_330',
-    category: 'TRÀ SỮA 330ML',
-    unit: 'Chai',
-    stock: 90,
-    price: 20000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_olong_330',
-    name: 'Trà Sữa Ô Long Hàn Châu 330ml',
-    sku: 'TS_OLONG_330',
-    category: 'TRÀ SỮA 330ML',
-    unit: 'Chai',
-    stock: 85,
-    price: 22000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_lai_330',
-    name: 'Trà Sữa Lài Hàn Châu 330ml',
-    sku: 'TS_LAI_330',
-    category: 'TRÀ SỮA 330ML',
-    unit: 'Chai',
-    stock: 70,
-    price: 20000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_matcha_330',
-    name: 'Trà Sữa Matcha Hàn Châu 330ml',
-    sku: 'TS_MATCHA_330',
-    category: 'TRÀ SỮA 330ML',
-    unit: 'Chai',
-    stock: 65,
-    price: 25000,
-    vatRate: 8,
-  },
-
-  // 2. DÒNG GIÁ TỐT 250ML
-  {
-    id: 'p_ts_tt_250',
-    name: 'Trà Sữa Truyền Thống 250ml',
-    sku: 'TS_TT_250',
-    category: 'DÒNG GIÁ TỐT 250ML',
-    unit: 'Chai',
-    stock: 180,
-    price: 15000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_nuong_250',
-    name: 'Trà Sữa Nướng 250ml',
-    sku: 'TS_NUONG_250',
-    category: 'DÒNG GIÁ TỐT 250ML',
-    unit: 'Chai',
-    stock: 130,
-    price: 16000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_matcha_250',
-    name: 'Trà Sữa Matcha 250ml',
-    sku: 'TS_MATCHA_250',
-    category: 'DÒNG GIÁ TỐT 250ML',
-    unit: 'Chai',
-    stock: 95,
-    price: 17000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_thaido_250',
-    name: 'Trà Sữa Thái Đỏ 250ml',
-    sku: 'TS_THAIDO_250',
-    category: 'DÒNG GIÁ TỐT 250ML',
-    unit: 'Chai',
-    stock: 80,
-    price: 15000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ts_khoai_250',
-    name: 'Trà Sữa Khoai Môn 250ml',
-    sku: 'TS_KHOAI_250',
-    category: 'DÒNG GIÁ TỐT 250ML',
-    unit: 'Chai',
-    stock: 75,
-    price: 16000,
-    vatRate: 8,
-  },
-
-  // 3. TRÀ TRÁI CÂY HÀN CHÂU
-  {
-    id: 'p_ttc_dao',
-    name: 'Trà Đào Hàn Châu 350ml',
-    sku: 'TTC_DAO',
-    category: 'TRÀ TRÁI CÂY HÀN CHÂU',
-    unit: 'Chai',
-    stock: 140,
-    price: 22000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ttc_vai',
-    name: 'Trà Vải Hàn Châu 350ml',
-    sku: 'TTC_VAI',
-    category: 'TRÀ TRÁI CÂY HÀN CHÂU',
-    unit: 'Chai',
-    stock: 90,
-    price: 22000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ttc_dau',
-    name: 'Trà Dâu Tây Hàn Châu 350ml',
-    sku: 'TTC_DAU',
-    category: 'TRÀ TRÁI CÂY HÀN CHÂU',
-    unit: 'Chai',
-    stock: 85,
-    price: 25000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ttc_mangcau',
-    name: 'Trà Mãng Cầu Hàn Châu 350ml',
-    sku: 'TTC_MANGCAU',
-    category: 'TRÀ TRÁI CÂY HÀN CHÂU',
-    unit: 'Chai',
-    stock: 60,
-    price: 25000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ttc_oihong',
-    name: 'Trà Ổi Hồng Hàn Châu 350ml',
-    sku: 'TTC_OIHONG',
-    category: 'TRÀ TRÁI CÂY HÀN CHÂU',
-    unit: 'Chai',
-    stock: 70,
-    price: 22000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_ttc_chanhleo',
-    name: 'Trà Chanh Leo Hàn Châu 350ml',
-    sku: 'TTC_CHANHLEO',
-    category: 'TRÀ TRÁI CÂY HÀN CHÂU',
-    unit: 'Chai',
-    stock: 95,
-    price: 20000,
-    vatRate: 8,
-  },
-
-  // 4. PANNA COTTA
-  {
-    id: 'p_pc_dau',
-    name: 'Panna Cotta Dâu Tây',
-    sku: 'PC_DAU',
-    category: 'PANNA COTTA',
-    unit: 'Hũ',
-    stock: 110,
-    price: 15000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_pc_xoai',
-    name: 'Panna Cotta Xoài Nhiệt Đới',
-    sku: 'PC_XOAI',
-    category: 'PANNA COTTA',
-    unit: 'Hũ',
-    stock: 85,
-    price: 15000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_pc_vietquat',
-    name: 'Panna Cotta Việt Quất',
-    sku: 'PC_VIETQUAT',
-    category: 'PANNA COTTA',
-    unit: 'Hũ',
-    stock: 70,
-    price: 16000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_pc_matcha',
-    name: 'Panna Cotta Matcha Trà Xanh',
-    sku: 'PC_MATCHA',
-    category: 'PANNA COTTA',
-    unit: 'Hũ',
-    stock: 60,
-    price: 16000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_pc_chanhleo',
-    name: 'Panna Cotta Chanh Leo',
-    sku: 'PC_CHANHLEO',
-    category: 'PANNA COTTA',
-    unit: 'Hũ',
-    stock: 55,
-    price: 15000,
-    vatRate: 8,
-  },
-
-  // 5. COFFEE
-  {
-    id: 'p_cf_muoi',
-    name: 'Cà Phê Muối Hàn Châu 250ml',
-    sku: 'CF_MUOI',
-    category: 'COFFEE',
-    unit: 'Chai',
-    stock: 130,
-    price: 20000,
-    vatRate: 10,
-  },
-  {
-    id: 'p_cf_machiato',
-    name: 'Cafe Machiato - Hàn Châu',
-    sku: 'TM_CFM',
-    category: 'COFFEE',
-    unit: 'Chai',
-    stock: 95,
-    price: 22000,
-    vatRate: 10,
-  },
-  {
-    id: 'p_cf_sua',
-    name: 'Cà Phê Sữa Truyền Thống 250ml',
-    sku: 'CF_SUA',
-    category: 'COFFEE',
-    unit: 'Chai',
-    stock: 105,
-    price: 18000,
-    vatRate: 10,
-  },
-  {
-    id: 'p_cf_bacxiu',
-    name: 'Bạc Xỉu Sữa Tươi Hàn Châu 250ml',
-    sku: 'CF_BACXIU',
-    category: 'COFFEE',
-    unit: 'Chai',
-    stock: 85,
-    price: 20000,
-    vatRate: 10,
-  },
-  {
-    id: 'p_cf_den',
-    name: 'Cà Phê Đen Đậm Vị 250ml',
-    sku: 'CF_DEN',
-    category: 'COFFEE',
-    unit: 'Chai',
-    stock: 75,
-    price: 16000,
-    vatRate: 10,
-  },
-
-  // 6. GIẢI PHÁP PHA CHẾ 5T
-  {
-    id: 'p_gp_hongtra_5l',
-    name: 'Cốt Hồng Trà Đậm Vị (Can 5L)',
-    sku: 'GP_HONGTRA_5L',
-    category: 'GIẢI PHÁP PHA CHẾ 5T',
-    unit: 'Can',
-    stock: 45,
-    price: 185000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_gp_tsnuong_5l',
-    name: 'Cốt Trà Sữa Nướng Đậm Đà (Can 5L)',
-    sku: 'GP_TSNUONG_5L',
-    category: 'GIẢI PHÁP PHA CHẾ 5T',
-    unit: 'Can',
-    stock: 35,
-    price: 210000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_gp_olong_5l',
-    name: 'Cốt Trà Ô Long Rang Đậm (Can 5L)',
-    sku: 'GP_OLONG_5L',
-    category: 'GIẢI PHÁP PHA CHẾ 5T',
-    unit: 'Can',
-    stock: 30,
-    price: 225000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_gp_duongden_2l',
-    name: 'Sốt Đường Đen Hàn Quốc (Can 2L)',
-    sku: 'GP_DUONGDEN_2L',
-    category: 'GIẢI PHÁP PHA CHẾ 5T',
-    unit: 'Can',
-    stock: 50,
-    price: 145000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_gp_kemtrung_1kg',
-    name: 'Bột Kem Trứng Nướng Đặc Biệt (Túi 1kg)',
-    sku: 'GP_KEMTRUNG_1KG',
-    category: 'GIẢI PHÁP PHA CHẾ 5T',
-    unit: 'Túi',
-    stock: 60,
-    price: 120000,
-    vatRate: 8,
-  },
-
-  // 7. SPECIAL TEA
-  {
-    id: 'p_st_luc_nhai',
-    name: 'Lục Trà Nhài Thượng Hạng 350ml',
-    sku: 'ST_LUC_NHAI',
-    category: 'SPECIAL TEA',
-    unit: 'Chai',
-    stock: 80,
-    price: 18000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_st_olong_4mua',
-    name: 'Trà Ô Long Bốn Mùa 350ml',
-    sku: 'ST_OLONG_4MUA',
-    category: 'SPECIAL TEA',
-    unit: 'Chai',
-    stock: 75,
-    price: 20000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_st_ceylon',
-    name: 'Trà Đen Ceylon Cao Cấp 350ml',
-    sku: 'ST_CEYLON',
-    category: 'SPECIAL TEA',
-    unit: 'Chai',
-    stock: 60,
-    price: 20000,
-    vatRate: 8,
-  },
-
-  // 8. TRÀ GỪNG
-  {
-    id: 'p_tg_matong',
-    name: 'Trà Gừng Mật Ong Hàn Châu 250ml',
-    sku: 'TG_MATONG',
-    category: 'TRÀ GỪNG',
-    unit: 'Chai',
-    stock: 65,
-    price: 18000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_tg_satuoi',
-    name: 'Trà Gừng Sả Tươi 250ml',
-    sku: 'TG_SATUOI',
-    category: 'TRÀ GỪNG',
-    unit: 'Chai',
-    stock: 50,
-    price: 18000,
-    vatRate: 8,
-  },
-  {
-    id: 'p_tg_duongnau',
-    name: 'Trà Gừng Đường Nâu Nóng 250ml',
-    sku: 'TG_DUONGNAU',
-    category: 'TRÀ GỪNG',
-    unit: 'Chai',
-    stock: 45,
-    price: 20000,
-    vatRate: 8,
-  },
-];
-
 interface ExistingOrderInfo {
   locationId: string;
   locationName: string;
@@ -471,42 +84,13 @@ interface ExistingOrderInfo {
   itemCount: number;
 }
 
-const EXISTING_ORDERS: ExistingOrderInfo[] = [
-  {
-    locationId: 'hn_cva',
-    locationName: 'CHU VĂN THỨC (CƠ SỞ THPT CHU VĂN AN)',
-    address: 'Số 10 Thụy Khuê, P. Thụy Khuê, Q. Tây Hồ, Hà Nội',
-    contactPerson: 'Thầy Thức - 098.345.6789',
-    dateStr: getTodayDateStr(),
-    orderCode: 'PGH-09619',
-    itemCount: 8,
-  },
-  {
-    locationId: 'yen_thuc',
-    locationName: 'YẾN THỨC (Cơ sở Yến Thức)',
-    address: 'Tổ 18, Phường Phan Đình Phùng, TP Thái Nguyên',
-    contactPerson: 'Chị Yến - 098.123.4567',
-    dateStr: getTodayDateStr(),
-    orderCode: 'PGH-09620',
-    itemCount: 6,
-  },
-  {
-    locationId: 'hn_bk',
-    locationName: 'Hà Nội - Hai Bà Trưng (Bách Khoa)',
-    address: 'Số 1 Đại Cồ Việt, Hai Bà Trưng, Hà Nội',
-    contactPerson: 'Chị Hà - 091.234.5678',
-    dateStr: getTodayDateStr(),
-    orderCode: 'PGH-09621',
-    itemCount: 5,
-  },
-];
-
 function parseDateStr(str?: string): DateRangePickerValue {
-  const today = getSystemToday();
+  // Mặc định (khi không có ngày cụ thể): lấy NGÀY MAI của thời gian thực
+  const tomorrow = getSystemTomorrow();
   if (!str) {
     return {
-      from: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0),
-      to: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59),
+      from: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 0, 0, 0),
+      to: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 23, 59, 59),
     };
   }
   if (str.includes('/')) {
@@ -529,8 +113,8 @@ function parseDateStr(str?: string): DateRangePickerValue {
     }
   }
   return {
-    from: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0),
-    to: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59),
+    from: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 0, 0, 0),
+    to: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 23, 59, 59),
   };
 }
 
@@ -540,65 +124,147 @@ export const OrderAddPage: React.FC = () => {
   const params = useParams<{ id: string }>();
 
   // Nhận thông tin đơn hàng nếu từ nút SỬA đơn HOẶC nút SAO CHÉP đơn chuyển sang
-  const editOrder = (locationState.state as any)?.order;
+  const editOrder = useMemo(() => {
+    const fromState = (locationState.state as any)?.order;
+    if (fromState) return fromState;
+    if (params.id) {
+      return getUnifiedOrdersList().find(
+        (o) => String(o.id) === String(params.id) || o.code === params.id,
+      );
+    }
+    return undefined;
+  }, [locationState.state, params.id]);
   const copyOrder = (locationState.state as any)?.copyOrder;
   const isCopyMode = Boolean(copyOrder);
   const sourceOrder = editOrder || copyOrder;
-  const returnFrom = (locationState.state as any)?.from || 'list';
   const isEditMode = Boolean((editOrder || params.id) && !isCopyMode);
   const editCode = editOrder?.code || (params.id ? `Đơn ${params.id}` : '');
   const copyCode = copyOrder?.code || '';
   const isPXK = !isCopyMode && (editOrder?.kind === 'pxk' || editCode.startsWith('PXK'));
 
-  // Master inputs (Đồng bộ với OperationalFilterBar)
+  // Master inputs:
+  // - Khi Sao chép đơn (isCopyMode) HOẶC Ra đơn mới (!isEditMode): Mặc định là NGÀY MAI của thời gian thực!
+  // - Khi Sửa đơn (isEditMode): Giữ nguyên ngày của đơn đang sửa.
   const [dateRange, setDateRange] = useState<DateRangePickerValue>(() => {
-    if (isCopyMode) {
-      const baseDate = parseDateStr(copyOrder?.dateStr || copyOrder?.orderDate);
-      const d = new Date(baseDate.from || getSystemToday());
-      d.setDate(d.getDate() + 1);
-      return {
-        from: d,
-        to: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59),
-      };
+    if (isEditMode) {
+      return parseDateStr(editOrder?.dateStr || editOrder?.orderDate);
     }
-    return parseDateStr(editOrder?.dateStr || editOrder?.orderDate);
+    const tomorrow = getSystemTomorrow();
+    return {
+      from: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 0, 0, 0),
+      to: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 23, 59, 59),
+    };
   });
+
+  React.useEffect(() => {
+    if (isEditMode) {
+      setDateRange(parseDateStr(editOrder?.dateStr || editOrder?.orderDate));
+    } else {
+      const tomorrow = getSystemTomorrow();
+      setDateRange({
+        from: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 0, 0, 0),
+        to: new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 23, 59, 59),
+      });
+    }
+  }, [isEditMode, isCopyMode, editOrder?.id, copyOrder?.id]);
+  const { list: masterCategories } = useMasterList<MasterCategory>(MASTER_KEYS.categories);
+  const { list: rawMasterProducts } = useMasterList<MasterProduct>(MASTER_KEYS.products);
+  const { list: masterCustomers } = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
+  const { list: masterShippers } = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
+  const { list: masterRegionPrices } = useMasterList<MasterRegionPrice>(MASTER_KEYS.regionPrices);
+
+  const customersList: CustomerOption[] = useMemo(
+    () =>
+      masterCustomers
+        .filter((c) => c.active !== false)
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          location: c.address || '',
+          address: c.address || '',
+          code: c.code,
+        })),
+    [masterCustomers],
+  );
+
+  const locationsList: LocationOption[] = useMemo(() => {
+    const custMap = new Map(masterCustomers.map((c) => [c.id, c.name]));
+    return masterLocations
+      .filter((l) => l.active !== false)
+      .map((l) => ({
+        id: l.id,
+        name: l.name,
+        note: l.address || '',
+        address: l.address || '',
+        customerId: l.customerId,
+        customerName: custMap.get(l.customerId) || '',
+      }));
+  }, [masterLocations, masterCustomers]);
+
+  const shippingList: ShippingOption[] = useMemo(
+    () =>
+      masterShippers
+        .filter((s) => s.active !== false)
+        .map((s) => ({
+          id: s.id,
+          label: s.vehicleType ? `${s.name} (${s.vehicleType})` : s.name,
+        })),
+    [masterShippers],
+  );
+
+  const milkTeaCategories = useMemo(() => {
+    const activeCats = masterCategories
+      .filter((c) => c.active !== false)
+      .map((c) => c.name);
+    return ['Tất cả', ...Array.from(new Set(activeCats))];
+  }, [masterCategories]);
+
+  const masterProducts: ProductMaster[] = useMemo(() => {
+    const catMap = new Map(masterCategories.map((c) => [c.id, c.name]));
+    return rawMasterProducts
+      .filter((p) => p.active !== false)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        sku: p.code,
+        category: catMap.get(p.categoryId) || 'Sản phẩm',
+        unit: p.unit || 'Chai',
+        stock: Number(p.safetyStock || 0),
+        price: Number(p.price || 0),
+        vatRate: Number(p.vatRate ?? 0),
+      }));
+  }, [rawMasterProducts, masterCategories]);
+
   const [customer, setCustomer] = useState(() => {
     if (sourceOrder?.customerName) {
-      const c = sourceOrder.customerName.toLowerCase();
-      if (c.includes('yến thức')) return 'yen_thuc';
-      if (c.includes('chu văn thức')) return '1';
-      if (c.includes('hà')) return '2';
-      if (c.includes('trâm')) return '3';
-      if (c.includes('tuấn')) return '4';
-      if (c.includes('long')) return '5';
-      if (c.includes('mai')) return '6';
+      const target = sourceOrder.customerName.toLowerCase();
+      const found = readMasterList<MasterCustomer>(MASTER_KEYS.customers).find(
+        (c) => c.name.toLowerCase() === target,
+      );
+      if (found) return found.id;
     }
-    return '1';
+    return '';
   });
   const [location, setLocation] = useState(() => {
     if (sourceOrder?.locationName) {
-      const l = sourceOrder.locationName.toLowerCase();
-      if (l.includes('yến thức')) return 'yen_thuc';
-      if (l.includes('chu văn an') || l.includes('chu văn thức')) return 'hn_cva';
-      if (l.includes('bách khoa')) return 'hn_bk';
-      if (l.includes('fpt')) return 'hn_cg';
-      if (l.includes('viettel')) return 'hn_vt';
-      if (l.includes('quốc gia')) return 'hn_qg';
-      if (l.includes('keangnam')) return 'hn_kn';
+      const target = sourceOrder.locationName.toLowerCase();
+      const found = readMasterList<MasterLocation>(MASTER_KEYS.locations).find(
+        (l) => l.name.toLowerCase() === target,
+      );
+      if (found) return found.id;
     }
-    return 'hn_cva';
+    return '';
   });
   const [shipper, setShipper] = useState(() => {
     if (sourceOrder?.shipperName) {
-      const s = sourceOrder.shipperName.toLowerCase();
-      if (s.includes('lương')) return 'a_luong';
-      if (s.includes('hỏa tốc') || s.includes('ahamove')) return 'express';
-      if (s.includes('xe xưởng 01')) return 'xe_xuong_01';
-      if (s.includes('xe xưởng 02')) return 'xe_xuong_02';
-      if (s.includes('tự lấy')) return 'pickup';
+      const target = sourceOrder.shipperName.toLowerCase();
+      const found = readMasterList<MasterShipper>(MASTER_KEYS.shippers).find(
+        (s) => target.includes(s.name.toLowerCase()),
+      );
+      if (found) return found.id;
     }
-    return 'a_luong';
+    return '';
   });
   const [note, setNote] = useState(() => {
     if (isCopyMode) {
@@ -609,11 +275,61 @@ export const OrderAddPage: React.FC = () => {
     return editOrder?.note || '';
   });
 
-  // Tìm kiếm sản phẩm & Bộ lọc nhóm trà sữa
+  // Tự động đồng bộ customer / location / shipper khi danh mục master tải xong (nếu ban đầu chưa khớp ID)
+  const didSyncSourceMetaRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!sourceOrder || didSyncSourceMetaRef.current) return;
+    if (
+      masterCustomers.length === 0 &&
+      masterLocations.length === 0 &&
+      masterShippers.length === 0
+    ) {
+      return;
+    }
+    if (!location && sourceOrder.locationName) {
+      const targetLoc = sourceOrder.locationName.toLowerCase();
+      const foundLoc = masterLocations.find(
+        (l) => l.name.toLowerCase() === targetLoc,
+      );
+      if (foundLoc) {
+        setLocation(foundLoc.id);
+        if (!customer && foundLoc.customerId) {
+          setCustomer(foundLoc.customerId);
+        }
+      }
+    }
+    if (!customer && sourceOrder.customerName) {
+      const targetCus = sourceOrder.customerName.toLowerCase();
+      const foundCus = masterCustomers.find(
+        (c) => c.name.toLowerCase() === targetCus,
+      );
+      if (foundCus) {
+        setCustomer(foundCus.id);
+      }
+    }
+    if (!shipper && sourceOrder.shipperName) {
+      const targetShip = sourceOrder.shipperName.toLowerCase();
+      const foundShip = masterShippers.find((s) =>
+        targetShip.includes(s.name.toLowerCase()),
+      );
+      if (foundShip) {
+        setShipper(foundShip.id);
+      }
+    }
+    didSyncSourceMetaRef.current = true;
+  }, [
+    sourceOrder,
+    masterCustomers,
+    masterLocations,
+    masterShippers,
+    customer,
+    location,
+    shipper,
+  ]);
   const [productSearch, setProductSearch] = useState('');
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('Tất cả');
 
-  // Danh sách sản phẩm đã chọn (nạp từ đơn đang sửa HOẶC đơn đang sao chép)
+  // Danh sách sản phẩm đã chọn (rỗng khi tạo mới, chỉ nạp nếu từ Sửa đơn hoặc Sao chép đơn)
   const [selectedList, setSelectedList] = useState<SelectedProductItem[]>(() => {
     if (sourceOrder && Array.isArray(sourceOrder.items) && sourceOrder.items.length > 0) {
       return sourceOrder.items.map((it: any, idx: number) => ({
@@ -625,65 +341,86 @@ export const OrderAddPage: React.FC = () => {
         quantity: Number(it.quantity) || Number(it.qtyOrdered) || 1,
         returnedQty: isCopyMode ? 0 : (it.returnedQty !== undefined ? Number(it.returnedQty) : 0),
         price: Number(it.price) || Number(it.unitPrice) || 0,
-        vatRate: it.vatRate !== undefined ? Number(it.vatRate) : 8,
+        vatRate: it.vatRate !== undefined ? Number(it.vatRate) : 0,
       }));
     }
-    return [
-      {
-        id: 'p_ts_nuong_330',
-        name: 'Trà Sữa Nướng Hàn Châu 330ml',
-        sku: 'TS_NUONG_330',
-        category: 'TRÀ SỮA 330ML',
-        unit: 'Chai',
-        quantity: 20,
-        price: 22000,
-        vatRate: 8,
-      },
-      {
-        id: 'p_ts_hong_330',
-        name: 'Hồng Trà Sữa Hàn Châu 330ml',
-        sku: 'TS_HONG_330',
-        category: 'TRÀ SỮA 330ML',
-        unit: 'Chai',
-        quantity: 20,
-        price: 20000,
-        vatRate: 8,
-      },
-      {
-        id: 'p_ts_thaix_330',
-        name: 'Trà Sữa Thái Xanh Hàn Châu 330ml',
-        sku: 'TS_THAIX_330',
-        category: 'TRÀ SỮA 330ML',
-        unit: 'Chai',
-        quantity: 15,
-        price: 20000,
-        vatRate: 8,
-      },
-      {
-        id: 'p_pc_dau',
-        name: 'Panna Cotta Dâu Tây',
-        sku: 'PC_DAU',
-        category: 'PANNA COTTA',
-        unit: 'Hũ',
-        quantity: 10,
-        price: 15000,
-        vatRate: 8,
-      },
-      {
-        id: 'p_cf_machiato',
-        name: 'Cafe Machiato - Hàn Châu',
-        sku: 'TM_CFM',
-        category: 'COFFEE',
-        unit: 'Chai',
-        quantity: 10,
-        price: 22000,
-        vatRate: 10,
-      },
-    ];
+    return [];
   });
 
   const [isSlipModalOpen, setIsSlipModalOpen] = useState(false);
   const [slipModalData, setSlipModalData] = useState<DeliverySlipData | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Kiểm tra địa điểm hiện tại thuộc khu vực nào và có lấy VAT không
+  const selectedLocationObj = useMemo(() => {
+    if (!location) return null;
+    return (
+      masterLocations.find(
+        (l) => l.id === location || l.name.toLowerCase() === location.toLowerCase(),
+      ) ?? null
+    );
+  }, [location, masterLocations]);
+
+  const selectedLocationRegionId = useMemo(
+    () => (selectedLocationObj?.regionId ? String(selectedLocationObj.regionId) : ''),
+    [selectedLocationObj],
+  );
+
+  const regionPriceByProductId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!selectedLocationRegionId) return map;
+    for (const rp of masterRegionPrices) {
+      if (String(rp.regionId) === selectedLocationRegionId) {
+        map.set(String(rp.productId), Number(rp.unitPrice));
+      }
+    }
+    return map;
+  }, [selectedLocationRegionId, masterRegionPrices]);
+
+  const isVatDisabledForLocation = useMemo(
+    () => (selectedLocationObj ? selectedLocationObj.applyVat === false : false),
+    [selectedLocationObj],
+  );
+
+  // Khi chuyển sang địa điểm không lấy VAT -> tự động đặt VAT sản phẩm về 0%
+  React.useEffect(() => {
+    if (isVatDisabledForLocation) {
+      setSelectedList((prev) =>
+        prev.some((it) => it.vatRate !== 0)
+          ? prev.map((it) => ({ ...it, vatRate: 0 }))
+          : prev,
+      );
+    }
+  }, [isVatDisabledForLocation]);
+
+  // Chỉ khi TẠO ĐƠN MỚI (!isEditMode): tự động áp dụng bảng giá theo khu vực của địa điểm đã chọn
+  // (Các hoá đơn cũ đang sửa ở chế độ isEditMode giữ nguyên đơn giá cũ, không bị ảnh hưởng)
+  React.useEffect(() => {
+    if (isEditMode) return;
+    if (rawMasterProducts.length === 0) return;
+    setSelectedList((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((it) => {
+        const matchedProd = rawMasterProducts.find(
+          (p) =>
+            String(p.id) === String(it.id) ||
+            (it.sku && p.code === it.sku) ||
+            p.name === it.name,
+        );
+        if (!matchedProd) return it;
+        const targetPrice = regionPriceByProductId.has(String(matchedProd.id))
+          ? regionPriceByProductId.get(String(matchedProd.id))!
+          : Number(matchedProd.price || 0);
+        if (Number(it.price) !== targetPrice) {
+          changed = true;
+          return { ...it, price: targetPrice };
+        }
+        return it;
+      });
+      return changed ? next : prev;
+    });
+  }, [isEditMode, selectedLocationRegionId, regionPriceByProductId, rawMasterProducts]);
 
   // Set các ID đã chọn để tra cứu O(1)
   const selectedIdSet = useMemo(
@@ -691,21 +428,37 @@ export const OrderAddPage: React.FC = () => {
     [selectedList]
   );
 
-  // Lọc danh sách sản phẩm theo tìm kiếm và nhóm trà sữa
+  // Lọc danh sách sản phẩm theo tìm kiếm và nhóm trà sữa (kèm áp giá theo khu vực khi tạo đơn mới)
   const filteredProducts = useMemo(() => {
     const q = productSearch.toLowerCase().trim();
-    return MASTER_PRODUCTS.filter((p) => {
-      const matchCat =
-        selectedCategoryTab === 'Tất cả' || p.category === selectedCategoryTab;
-      if (!matchCat) return false;
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
-      );
-    });
-  }, [productSearch, selectedCategoryTab]);
+    return masterProducts
+      .filter((p) => {
+        const matchCat =
+          selectedCategoryTab === 'Tất cả' || p.category === selectedCategoryTab;
+        if (!matchCat) return false;
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q)
+        );
+      })
+      .map((p) => {
+        if (!isEditMode && regionPriceByProductId.has(String(p.id))) {
+          return {
+            ...p,
+            price: regionPriceByProductId.get(String(p.id))!,
+          };
+        }
+        return p;
+      });
+  }, [
+    masterProducts,
+    productSearch,
+    selectedCategoryTab,
+    isEditMode,
+    regionPriceByProductId,
+  ]);
 
   // Toggle tick chọn sản phẩm
   const handleToggleProduct = (product: ProductMaster) => {
@@ -713,6 +466,10 @@ export const OrderAddPage: React.FC = () => {
       // Bỏ chọn
       setSelectedList((prev) => prev.filter((item) => item.id !== product.id));
     } else {
+      const effectivePrice =
+        !isEditMode && regionPriceByProductId.has(String(product.id))
+          ? regionPriceByProductId.get(String(product.id))!
+          : product.price;
       // Chọn mới -> thêm xuống danh sách dưới
       setSelectedList((prev) => [
         ...prev,
@@ -723,8 +480,8 @@ export const OrderAddPage: React.FC = () => {
           category: product.category,
           unit: product.unit,
           quantity: 1,
-          price: product.price,
-          vatRate: product.vatRate,
+          price: effectivePrice,
+          vatRate: isVatDisabledForLocation ? 0 : product.vatRate,
         },
       ]);
     }
@@ -780,7 +537,7 @@ export const OrderAddPage: React.FC = () => {
 
   // Format ngày đã chọn DD/MM/YYYY
   const selectedDateStr = useMemo(() => {
-    if (!dateRange.from) return getTodayDateStr();
+    if (!dateRange.from) return getTomorrowDateStr();
     const d = dateRange.from;
     const day = String(d.getDate()).padStart(2, '0');
     const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -788,29 +545,71 @@ export const OrderAddPage: React.FC = () => {
     return `${day}/${month}/${year}`;
   }, [dateRange.from]);
 
-  // Kiểm tra cảnh báo phiếu đã tồn tại theo ĐỊA ĐIỂM vào ngày giao (check theo địa điểm, không check khách hàng)
-  const existingOrderWarning = useMemo(() => {
+  // Kiểm tra cảnh báo phiếu đã tồn tại theo ĐỊA ĐIỂM vào ngày giao
+  const existingOrderWarning = useMemo<ExistingOrderInfo | null>(() => {
     if (!location) return null;
-    return (
-      EXISTING_ORDERS.find(
-        (o) => o.locationId === location && o.dateStr === selectedDateStr
-      ) || null
+    const locObj = locationsList.find((l) => l.id === location || l.name === location);
+    if (!locObj) return null;
+    const found = getUnifiedOrdersList().find(
+      (o) =>
+        o.dateStr === selectedDateStr &&
+        o.locationName.toLowerCase() === locObj.name.toLowerCase(),
     );
-  }, [location, selectedDateStr]);
+    if (!found) return null;
+    return {
+      locationId: locObj.id,
+      locationName: found.locationName,
+      address: found.locationAddress,
+      contactPerson: found.contactPerson || '',
+      dateStr: found.dateStr,
+      orderCode: found.code,
+      itemCount: found.items.length,
+    };
+  }, [location, selectedDateStr, locationsList]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (selectedList.length === 0) {
-      alert('Vui lòng chọn ít nhất 1 sản phẩm để tạo phiếu giao hàng!');
+      showNotify('warning', 'Vui lòng chọn ít nhất 1 sản phẩm!');
       return;
     }
 
     if (isEditMode && editOrder) {
+      const customerObj = customersList.find(
+        (c) => c.id === customer || c.name === customer,
+      );
+      const locationObj = locationsList.find(
+        (l) => l.id === location || l.name === location,
+      );
+      const shipperObj = shippingList.find(
+        (s) => s.id === shipper || s.label === shipper,
+      );
+
+      const nextCustomerName =
+        customerObj?.name ||
+        locationObj?.customerName ||
+        editOrder.customerName;
+      const nextLocationName = locationObj?.name || editOrder.locationName;
+      const nextLocationAddress =
+        locationObj?.note ||
+        locationObj?.address ||
+        editOrder.locationAddress;
+      const nextContactPerson = locationObj?.note
+        ? `Liên hệ: ${locationObj.name}`
+        : editOrder.contactPerson;
+      const nextShipperName = shipperObj?.label || editOrder.shipperName;
+
       // Cập nhật đơn hàng đã sửa vào localStorage để đồng bộ với các trang danh sách
       const updatedOrder = {
         ...editOrder,
         dateStr: selectedDateStr,
         orderDate: selectedDateStr,
+        customerName: nextCustomerName,
+        locationName: nextLocationName,
+        locationAddress: nextLocationAddress,
+        contactPerson: nextContactPerson,
+        shipperName: nextShipperName,
         note,
         hasTagE: !isPXK, // Khi sửa đơn xong thì PGH đấy có chữ E màu đỏ còn PXK thì không cần!
         totalAmount: grandTotal,
@@ -834,81 +633,251 @@ export const OrderAddPage: React.FC = () => {
       };
 
       try {
-        const stored = JSON.parse(localStorage.getItem('vietthang_edited_orders') || '{}');
+        const stored = JSON.parse(localStorage.getItem('vietthang_edited_orders_v2') || '{}');
         stored[editOrder.id] = updatedOrder;
-        stored[editOrder.code] = updatedOrder;
-        localStorage.setItem('vietthang_edited_orders', JSON.stringify(stored));
+        if (editOrder.code) {
+          stored[editOrder.code] = updatedOrder;
+        }
+        localStorage.setItem('vietthang_edited_orders_v2', JSON.stringify(stored));
+
+        const storedApproved = JSON.parse(
+          localStorage.getItem('vietthang_approved_orders_v2') || '[]',
+        );
+        if (Array.isArray(storedApproved)) {
+          const nextApproved = storedApproved.map((item: any) =>
+            item.id === editOrder.id || (editOrder.code && item.code === editOrder.code)
+              ? { ...item, ...updatedOrder }
+              : item,
+          );
+          localStorage.setItem(
+            'vietthang_approved_orders_v2',
+            JSON.stringify(nextApproved),
+          );
+        }
+
+        window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
+
+        // Đẩy đơn đã chỉnh sửa lên Backend MySQL (PATCH /orders/:orderId)
+        const numEditOrderId = Number(editOrder.id);
+        if (!Number.isNaN(numEditOrderId) && numEditOrderId > 0) {
+          const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
+          const [dd, mm, yyyy] = selectedDateStr.split('/');
+          const isoDate =
+            dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
+          const mappedItems = selectedList
+            .map((it) => {
+              const matched = masterProds.find(
+                (p) => p.code === it.sku || p.name === it.name,
+              );
+              const numProdId = matched ? Number(matched.id) : Number(it.id);
+              if (!Number.isNaN(numProdId) && numProdId > 0) {
+                return {
+                  productId: numProdId,
+                  qtyOrdered: String(it.quantity),
+                  qtyReturned: String(it.returnedQty || 0),
+                  unitPrice: String(it.price ?? 0),
+                  vatRate: String(it.vatRate ?? 0),
+                };
+              }
+              return null;
+            })
+            .filter(Boolean);
+
+          const numCustomerId = Number(customer) || undefined;
+          const numLocationId = Number(location) || undefined;
+          const numShipperId =
+            shipper && !Number.isNaN(Number(shipper)) && Number(shipper) > 0
+              ? Number(shipper)
+              : undefined;
+
+          await httpRequest(`/orders/${numEditOrderId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              ...(numCustomerId ? { customerId: numCustomerId } : {}),
+              ...(numLocationId ? { locationId: numLocationId } : {}),
+              ...(numShipperId ? { shipperId: numShipperId } : {}),
+              ...(nextShipperName ? { shipperName: nextShipperName } : {}),
+              orderDate: isoDate,
+              deliveryAt: `${isoDate}T07:30:00.000Z`,
+              note: note || '',
+              ...(mappedItems.length > 0 ? { items: mappedItems } : {}),
+            }),
+          });
+          await syncOrdersFromBackend(true);
+        }
       } catch (err) {
         console.error(err);
       }
-      navigate(returnFrom === 'approval' ? '/orders/approval' : '/orders/list');
+      showNotify('success', `Đã lưu thay đổi phiếu ${editOrder.code} thành công!`);
+      navigate('/orders/list');
     } else {
-      // 1. TẠO ĐƠN MỚI (RA ĐƠN): Trạng thái CHỜ DUYỆT (pending) -> Chuyển sang trang Approval để duyệt
-      const customerObj = DEFAULT_CUSTOMERS.find((c) => c.id === customer);
-      const locationObj = DEFAULT_LOCATIONS.find((l) => l.id === location);
-      const shipperObj = DEFAULT_SHIPPING_METHODS.find((s) => s.id === shipper);
+      if (!customer) {
+        showNotify('error', 'Vui lòng chọn Khách hàng trước khi tạo phiếu!');
+        return;
+      }
+      const customerHasLocations = locationsList.some((l) => l.customerId === customer);
+      if (!location && customerHasLocations) {
+        showNotify('error', 'Vui lòng chọn Địa điểm giao hàng trước khi tạo phiếu!');
+        return;
+      }
+
+      setIsSubmitting(true);
+      const customerObj = customersList.find((c) => c.id === customer);
+      const locationObj = locationsList.find((l) => l.id === location);
+      const shipperObj = shippingList.find((s) => s.id === shipper);
+
+      // 1. Đẩy đơn mới lên Backend MySQL trước để lấy đúng 1 mã đơn duy nhất (tránh nhân đôi phiếu local + server)
+      let createdServerOrder: any = null;
+      try {
+        const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
+        const [dd, mm, yyyy] = selectedDateStr.split('/');
+        const isoDate =
+          dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
+        const mappedItems = selectedList
+          .map((it) => {
+            const matched = masterProds.find(
+              (p) => p.code === it.sku || p.name === it.name,
+            );
+            const numProdId = matched ? Number(matched.id) : Number(it.id);
+            if (!Number.isNaN(numProdId) && numProdId > 0) {
+              return {
+                productId: numProdId,
+                qtyOrdered: String(it.quantity),
+                unitPrice: String(it.price ?? 0),
+              };
+            }
+            return null;
+          })
+          .filter(Boolean);
+
+        const numCustomerId = Number(customer) || 1;
+        const numLocationId = Number(location) || 1;
+        const numShipperId = shipper && !Number.isNaN(Number(shipper)) && Number(shipper) > 0
+          ? Number(shipper)
+          : undefined;
+        if (mappedItems.length > 0) {
+          createdServerOrder = await httpRequest<any>('/orders', {
+            method: 'POST',
+            body: JSON.stringify({
+              customerId: numCustomerId,
+              locationId: numLocationId,
+              ...(numShipperId ? { shipperId: numShipperId } : {}),
+              ...(shipperObj?.label ? { shipperName: shipperObj.label } : {}),
+              orderDate: isoDate,
+              deliveryAt: `${isoDate}T07:30:00.000Z`,
+              note: note || undefined,
+              items: mappedItems,
+            }),
+          });
+        }
+      } catch (err) {
+        console.error('[OrderAddPage] Lỗi đẩy đơn mới lên Backend POST /orders:', err);
+      }
+
+      if (createdServerOrder?.code) {
+        await syncOrdersFromBackend(true);
+        setIsSubmitting(false);
+        showNotify('success', `Đã tạo phiếu ${createdServerOrder.code} thành công!`);
+        navigate('/orders/list', {
+          state: {
+            newlyCreatedOrderCode: createdServerOrder.code,
+            createdDateStr: selectedDateStr,
+          },
+        });
+        return;
+      }
+
+      // Fallback lưu local chỉ khi chưa kết nối được Backend
       const randSeq = Math.floor(100 + Math.random() * 900);
-      const newCode = `DH-${randSeq}`;
+      const newCode = `PGH-${randSeq}`;
 
-      // Đánh giá tồn kho: Nếu tổng số lượng <= 80 thì Xanh, nếu lớn hơn thì Vàng
-      const totalOrderedQty = selectedList.reduce((sum, it) => sum + it.quantity, 0);
-      const checkLevel = totalOrderedQty <= 80 ? 'green' : 'yellow';
-
-      const newPendingOrder = {
-        id: String(Date.now()),
+      const newApprovedOrder = {
+        id: `ord_${Date.now()}`,
         code: newCode,
-        orderType: 'standard',
-        parentOrderCode: null,
-        customerId: Number(customer) || 1,
-        customerCode: customerObj?.id?.toUpperCase() || 'KH-VT',
+        kind: 'pgh' as const,
+        dateStr: selectedDateStr,
         customerName: customerObj?.name || 'KHÁCH HÀNG MỚI',
-        locationId: Number(location) || 1,
         locationName: locationObj?.name || customerObj?.location || 'Cơ sở khách hàng',
         locationAddress: locationObj?.note || customerObj?.location || 'Số 10 Thụy Khuê, Tây Hồ, Hà Nội',
-        orderDate: selectedDateStr,
-        deliveryAt: `${selectedDateStr} 07:30:00`,
-        status: 'pending', // Chờ duyệt
-        checkLevel,
-        totalBeforeVat: String(subtotalPrice),
-        totalVat: String(totalVat),
-        totalAmount: String(grandTotal),
         contactPerson: locationObj?.note ? `Liên hệ: ${locationObj.name}` : 'Dung - 097.484.6310',
-        salesPerson: 'Chị Ly - 086.709.9978',
+        salesPerson: '',
         shipperName: shipperObj?.label || 'A Lương',
         note,
+        subtotal: subtotalPrice,
+        vatAmount: totalVat,
+        totalAmount: grandTotal,
         items: selectedList.map((it, idx) => ({
           id: String(Date.now() + idx),
-          productId: 101 + idx,
-          productCode: it.sku,
-          productName: it.name,
-          packageSpec: it.unit,
+          sku: it.sku,
+          name: it.name,
+          category: it.category || 'TRÀ SỮA 330ML',
           unit: it.unit,
-          qtyOrdered: String(it.quantity),
-          unitPrice: String(it.price),
-          vatRate: String(it.vatRate),
-          qtyFromStock: checkLevel === 'green' ? String(it.quantity) : '0.000',
-          qtyToProduce: checkLevel === 'green' ? '0.000' : String(it.quantity),
+          quantity: it.quantity,
+          returnedQty: it.returnedQty || 0,
+          price: it.price,
+          vatRate: it.vatRate,
         })),
-        materialShortages: [],
       };
 
       try {
-        const storedPending = JSON.parse(localStorage.getItem('vietthang_pending_orders') || '[]');
-        storedPending.unshift(newPendingOrder);
-        localStorage.setItem('vietthang_pending_orders', JSON.stringify(storedPending));
+        const storedApproved = JSON.parse(localStorage.getItem('vietthang_approved_orders_v2') || '[]');
+        storedApproved.unshift(newApprovedOrder);
+        localStorage.setItem('vietthang_approved_orders_v2', JSON.stringify(storedApproved));
       } catch (err) {
         console.error(err);
       }
 
-      // Thông báo và chuyển hướng sang trang Approval để duyệt
-      navigate('/orders/approval', {
-        state: { newlyCreatedOrderCode: newCode },
+      try {
+        addOrderToKitchenProduction({
+          id: newApprovedOrder.id,
+          code: newCode,
+          orderType: 'standard',
+          parentOrderCode: null,
+          customerId: Number(customer) || 1,
+          customerCode: customerObj?.id?.toUpperCase() || 'KH-VT',
+          customerName: newApprovedOrder.customerName,
+          locationId: Number(location) || 1,
+          locationName: newApprovedOrder.locationName,
+          locationAddress: newApprovedOrder.locationAddress,
+          orderDate: selectedDateStr,
+          deliveryAt: `${selectedDateStr} 07:30:00`,
+          status: 'approved',
+          checkLevel: 'yellow',
+          totalBeforeVat: String(subtotalPrice),
+          totalVat: String(totalVat),
+          totalAmount: String(grandTotal),
+          note,
+          items: selectedList.map((it, idx) => ({
+            id: String(Date.now() + idx),
+            productId: 101 + idx,
+            productCode: it.sku,
+            productName: it.name,
+            packageSpec: it.unit,
+            unit: it.unit,
+            qtyOrdered: String(it.quantity),
+            unitPrice: String(it.price),
+            vatRate: String(it.vatRate),
+            qtyFromStock: '0.000',
+            qtyToProduce: String(it.quantity),
+          })),
+          materialShortages: [],
+        });
+      } catch (err) {
+        console.error(err);
+      }
+
+      setIsSubmitting(false);
+      navigate('/orders/list', {
+        state: {
+          newlyCreatedOrderCode: newCode,
+          createdDateStr: selectedDateStr,
+        },
       });
     }
   };
 
   return (
-    <div className="space-y-4 max-w-[1250px] mx-auto pb-16">
+    <div className="space-y-4 w-full pb-16">
       {/* Breadcrumb đầu trang */}
       <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 pb-0.5 px-0.5">
         <span
@@ -919,7 +888,7 @@ export const OrderAddPage: React.FC = () => {
         </span>
         <span className="text-slate-300">/</span>
         <span
-          onClick={() => navigate(returnFrom === 'approval' ? '/orders/approval' : '/orders/list')}
+          onClick={() => navigate('/orders/list')}
           className="text-blue-600 hover:underline cursor-pointer font-medium"
         >
           QL PHIẾU HÀNG
@@ -973,9 +942,43 @@ export const OrderAddPage: React.FC = () => {
             showDateTabs={false}
             columns={2}
             customer={customer}
-            onCustomerChange={setCustomer}
+            customersList={customersList}
+            locationsList={locationsList}
+            shippingList={shippingList}
+            onCustomerChange={(newCust) => {
+              setCustomer(newCust);
+              const matchedLoc = locationsList.find((l) =>
+                (l.customerId && (l.customerId === newCust || l.customerId.toLowerCase() === newCust.toLowerCase())) ||
+                (l.customerName && l.customerName.toLowerCase().includes(newCust.toLowerCase()))
+              );
+              if (matchedLoc) {
+                setLocation(matchedLoc.id);
+                const locMaster = masterLocations.find((ml) => ml.id === matchedLoc.id);
+                if (locMaster?.shipperId) {
+                  setShipper(locMaster.shipperId);
+                }
+              } else {
+                setLocation('');
+              }
+            }}
             location={location}
-            onLocationChange={setLocation}
+            onLocationChange={(newLoc) => {
+              setLocation(newLoc);
+              if (newLoc) {
+                const locObj = locationsList.find(
+                  (l) => l.id === newLoc || l.name === newLoc,
+                );
+                if (locObj?.customerId) {
+                  setCustomer(locObj.customerId);
+                }
+                const locMaster = masterLocations.find(
+                  (ml) => ml.id === newLoc || ml.name === newLoc,
+                );
+                if (locMaster?.shipperId) {
+                  setShipper(locMaster.shipperId);
+                }
+              }
+            }}
             shippingMethod={shipper}
             onShippingMethodChange={setShipper}
           />
@@ -1084,7 +1087,7 @@ export const OrderAddPage: React.FC = () => {
 
               {/* BỘ LỌC CHIP PHÂN LOẠI NHÓM TRÀ SỮA & NƯỚC (THEO ĐÚNG ẢNH MẪU) */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5 no-scrollbar">
-                {MILK_TEA_CATEGORIES.map((cat) => (
+                {milkTeaCategories.map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -1259,7 +1262,6 @@ export const OrderAddPage: React.FC = () => {
                         <input
                           type="number"
                           min="0"
-                          max={item.quantity}
                           value={item.returnedQty !== undefined && item.returnedQty !== 0 ? item.returnedQty : ''}
                           placeholder="0"
                           onChange={(e) =>
@@ -1337,25 +1339,20 @@ export const OrderAddPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    const locObj = DEFAULT_LOCATIONS.find(
+                    const custObj = customersList.find((c) => c.id === customer);
+                    const locObj = locationsList.find(
                       (l) => l.id === location || l.name === location
                     );
-                    const isCVA = location === 'hn_cva';
+                    const shipObj = shippingList.find((s) => s.id === shipper);
                     setSlipModalData({
-                      orderCode: 'PGH-09618',
+                      orderCode: isEditMode ? editCode : 'PGH-MỚI',
                       createdDate: selectedDateStr,
-                      customerName: isCVA
-                        ? 'CHU VĂN THỨC (CƠ SỞ THPT CHU VĂN AN)'
-                        : locObj
-                          ? `${locObj.name} (${locObj.note})`
-                          : 'UBF_THCS NHA TRANG - THÁI NGUYÊN',
-                      address: isCVA
-                        ? 'Số 10 Thụy Khuê, P. Thụy Khuê, Q. Tây Hồ, Hà Nội'
-                        : 'Tổ 18, Phường Phan Đình Phùng, Thành phố Thái Nguyên, Tỉnh Thái Nguyên',
-                      contactPerson: isCVA
-                        ? 'Thầy Thức - 098.345.6789'
-                        : 'Dung - 097.484.6310',
-                      shipperName: shipper === 'a_luong' ? 'A Lương' : 'Ship_UBF_TN',
+                      customerName: custObj?.name || locObj?.customerName || 'Chưa chọn khách hàng',
+                      address: locObj?.address || locObj?.note || custObj?.address || '—',
+                      contactPerson: locObj?.name || '—',
+                      locationName: locObj?.name || undefined,
+                      hideVat: isVatDisabledForLocation,
+                      shipperName: shipObj?.label || 'Chưa chọn ship',
                       note: note,
                       items: selectedList.map((item) => ({
                         id: item.id,
@@ -1392,7 +1389,9 @@ export const OrderAddPage: React.FC = () => {
                     <th className="px-4 py-3 w-24 text-center">SL GIAO</th>
                     <th className="px-4 py-3 w-24 text-center">SL TRẢ</th>
                     <th className="px-4 py-3 w-28 text-right">GIÁ</th>
-                    <th className="px-4 py-3 w-20 text-center">VAT</th>
+                    {!isVatDisabledForLocation && (
+                      <th className="px-4 py-3 w-20 text-center">VAT</th>
+                    )}
                     <th className="px-4 py-3 w-32 text-right">TỔNG</th>
                   </tr>
                 </thead>
@@ -1428,9 +1427,11 @@ export const OrderAddPage: React.FC = () => {
                             <td className="px-4 py-3.5 text-right font-semibold text-slate-900">
                               {formatMoneyNoUnit(item.price)}
                             </td>
-                            <td className="px-4 py-3.5 text-center font-semibold text-slate-800">
-                              {item.vatRate}%
-                            </td>
+                            {!isVatDisabledForLocation && (
+                              <td className="px-4 py-3.5 text-center font-semibold text-slate-800">
+                                {item.vatRate}%
+                              </td>
+                            )}
                             <td className="px-4 py-3.5 text-right font-semibold text-slate-900">
                               {formatMoneyNoUnit(itemTotal)}
                             </td>
@@ -1438,29 +1439,33 @@ export const OrderAddPage: React.FC = () => {
                         );
                       })}
 
-                      {/* DÒNG 1: TỔNG GIÁ TRỊ TRƯỚC THUẾ */}
-                      <tr className="border-t border-slate-200">
-                        <td colSpan={9} className="px-4 py-2.5 text-right font-bold text-slate-900">
-                          Tổng giá trị trước thuế
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-bold text-slate-900">
-                          {formatMoneyNoUnit(subtotalPrice)}
-                        </td>
-                      </tr>
+                      {!isVatDisabledForLocation && (
+                        <>
+                          {/* DÒNG 1: TỔNG GIÁ TRỊ TRƯỚC THUẾ */}
+                          <tr className="border-t border-slate-200">
+                            <td colSpan={9} className="px-4 py-2.5 text-right font-bold text-slate-900">
+                              Tổng giá trị trước thuế
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-bold text-slate-900">
+                              {formatMoneyNoUnit(subtotalPrice)}
+                            </td>
+                          </tr>
 
-                      {/* DÒNG 2: TỔNG TIỀN THUẾ */}
-                      <tr>
-                        <td colSpan={9} className="px-4 py-2.5 text-right font-bold text-slate-900">
-                          Tổng tiền thuế
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-bold text-slate-900">
-                          {formatMoneyNoUnit(totalVat)}
-                        </td>
-                      </tr>
+                          {/* DÒNG 2: TỔNG TIỀN THUẾ */}
+                          <tr>
+                            <td colSpan={9} className="px-4 py-2.5 text-right font-bold text-slate-900">
+                              Tổng tiền thuế
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-bold text-slate-900">
+                              {formatMoneyNoUnit(totalVat)}
+                            </td>
+                          </tr>
+                        </>
+                      )}
 
                       {/* DÒNG 3: TỔNG GIÁ TRỊ ĐƠN HÀNG */}
-                      <tr>
-                        <td colSpan={9} className="px-4 py-2.5 text-right font-extrabold text-slate-900">
+                      <tr className={isVatDisabledForLocation ? 'border-t border-slate-200' : ''}>
+                        <td colSpan={isVatDisabledForLocation ? 8 : 9} className="px-4 py-2.5 text-right font-extrabold text-slate-900">
                           Tổng giá trị đơn hàng
                         </td>
                         <td className="px-4 py-2.5 text-right font-extrabold text-slate-900">
@@ -1470,7 +1475,7 @@ export const OrderAddPage: React.FC = () => {
 
                       {/* DÒNG 4: SỐ TIỀN BẰNG CHỮ */}
                       <tr>
-                        <td colSpan={10} className="px-4 py-3 text-right text-slate-700">
+                        <td colSpan={isVatDisabledForLocation ? 9 : 10} className="px-4 py-3 text-right text-slate-700">
                           <span className="font-medium">Số tiền bằng chữ: </span>
                           <span className="font-bold text-slate-800">{amountInWords}</span>
                         </td>

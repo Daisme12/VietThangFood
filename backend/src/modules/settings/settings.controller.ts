@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from '@nestjs/common';
 import { BulkUpdateSettingsDto } from './dto/settings.dto';
 import { SettingsService } from './settings.service';
 
@@ -22,6 +22,56 @@ export class SettingsController {
   @Put()
   async updateSettings(@Body() dto: BulkUpdateSettingsDto) {
     return this.settingsService.updateSettings(dto);
+  }
+
+  /**
+   * Lấy danh sách báo cáo lỗi & log cho Admin.
+   * GET /api/v1/settings/error-logs
+   */
+  @Get('error-logs')
+  async listErrorLogs() {
+    return this.settingsService.listErrorLogs();
+  }
+
+  /**
+   * Ghi nhận báo lỗi từ người dùng kèm log kỹ thuật tại thời điểm lỗi.
+   * POST /api/v1/settings/error-logs
+   */
+  @Post('error-logs')
+  async createErrorLog(
+    @Body()
+    body: {
+      userNote: string;
+      userName?: string;
+      route?: string;
+      userAgent?: string;
+      logs?: Array<{
+        time: string;
+        source: string;
+        message: string;
+        detail?: string;
+      }>;
+    },
+  ) {
+    return this.settingsService.createErrorLog(body);
+  }
+
+  /**
+   * Đánh dấu báo lỗi đã được Admin xử lý.
+   * PATCH /api/v1/settings/error-logs/:id/resolve
+   */
+  @Patch('error-logs/:id/resolve')
+  async resolveErrorLog(@Param('id') id: string) {
+    return this.settingsService.resolveErrorLog(id);
+  }
+
+  /**
+   * Xoá toàn bộ nhật ký lỗi.
+   * DELETE /api/v1/settings/error-logs
+   */
+  @Delete('error-logs')
+  async clearErrorLogs() {
+    return this.settingsService.clearErrorLogs();
   }
 }
 

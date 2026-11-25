@@ -1,89 +1,131 @@
 import React from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  InboxOutlined,
+  AuditOutlined,
+  DeleteOutlined,
+  BarChartOutlined,
+  DashboardOutlined,
+} from '@ant-design/icons';
 
-const INVENTORY_SUB_ROUTES: Array<{
+const INVENTORY_TABS: Array<{
   to: string;
-  stepBadge: string;
-  title: string;
-  subtitle: string;
+  label: string;
+  icon: React.ReactNode;
+  activeColorClass: string;
 }> = [
   {
     to: '/inventory/purchases',
-    stepBadge: 'TRANG 11',
-    title: 'Hàng Nhập & Phiếu Nhập',
-    subtitle: 'purchase_items → import',
+    label: 'Nhập hàng',
+    icon: <InboxOutlined />,
+    activeColorClass: 'text-emerald-600',
   },
   {
     to: '/inventory/stocktake',
-    stepBadge: 'TRANG 12',
-    title: 'Kiểm Kê Cuối Ngày',
-    subtitle: 'Chốt tồn → adjustment',
+    label: 'Kiểm kê kho (Cuối tuần)',
+    icon: <AuditOutlined />,
+    activeColorClass: 'text-amber-600',
   },
   {
     to: '/inventory/waste-loss',
-    stepBadge: 'TRANG 13',
-    title: 'Hủy & Hao Hụt',
-    subtitle: 'Trừ tồn → waste_loss',
+    label: 'Hủy / Hao hụt',
+    icon: <DeleteOutlined />,
+    activeColorClass: 'text-rose-600',
   },
   {
     to: '/inventory/report',
-    stepBadge: 'TRANG 14',
-    title: 'Báo Cáo Tồn Kho',
-    subtitle: 'Nhập - Xuất - Tồn & Excel',
+    label: 'Báo cáo tồn kho',
+    icon: <BarChartOutlined />,
+    activeColorClass: 'text-blue-600',
+  },
+  {
+    to: '/inventory/overview',
+    label: 'Tồn kho tức thời',
+    icon: <DashboardOutlined />,
+    activeColorClass: 'text-indigo-600',
   },
 ];
 
 export const InventoryModuleView: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const currentTabTitle =
+    INVENTORY_TABS.find((t) => location.pathname.startsWith(t.to))?.label ||
+    'Quản lý kho';
+
+  const isPurchaseAdd =
+    location.pathname.includes('/purchases/add') ||
+    location.pathname.includes('/purchases/create');
+  const isPurchaseEdit = location.pathname.includes('/purchases/edit');
+
   return (
-    <div className="space-y-6">
-      {/* Thanh chuyển đổi giữa 4 trang của Phân hệ Kho */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-        {INVENTORY_SUB_ROUTES.map((route) => (
-          <NavLink
-            key={route.to}
-            to={route.to}
-            className={({ isActive }) =>
-              `group relative overflow-hidden rounded-2xl border p-4 text-left transition-all duration-200 ${
-                isActive
-                  ? 'border-emerald-600 bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-lg shadow-emerald-600/20'
-                  : 'border-slate-200/90 bg-white text-slate-800 shadow-2xs hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md'
-              }`
-            }
+    <div className="space-y-4 pb-16">
+      {/* HÀNG 1: Breadcrumb + Thanh chuyển đổi tab đồng bộ với trang QL Phiếu hàng */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 print-hidden">
+        <div className="flex items-center gap-2 text-xs">
+          <span
+            onClick={() => navigate('/')}
+            className="text-blue-600 font-semibold cursor-pointer hover:underline"
           >
-            {({ isActive }) => (
-              <>
-                <div className="flex items-center justify-between">
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold tracking-wider uppercase ${
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : 'bg-emerald-50 text-emerald-700'
-                    }`}
-                  >
-                    {route.stepBadge}
-                  </span>
-                  <span
-                    className={`text-xs font-bold ${
-                      isActive
-                        ? 'text-white'
-                        : 'text-slate-300 group-hover:text-emerald-600'
-                    }`}
-                  >
-                    →
-                  </span>
-                </div>
-                <div className="mt-2 text-sm font-extrabold">{route.title}</div>
-                <div
-                  className={`mt-0.5 font-mono text-[11px] ${
-                    isActive ? 'text-emerald-100' : 'text-slate-500'
-                  }`}
-                >
-                  {route.subtitle}
-                </div>
-              </>
-            )}
-          </NavLink>
-        ))}
+            Home
+          </span>
+          <span className="text-slate-400">/</span>
+          <span className="font-extrabold text-slate-800 tracking-wide uppercase">
+            QL KHO
+          </span>
+          <span className="text-slate-300">•</span>
+          <span
+            onClick={() => (isPurchaseAdd || isPurchaseEdit) && navigate('/inventory/purchases')}
+            className={`font-semibold ${
+              isPurchaseAdd || isPurchaseEdit
+                ? 'text-blue-600 cursor-pointer hover:underline'
+                : 'text-slate-600'
+            }`}
+          >
+            {currentTabTitle}
+          </span>
+          {isPurchaseAdd && (
+            <>
+              <span className="text-slate-300">/</span>
+              <span className="font-bold text-slate-800 uppercase">Tạo phiếu nhập</span>
+            </>
+          )}
+          {isPurchaseEdit && (
+            <>
+              <span className="text-slate-300">/</span>
+              <span className="font-bold text-slate-800 uppercase">Chỉnh sửa phiếu</span>
+            </>
+          )}
+        </div>
+
+        {/* Thanh chuyển đổi giữa các màn hình Kho (Pill Tabs giống QL Phiếu hàng) */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center bg-slate-200/80 p-1 rounded-xl text-xs font-bold border border-slate-300/60 gap-0.5">
+            {INVENTORY_TABS.map((tab) => (
+              <NavLink
+                key={tab.to}
+                to={tab.to}
+                className={({ isActive }) =>
+                  `px-3.5 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-white text-slate-900 font-bold shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className={isActive ? tab.activeColorClass : 'text-slate-500'}>
+                      {tab.icon}
+                    </span>
+                    <span>{tab.label}</span>
+                  </>
+                )}
+              </NavLink>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Render Route con tương ứng */}

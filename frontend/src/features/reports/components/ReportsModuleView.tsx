@@ -1,78 +1,82 @@
 import React from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import {
+  LineChartOutlined,
+  AccountBookOutlined,
+  CalendarOutlined,
+} from '@ant-design/icons';
 
-const REPORTS_SUB_ROUTES: Array<{
-  to: string;
-  stepBadge: string;
-  title: string;
-  subtitle: string;
-}> = [
+const REPORT_TABS = [
   {
     to: '/reports/revenue',
-    stepBadge: 'TRANG 15',
-    title: 'Báo Cáo Phân Tích Doanh Thu',
-    subtitle: 'Thống kê theo Khách hàng, Điểm giao, Sản phẩm, Danh mục & Biểu đồ',
+    label: 'Báo cáo Doanh thu',
+    icon: <LineChartOutlined />,
+    activeColorClass: 'text-emerald-600',
   },
   {
     to: '/reports/debts',
-    stepBadge: 'TRANG 16',
-    title: 'Báo Cáo Đối Soát Công Nợ Khách Hàng',
-    subtitle: 'Gom nhóm theo Điểm giao / Khách hàng, Xuất Excel & In Biên Bản Đối Chiếu',
+    label: 'Báo cáo Lãi / Lỗ',
+    icon: <AccountBookOutlined />,
+    activeColorClass: 'text-blue-600',
+  },
+  {
+    to: '/reports/monthly',
+    label: 'Báo cáo Tháng',
+    icon: <CalendarOutlined />,
+    activeColorClass: 'text-amber-600',
   },
 ];
 
 export const ReportsModuleView: React.FC = () => {
+  const location = useLocation();
+  const currentTabTitle =
+    REPORT_TABS.find((t) => location.pathname.startsWith(t.to))?.label ||
+    'Báo cáo';
+
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {REPORTS_SUB_ROUTES.map((route) => (
-          <NavLink
-            key={route.to}
-            to={route.to}
-            className={({ isActive }) =>
-              `group relative overflow-hidden rounded-2xl border p-4 text-left transition-all duration-200 ${
-                isActive
-                  ? 'border-emerald-600 bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-lg shadow-emerald-600/20'
-                  : 'border-slate-200/90 bg-white text-slate-800 shadow-2xs hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md'
-              }`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <div className="flex items-center justify-between">
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold tracking-wider uppercase ${
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : 'bg-emerald-50 text-emerald-700'
-                    }`}
-                  >
-                    {route.stepBadge}
-                  </span>
-                  <span
-                    className={`text-xs font-bold ${
-                      isActive
-                        ? 'text-white'
-                        : 'text-slate-300 group-hover:text-emerald-600'
-                    }`}
-                  >
-                    →
-                  </span>
-                </div>
-                <div className="mt-2 text-sm font-extrabold">{route.title}</div>
-                <div
-                  className={`mt-0.5 text-xs ${
-                    isActive ? 'text-emerald-100' : 'text-slate-500'
-                  }`}
-                >
-                  {route.subtitle}
-                </div>
-              </>
-            )}
-          </NavLink>
-        ))}
+    <div className="space-y-4 pb-16">
+      {/* HÀNG 1: Breadcrumb + Thanh chuyển đổi tab đồng bộ với các phân hệ khác */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 print-hidden">
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-blue-600 font-semibold">Home</span>
+          <span className="text-slate-400">/</span>
+          <span className="font-extrabold text-slate-800 tracking-wide uppercase">
+            BÁO CÁO
+          </span>
+          <span className="text-slate-300">•</span>
+          <span className="font-semibold text-slate-600">{currentTabTitle}</span>
+        </div>
+
+        {/* Thanh chuyển đổi giữa các màn hình Báo cáo (Segmented Pill Tabs) */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center bg-slate-200/80 p-1 rounded-xl text-xs font-bold border border-slate-300/60 gap-0.5">
+            {REPORT_TABS.map((tab) => (
+              <NavLink
+                key={tab.to}
+                to={tab.to}
+                className={({ isActive }) =>
+                  `px-3.5 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-white text-slate-900 font-bold shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className={isActive ? tab.activeColorClass : 'text-slate-500'}>
+                      {tab.icon}
+                    </span>
+                    <span>{tab.label}</span>
+                  </>
+                )}
+              </NavLink>
+            ))}
+          </div>
+        </div>
       </div>
 
+      {/* Render Route con tương ứng */}
       <Outlet />
     </div>
   );

@@ -401,6 +401,118 @@ export class InventoryService {
     );
   }
 
+  async updatePurchaseReceipt(
+    code: string,
+    dto: CreatePurchaseReceiptDto,
+    userId: number,
+  ): Promise<PurchaseReceiptGroupView> {
+    const targetCode = (code || dto.receiptCode || '').trim();
+    if (!targetCode) {
+      throw new BadRequestException('Thiếu mã phiếu nhập kho cần cập nhật.');
+    }
+
+    await this.prisma.$transaction(async (tx: PrismaTx) => {
+      const existingItems = await tx.purchaseItem.findMany({
+        where: { receiptCode: targetCode },
+        select: { id: true },
+      });
+      if (existingItems.length > 0) {
+        const ids = existingItems.map((i) => i.id);
+        await tx.stockMovement.deleteMany({
+          where: {
+            refTable: 'purchase_items',
+            refId: { in: ids },
+          },
+        });
+        await tx.purchaseItem.deleteMany({
+          where: { id: { in: ids } },
+        });
+      }
+    });
+
+    return this.createPurchaseReceipt(
+      {
+        ...dto,
+        receiptCode: dto.receiptCode?.trim() || targetCode,
+      },
+      userId,
+    );
+  }
+
+  async deletePurchaseReceipt(code: string): Promise<boolean> {
+    const targetCode = (code || '').trim();
+    if (!targetCode) {
+      throw new BadRequestException('Thiếu mã phiếu nhập kho cần xóa.');
+    }
+
+    await this.prisma.$transaction(async (tx: PrismaTx) => {
+      const existingItems = await tx.purchaseItem.findMany({
+        where: { receiptCode: targetCode },
+        select: { id: true },
+      });
+      if (existingItems.length > 0) {
+        const ids = existingItems.map((i) => i.id);
+        await tx.stockMovement.deleteMany({
+          where: {
+            refTable: 'purchase_items',
+            refId: { in: ids },
+          },
+        });
+        await tx.purchaseItem.updateMany({
+          where: { id: { in: ids } },
+          data: { isHidden: true },
+        });
+      }
+    });
+
+    return true;
+  }
+
+  async submitDailyProduction(
+    body: {
+      productionDate: string;
+      note?: string;
+      items: Array<{ productId: number; qty: string | number; note?: string }>;
+    },
+    userId: number,
+  ) {
+    const dateObj = body.productionDate ? new Date(body.productionDate) : new Date();
+    const items = Array.isArray(body.items) ? body.items : [];
+    let updatedCount = 0;
+    let totalQty = 0;
+
+    await this.prisma.$transaction(async (tx: PrismaTx) => {
+      for (const it of items) {
+        const productId = Number(it.productId);
+        const qtyNum = Number(it.qty);
+        if (!productId || Number.isNaN(qtyNum) || qtyNum <= 0) continue;
+
+        await tx.stockMovement.create({
+          data: {
+            movementDate: dateObj,
+            movementType: StockMovementType.production_in,
+            productId,
+            materialId: null,
+            qty: new Prisma.Decimal(qtyNum).toDecimalPlaces(3),
+            refTable: 'daily_production',
+            refId: null,
+            note: it.note?.trim() || body.note?.trim() || 'Ghi nhận tổng sản xuất cuối ngày',
+            createdBy: userId,
+          },
+        });
+        updatedCount++;
+        totalQty += qtyNum;
+      }
+    });
+
+    return {
+      success: true,
+      updatedCount,
+      totalQty,
+      message: `Đã lưu sản xuất (+${totalQty} SP vào kho)`,
+    };
+  }
+
   // ==========================================================================
   // TRANG 12: KIỂM KÊ CUỐI NGÀY (stock_movements: adjustment)
   // ==========================================================================

@@ -1,1024 +1,1832 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Button } from '../../../components/ui/Button';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { httpRequest } from '../../../lib/httpClient';
+import { Select, MenuItem, FormControl } from '@mui/material';
 import {
-  formatCurrencyVnd,
-  formatQuantity,
+  LineChartOutlined,
+  SearchOutlined,
+  UserOutlined,
+  EnvironmentOutlined,
+  CarOutlined,
+  DownOutlined,
+  UpOutlined,
+  FileExcelOutlined,
+  WalletOutlined,
+  CheckCircleOutlined,
+  EditOutlined,
+  DeleteOutlined,
+  EyeOutlined,
+} from '@ant-design/icons';
+import {
+  DateRangePicker,
+  DateRangePickerValue,
+} from '../../../components/ui/DateRangePicker';
+import {
+  getSystemToday,
+  getTodayDateStr,
+  formatDisplayDate,
+  parseOrderDate,
+  formatSpaceNumber as fmtSpace,
 } from '../../../lib/formatters';
 import {
-  useReportFilterCatalogs,
-  useRevenueReport,
-} from '../hooks/useReports';
+  SharedApprovedOrderRecord,
+  getUnifiedOrdersList,
+  markOrderDeleted,
+  calcOrderTotals,
+  PAID_ORDERS_EVENT,
+  readPaidOrdersMap,
+  savePaidOrdersMap,
+  getRelatedOrderKeys,
+  isOrderPaidSynced,
+  KITCHEN_PRODUCTION_EVENT,
+} from '../../../lib/kitchenProductionStore';
 import {
-  RevenueBreakdownRow,
-  RevenueDimension,
-} from '../types/reports.types';
-import { exportRevenueReportToExcel } from '../utils/reportExport';
+  DeliverySlipModal,
+  DeliverySlipData,
+} from '../../orders/components/DeliverySlipModal';
+import {
+  exportDebtWorkbook,
+  exportDebtReconciliationWorkbook,
+} from '../utils/debtExcelExport';
+import {
+  commonSelectSx,
+  commonMenuProps,
+} from '../../../styles/commonUiTheme';
+import { showNotify } from '../../../lib/notify';
 
-type FilterPeriodMode = 'date_range' | 'month';
-type ChartType = 'bar' | 'line';
-type ChartDataSource = 'dimension' | 'daily';
+type WeekTabKey = 'w_minus_4' | 'w_minus_3' | 'w_minus_2' | 'w_minus_1' | 'w_current' | 'w_next';
 
-const DIMENSION_OPTIONS: Array<{
-  key: RevenueDimension;
-  label: string;
-  shortDesc: string;
-}> = [
-  {
-    key: 'customer',
-    label: 'Theo Khách hàng',
-    shortDesc: 'Phân tích doanh thu thực giao theo từng đối tác khách hàng',
-  },
-  {
-    key: 'location',
-    label: 'Theo Địa điểm',
-    shortDesc: 'Phân tích doanh thu theo từng điểm giao nhận thực tế',
-  },
-  {
-    key: 'product',
-    label: 'Theo Sản phẩm',
-    shortDesc: 'Phân tích sản lượng thực giao & doanh thu từng mã SKU',
-  },
-  {
-    key: 'category',
-    label: 'Theo Danh mục (Category)',
-    shortDesc: 'Phân tích tỷ trọng doanh thu theo nhóm ngành hàng trà sữa',
-  },
-];
-
-function getInitialDateRange(): {
-  fromDate: string;
-  toDate: string;
-  month: string;
-} {
-  const now = new Date();
-  const year = now.getFullYear();
-  const monthNum = String(now.getMonth() + 1).padStart(2, '0');
-  const dayNum = String(now.getDate()).padStart(2, '0');
-  return {
-    fromDate: `${year}-${monthNum}-01`,
-    toDate: `${year}-${monthNum}-${dayNum}`,
-    month: `${year}-${monthNum}`,
-  };
+interface AggregatedProductLine {
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  qtyDelivered: number;
+  qtyReturned: number;
+  netQty: number;
+  avgPrice: number; // Giá bán trung bình (= totalBeforeVat / netQty)
+  minPrice: number;
+  maxPrice: number;
+  hasMultiplePrices: boolean;
+  totalBeforeVat: number;
+  vatRate: number;
+  totalVat: number;
+  totalAfterVat: number;
 }
 
-function formatShortVnd(value: number): string {
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toFixed(2)} tỷ`;
-  }
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(1)} tr`;
-  }
-  if (value >= 1_000) {
-    return `${Math.round(value / 1_000)}k`;
-  }
-  return String(Math.round(value));
+interface DailyOrderGroup {
+  dateStr: string;
+  timestamp: number;
+  orders: SharedApprovedOrderRecord[];
+  products: AggregatedProductLine[];
+  totalBeforeVat: number;
+  totalVat: number;
+  totalAfterVat: number;
+  isAllPaid: boolean;
 }
 
-export const RevenueReportPage: React.FC = () => {
-  const initialDates = useMemo(() => getInitialDateRange(), []);
+interface LocationRevenueGroup {
+  locationName: string;
+  customerName: string;
+  orders: SharedApprovedOrderRecord[];
+  dailyGroups: DailyOrderGroup[];
+  summaryProducts: AggregatedProductLine[];
+  avgVatRate: number;
+  totalBeforeVat: number;
+  totalVat: number;
+  totalAfterVat: number;
+  paidAmount: number;
+  unpaidAmount: number;
+  isAllPaid: boolean;
+  notes: string;
+}
 
-  const [periodMode, setPeriodMode] = useState<FilterPeriodMode>('date_range');
-  const [fromDate, setFromDate] = useState<string>(initialDates.fromDate);
-  const [toDate, setToDate] = useState<string>(initialDates.toDate);
-  const [selectedMonth, setSelectedMonth] = useState<string>(
-    initialDates.month,
+interface CustomerRevenueGroup {
+  customerName: string;
+  orders: SharedApprovedOrderRecord[];
+  locationGroups: LocationRevenueGroup[];
+  dailyGroups: DailyOrderGroup[];
+  summaryProducts: AggregatedProductLine[];
+  totalBeforeVat: number;
+  totalVat: number;
+  totalAfterVat: number;
+  paidAmount: number;
+  unpaidAmount: number;
+  isAllPaid: boolean;
+}
+
+// Tính ngày Thứ 2 và Chủ Nhật theo độ lệch tuần (0 = tuần này, -1 = tuần trước...)
+function getWeekRangeByOffset(weekOffset: number): { from: Date; to: Date } {
+  const base = getSystemToday();
+  const dayOfWeek = base.getDay(); // 0 (CN) -> 6 (T7)
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const monday = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + diffToMonday + weekOffset * 7,
+    0,
+    0,
+    0,
   );
-  const [activeDimension, setActiveDimension] =
-    useState<RevenueDimension>('customer');
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
-  const [searchKeyword, setSearchKeyword] = useState<string>('');
-
-  const [chartType, setChartType] = useState<ChartType>('bar');
-  const [chartDataSource, setChartDataSource] =
-    useState<ChartDataSource>('dimension');
-  const [hoveredChartIndex, setHoveredChartIndex] = useState<number | null>(
-    null,
+  const sunday = new Date(
+    monday.getFullYear(),
+    monday.getMonth(),
+    monday.getDate() + 6,
+    23,
+    59,
+    59,
   );
+  return { from: monday, to: sunday };
+}
 
-  const { data: catalogs } = useReportFilterCatalogs();
+// Gộp danh sách sản phẩm từ nhiều đơn hàng và tính GIÁ BÁN TRUNG BÌNH nếu các điểm có giá khác nhau
+function aggregateProductsWithAveragePrice(
+  orders: SharedApprovedOrderRecord[],
+): AggregatedProductLine[] {
+  const map = new Map<
+    string,
+    {
+      sku: string;
+      name: string;
+      category: string;
+      unit: string;
+      qtyDelivered: number;
+      qtyReturned: number;
+      totalBeforeVat: number;
+      totalVat: number;
+      vatRateSum: number;
+      count: number;
+      minPrice: number;
+      maxPrice: number;
+    }
+  >();
 
-  const queryParams = useMemo(
-    () => ({
-      ...(periodMode === 'month'
-        ? { month: selectedMonth }
-        : { fromDate, toDate }),
-      dimension: activeDimension,
-      customerId: selectedCustomerId ? Number(selectedCustomerId) : undefined,
-      categoryId: selectedCategoryId ? Number(selectedCategoryId) : undefined,
-    }),
-    [
-      periodMode,
-      selectedMonth,
-      fromDate,
-      toDate,
-      activeDimension,
-      selectedCustomerId,
-      selectedCategoryId,
-    ],
-  );
+  orders.forEach((ord) => {
+    (ord.items || []).forEach((it) => {
+      const key = it.sku || it.name;
+      const qtyDel = Number(it.quantity) || 0;
+      const qtyRet = Number(it.returnedQty) || 0;
+      const net = Math.max(0, qtyDel - qtyRet);
+      const unitPrice = Number(it.price) || 0;
+      const vatRate = Number(it.vatRate) || 0;
+      const lineBefore = net * unitPrice;
+      const lineVat = Math.round((lineBefore * vatRate) / 100);
 
-  const {
-    data: report,
-    isLoading,
-    isError,
-    error,
-    refetch,
-    isFetching,
-  } = useRevenueReport(queryParams);
-
-  // Áp dụng phím tắt chọn nhanh kỳ báo cáo
-  const handleQuickRange = useCallback(
-    (preset: 'this_month' | 'last_month' | 'last_7_days') => {
-      const now = new Date();
-      if (preset === 'this_month') {
-        const y = now.getFullYear();
-        const m = String(now.getMonth() + 1).padStart(2, '0');
-        const d = String(now.getDate()).padStart(2, '0');
-        setPeriodMode('date_range');
-        setFromDate(`${y}-${m}-01`);
-        setToDate(`${y}-${m}-${d}`);
-        setSelectedMonth(`${y}-${m}`);
-      } else if (preset === 'last_month') {
-        const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        const lastDay = new Date(
-          now.getFullYear(),
-          now.getMonth(),
-          0,
-        ).getDate();
-        const y = prev.getFullYear();
-        const m = String(prev.getMonth() + 1).padStart(2, '0');
-        setPeriodMode('month');
-        setSelectedMonth(`${y}-${m}`);
-        setFromDate(`${y}-${m}-01`);
-        setToDate(`${y}-${m}-${String(lastDay).padStart(2, '0')}`);
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          sku: it.sku || '',
+          name: it.name,
+          category: it.category || 'CHẾ BIẾN',
+          unit: it.unit || 'Chai',
+          qtyDelivered: qtyDel,
+          qtyReturned: qtyRet,
+          totalBeforeVat: lineBefore,
+          totalVat: lineVat,
+          vatRateSum: vatRate,
+          count: 1,
+          minPrice: unitPrice,
+          maxPrice: unitPrice,
+        });
       } else {
-        const past7 = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
-        const formatIsoDate = (dt: Date) => {
-          const y = dt.getFullYear();
-          const m = String(dt.getMonth() + 1).padStart(2, '0');
-          const d = String(dt.getDate()).padStart(2, '0');
-          return `${y}-${m}-${d}`;
-        };
-        setPeriodMode('date_range');
-        setFromDate(formatIsoDate(past7));
-        setToDate(formatIsoDate(now));
+        existing.qtyDelivered += qtyDel;
+        existing.qtyReturned += qtyRet;
+        existing.totalBeforeVat += lineBefore;
+        existing.totalVat += lineVat;
+        existing.vatRateSum += vatRate;
+        existing.count += 1;
+        if (unitPrice > 0) {
+          existing.minPrice = Math.min(existing.minPrice, unitPrice);
+          existing.maxPrice = Math.max(existing.maxPrice, unitPrice);
+        }
       }
-    },
-    [],
+    });
+  });
+
+  const list: AggregatedProductLine[] = Array.from(map.values()).map((g) => {
+    const netQty = Math.max(0, g.qtyDelivered - g.qtyReturned);
+    // GIÁ TRUNG BÌNH = Tổng tiền trước VAT / Tổng số lượng thực giao
+    const avgPrice = netQty > 0 ? Math.round(g.totalBeforeVat / netQty) : g.maxPrice;
+    const avgVatRate =
+      g.totalBeforeVat > 0
+        ? Math.round((g.totalVat / g.totalBeforeVat) * 100)
+        : Math.round(g.vatRateSum / Math.max(1, g.count));
+
+    return {
+      sku: g.sku,
+      name: g.name,
+      category: g.category || 'CHẾ BIẾN',
+      unit: g.unit,
+      qtyDelivered: g.qtyDelivered,
+      qtyReturned: g.qtyReturned,
+      netQty,
+      avgPrice,
+      minPrice: g.minPrice,
+      maxPrice: g.maxPrice,
+      hasMultiplePrices: g.minPrice !== g.maxPrice,
+      totalBeforeVat: g.totalBeforeVat,
+      vatRate: avgVatRate,
+      totalVat: g.totalVat,
+      totalAfterVat: g.totalBeforeVat + g.totalVat,
+    };
+  });
+
+  // Sắp xếp theo Nhóm danh mục rồi đến Tên sản phẩm để gộp rowSpan đẹp như Ảnh 3
+  return list.sort((a, b) => {
+    const catCmp = a.category.localeCompare(b.category, 'vi');
+    if (catCmp !== 0) return catCmp;
+    return a.name.localeCompare(b.name, 'vi');
+  });
+}
+
+// Bảng hiển thị sản phẩm gộp cột Danh mục bên trái (Giống hệt Ảnh 3)
+const GroupedProductTable: React.FC<{
+  products: AggregatedProductLine[];
+  showAverageHint?: boolean;
+}> = ({ products, showAverageHint = false }) => {
+  // Tính rowSpan cho từng nhóm category
+  const categorySpans = useMemo(() => {
+    const spans: number[] = new Array(products.length).fill(0);
+    let i = 0;
+    while (i < products.length) {
+      let j = i + 1;
+      while (j < products.length && products[j].category === products[i].category) {
+        j++;
+      }
+      spans[i] = j - i;
+      i = j;
+    }
+    return spans;
+  }, [products]);
+
+  const grandTotalAfterVat = useMemo(
+    () => products.reduce((s, p) => s + p.totalAfterVat, 0),
+    [products],
   );
-
-  // Dữ liệu bảng theo trục phân tích đang chọn + lọc từ khóa tức thì trên UI
-  const dimensionRows = useMemo<RevenueBreakdownRow[]>(() => {
-    if (!report) {
-      return [];
-    }
-    const baseRows =
-      report.byDimension?.[activeDimension] ?? report.rows ?? [];
-    const kw = searchKeyword.trim().toLowerCase();
-    if (!kw) {
-      return baseRows;
-    }
-    return baseRows.filter(
-      (r) =>
-        r.code.toLowerCase().includes(kw) ||
-        r.name.toLowerCase().includes(kw) ||
-        (r.subLabel ?? '').toLowerCase().includes(kw),
-    );
-  }, [report, activeDimension, searchKeyword]);
-
-  // Chuẩn bị điểm dữ liệu cho Biểu đồ Cột / Đường
-  const chartPoints = useMemo(() => {
-    if (!report) {
-      return [];
-    }
-
-    if (chartDataSource === 'daily') {
-      return report.dailySeries.map((d) => ({
-        label: d.date.slice(5), // MM-DD
-        fullTitle: `Ngày giao: ${d.date}`,
-        beforeVat: Number(d.totalBeforeVat) || 0,
-        vat: Number(d.totalVat) || 0,
-        totalAmount: Number(d.totalAmount) || 0,
-        subInfo: `${d.orderCount} phiếu xuất • SL thực giao: ${formatQuantity(d.qtyDelivered)}`,
-      }));
-    }
-
-    return dimensionRows.slice(0, 10).map((r) => ({
-      label: r.name.length > 16 ? `${r.name.slice(0, 15)}…` : r.name,
-      fullTitle: `${r.name} (${r.code})`,
-      beforeVat: Number(r.totalBeforeVat) || 0,
-      vat: Number(r.totalVat) || 0,
-      totalAmount: Number(r.totalAmount) || 0,
-      subInfo: `${r.orderCount} phiếu xuất • Tỷ trọng: ${r.sharePercent}%`,
-    }));
-  }, [report, chartDataSource, dimensionRows]);
-
-  const maxChartValue = useMemo(() => {
-    let maxVal = 0;
-    for (const pt of chartPoints) {
-      if (pt.totalAmount > maxVal) {
-        maxVal = pt.totalAmount;
-      }
-    }
-    return maxVal > 0 ? maxVal : 1;
-  }, [chartPoints]);
-
-  const handleExportExcel = useCallback(() => {
-    if (!report) {
-      return;
-    }
-    exportRevenueReportToExcel(report, activeDimension, dimensionRows);
-  }, [report, activeDimension, dimensionRows]);
-
-  const activeDimMeta =
-    DIMENSION_OPTIONS.find((d) => d.key === activeDimension) ??
-    DIMENSION_OPTIONS[0];
+  const grandTotalBeforeVat = useMemo(
+    () => products.reduce((s, p) => s + p.totalBeforeVat, 0),
+    [products],
+  );
+  const grandTotalQty = useMemo(
+    () => products.reduce((s, p) => s + p.qtyDelivered, 0),
+    [products],
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Header Trang 15 & Nguyên tắc nghiệp vụ */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                TRANG 15
-              </span>
-              <h2 className="text-lg font-bold text-slate-900">
-                Báo Cáo Doanh Thu Thực Giao
-              </h2>
-              {isFetching && (
-                <span className="inline-flex items-center rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-700">
-                  Đang tính toán Decimal...
-                </span>
-              )}
-            </div>
-            <p className="mt-1.5 text-xs text-slate-600">
-              <strong className="text-emerald-700">
-                Nguyên tắc sống còn:
-              </strong>{' '}
-              Doanh thu chỉ được ghi nhận trên{' '}
-              <code className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono font-semibold text-emerald-800">
-                qty_delivered
-              </code>{' '}
-              (số lượng thực giao) của các đơn đã có phiếu xuất kho (
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-700">
-                delivered_at IS NOT NULL
-              </code>
-              ), tuyệt đối không tính trên số lượng đặt.
-            </p>
-          </div>
+    <div className="overflow-x-auto">
+      <table className="min-w-full border-collapse text-xs">
+        <thead className="bg-[#0f172a] text-white font-extrabold uppercase text-[11px] tracking-wider">
+          <tr>
+            <th colSpan={2} className="px-4 py-2.5 text-left">
+              SẢN PHẨM
+            </th>
+            <th className="px-3 py-2.5 text-center">ĐƠN VỊ TÍNH</th>
+            <th className="px-3 py-2.5 text-center">SỐ LƯỢNG GIAO</th>
+            <th className="px-3 py-2.5 text-center">SỐ LƯỢNG TRẢ</th>
+            <th className="px-3 py-2.5 text-right">
+              {showAverageHint ? 'GIÁ BÁN (TB)' : 'GIÁ BÁN'}
+            </th>
+            <th className="px-3 py-2.5 text-right">TỔNG</th>
+            <th className="px-3 py-2.5 text-center">VAT</th>
+            <th className="px-4 py-2.5 text-right">TỔNG (VAT)</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100 bg-white">
+          {products.map((prod, idx) => {
+            const span = categorySpans[idx];
+            return (
+              <tr key={`${prod.sku}-${idx}`} className="hover:bg-slate-50/80">
+                {span > 0 && (
+                  <td
+                    rowSpan={span}
+                    className="px-3 py-3 text-center font-extrabold text-[11px] uppercase text-slate-700 bg-slate-100/80 border-r border-slate-200 align-middle w-32"
+                  >
+                    {prod.category}
+                  </td>
+                )}
+                <td className="px-4 py-2.5 font-bold text-slate-900">{prod.name}</td>
+                <td className="px-3 py-2.5 text-center text-slate-600">{prod.unit}</td>
+                <td className="px-3 py-2.5 text-center font-semibold text-slate-800">
+                  {fmtSpace(prod.qtyDelivered)}
+                </td>
+                <td className="px-3 py-2.5 text-center text-slate-500">
+                  {prod.qtyReturned > 0 ? fmtSpace(prod.qtyReturned) : ''}
+                </td>
+                <td className="px-3 py-2.5 text-right font-medium text-slate-800 whitespace-nowrap">
+                  <div>{fmtSpace(prod.avgPrice)}</div>
+                  {prod.hasMultiplePrices && (
+                    <div
+                      className="text-[10px] font-bold text-amber-700"
+                      title={`Giá các điểm từ ${fmtSpace(prod.minPrice)} đến ${fmtSpace(prod.maxPrice)}`}
+                    >
+                      Giá TB ({fmtSpace(prod.minPrice)}–{fmtSpace(prod.maxPrice)})
+                    </div>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 text-right font-medium text-slate-800 whitespace-nowrap">
+                  {fmtSpace(prod.totalBeforeVat)}
+                </td>
+                <td className="px-3 py-2.5 text-center text-slate-600">{prod.vatRate}%</td>
+                <td className="px-4 py-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
+                  {fmtSpace(prod.totalAfterVat)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot className="bg-slate-50/70 border-t border-slate-200">
+          <tr>
+            <td colSpan={3} className="px-4 py-2.5 text-right font-bold text-slate-600">
+              Tổng SL giao: <strong className="text-slate-900">{fmtSpace(grandTotalQty)}</strong>
+            </td>
+            <td colSpan={3} className="px-3 py-2.5 text-right font-bold text-slate-600">
+              Trước thuế: <strong className="text-slate-900">{fmtSpace(grandTotalBeforeVat)}</strong>
+            </td>
+            <td colSpan={3} className="px-4 py-2.5 text-right font-extrabold text-blue-600 text-sm">
+              Tổng cộng: {fmtSpace(grandTotalAfterVat)} VNĐ
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+};
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void refetch()}
-              isLoading={isFetching}
-            >
-              Làm mới dữ liệu
-            </Button>
+export const RevenueReportPage: React.FC = () => {
+  const navigate = useNavigate();
+  const [viewingSlipData, setViewingSlipData] = useState<DeliverySlipData | null>(null);
 
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleExportExcel}
-              disabled={!report || dimensionRows.length === 0}
-            >
-              <span>⬇ Xuất Excel (.xls)</span>
-            </Button>
-          </div>
+  // Mặc định chọn TUẦN NÀY giống hệt Ảnh 1
+  const [activeWeekTab, setActiveWeekTab] = useState<WeekTabKey | null>('w_current');
+  const [selectedDayTab, setSelectedDayTab] = useState<'today' | 'tomorrow' | null>(null);
+  const [dateRange, setDateRange] = useState<DateRangePickerValue>(() =>
+    getWeekRangeByOffset(0),
+  );
+
+  // Bộ lọc Khách hàng, Địa điểm, Ship, Từ khóa
+  const [filterCustomer, setFilterCustomer] = useState<string>('');
+  const [filterLocation, setFilterLocation] = useState<string>('');
+  const [filterShipper, setFilterShipper] = useState<string>('');
+  const [bottomKeyword, setBottomKeyword] = useState<string>('');
+
+  // Checkbox "HIỂN THỊ BẢNG TỔNG HỢP!" & "BẢNG TỔNG CÔNG NỢ THEO KHÁCH HÀNG"
+  const [showSummaryTable, setShowSummaryTable] = useState<boolean>(false);
+  const [showCustomerDebtTable, setShowCustomerDebtTable] = useState<boolean>(false);
+
+  // Trạng thái mở rộng của các Accordion Địa điểm & Khách hàng
+  const [expandedLocations, setExpandedLocations] = useState<Record<string, boolean>>({});
+  const [expandedCustomers, setExpandedCustomers] = useState<Record<string, boolean>>({});
+  // Chế độ xem bên trong mỗi Khách hàng ('locations' = Bảng địa điểm như Ảnh 4 | 'days' = Chi tiết ngày như Ảnh 3 | 'products' = Tổng sản phẩm giá TB)
+  const [customerViewMode, setCustomerViewMode] = useState<
+    Record<string, 'locations' | 'days' | 'products'>
+  >({});
+  // Chế độ xem bên trong mỗi Địa điểm ('days' = Chi tiết ngày như Ảnh 3 | 'products' = Tổng sản phẩm giá TB)
+  const [locationViewMode, setLocationViewMode] = useState<
+    Record<string, 'days' | 'products'>
+  >({});
+
+  // Danh sách đơn hàng đồng bộ từ hệ thống
+  const [allOrders, setAllOrders] = useState<SharedApprovedOrderRecord[]>(() =>
+    getUnifiedOrdersList(),
+  );
+
+  // Danh sách ID đơn hàng đã thu tiền
+  const [paidOrderIds, setPaidOrderIds] = useState<Record<string, boolean>>(() =>
+    readPaidOrdersMap(),
+  );
+
+  useEffect(() => {
+    const reload = () => {
+      setAllOrders(getUnifiedOrdersList());
+      setPaidOrderIds(readPaidOrdersMap());
+    };
+    window.addEventListener(KITCHEN_PRODUCTION_EVENT, reload);
+    window.addEventListener(PAID_ORDERS_EVENT, reload);
+    window.addEventListener('storage', reload);
+    return () => {
+      window.removeEventListener(KITCHEN_PRODUCTION_EVENT, reload);
+      window.removeEventListener(PAID_ORDERS_EVENT, reload);
+      window.removeEventListener('storage', reload);
+    };
+  }, []);
+
+  const savePaidState = (next: Record<string, boolean>) => {
+    setPaidOrderIds(next);
+    savePaidOrdersMap(next);
+  };
+
+  const checkPaid = (ord: SharedApprovedOrderRecord): boolean =>
+    isOrderPaidSynced(allOrders, paidOrderIds, ord);
+
+  // Tính doanh thu theo Phiếu Xuất Kho (PXK-*) để đồng bộ 100% với Báo cáo Lãi/Lỗ & Báo cáo Tháng
+  const pghOrders = useMemo(() => {
+    return allOrders.filter((o) => o.kind === 'pxk' || o.code.startsWith('PXK'));
+  }, [allOrders]);
+
+  // Danh sách tùy chọn cho 3 dropdown lọc
+  const customerOptions = useMemo(() => {
+    const set = new Set<string>();
+    pghOrders.forEach((o) => {
+      if (o.customerName) set.add(o.customerName);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [pghOrders]);
+
+  const locationOptions = useMemo(() => {
+    const set = new Set<string>();
+    pghOrders.forEach((o) => {
+      if (filterCustomer && o.customerName !== filterCustomer) return;
+      if (o.locationName) set.add(o.locationName);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [pghOrders, filterCustomer]);
+
+  const shipperOptions = useMemo(() => {
+    const set = new Set<string>();
+    pghOrders.forEach((o) => {
+      if (o.shipperName) set.add(o.shipperName);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [pghOrders]);
+
+  // Xử lý chọn tuần
+  const handleSelectWeekTab = (key: WeekTabKey, offset: number) => {
+    setActiveWeekTab(key);
+    setSelectedDayTab(null);
+    setDateRange(getWeekRangeByOffset(offset));
+  };
+
+  // Xử lý chọn Hôm nay / Ngày mai
+  const handleSelectDayTab = (tab: 'today' | 'tomorrow') => {
+    setSelectedDayTab(tab);
+    setActiveWeekTab(null);
+    const target = getSystemToday();
+    if (tab === 'tomorrow') {
+      target.setDate(target.getDate() + 1);
+    }
+    setDateRange({
+      from: new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0),
+      to: new Date(target.getFullYear(), target.getMonth(), target.getDate(), 23, 59, 59),
+    });
+  };
+
+  // Lọc đơn hàng theo Ngày, Khách hàng, Địa điểm, Ship
+  const filteredOrders = useMemo(() => {
+    return pghOrders.filter((o) => {
+      // 1. Lọc theo ngày
+      if (dateRange.from || dateRange.to) {
+        const d = parseOrderDate(o.dateStr);
+        if (!d) return false;
+        const t = d.getTime();
+        if (dateRange.from) {
+          const f = new Date(
+            dateRange.from.getFullYear(),
+            dateRange.from.getMonth(),
+            dateRange.from.getDate(),
+            0,
+            0,
+            0,
+          ).getTime();
+          if (t < f) return false;
+        }
+        if (dateRange.to) {
+          const to = new Date(
+            dateRange.to.getFullYear(),
+            dateRange.to.getMonth(),
+            dateRange.to.getDate(),
+            23,
+            59,
+            59,
+          ).getTime();
+          if (t > to) return false;
+        }
+      }
+
+      // 2. Lọc theo Khách hàng
+      if (filterCustomer && o.customerName !== filterCustomer) return false;
+
+      // 3. Lọc theo Địa điểm
+      if (filterLocation && o.locationName !== filterLocation) return false;
+
+      // 4. Lọc theo Ship
+      if (filterShipper && (o.shipperName || 'A Lương') !== filterShipper) return false;
+
+      return true;
+    });
+  }, [pghOrders, dateRange, filterCustomer, filterLocation, filterShipper]);
+
+  // Tổng hợp doanh thu toàn kỳ
+  const overallTotals = useMemo(() => {
+    let totalRevenue = 0;
+    let paidRevenue = 0;
+    let unpaidRevenue = 0;
+
+    filteredOrders.forEach((o) => {
+      const { afterVat } = calcOrderTotals(o);
+      totalRevenue += afterVat;
+      if (checkPaid(o)) {
+        paidRevenue += afterVat;
+      } else {
+        unpaidRevenue += afterVat;
+      }
+    });
+
+    return {
+      totalRevenue,
+      paidRevenue,
+      unpaidRevenue,
+    };
+  }, [filteredOrders, paidOrderIds]);
+
+  // Tổng sản phẩm toàn kỳ (với Giá bán trung bình)
+  const overallSummaryProducts = useMemo(
+    () => aggregateProductsWithAveragePrice(filteredOrders),
+    [filteredOrders],
+  );
+
+  // Hàm tạo nhóm theo từng Ngày cho 1 tập đơn hàng
+  const buildDailyGroups = (orders: SharedApprovedOrderRecord[]): DailyOrderGroup[] => {
+    const byDate = new Map<string, SharedApprovedOrderRecord[]>();
+    orders.forEach((o) => {
+      const list = byDate.get(o.dateStr) || [];
+      list.push(o);
+      byDate.set(o.dateStr, list);
+    });
+
+    return Array.from(byDate.entries())
+      .map(([dateStr, dayOrders]) => {
+        let totalBeforeVat = 0;
+        let totalVat = 0;
+        let totalAfterVat = 0;
+        dayOrders.forEach((o) => {
+          const t = calcOrderTotals(o);
+          totalBeforeVat += t.beforeVat;
+          totalVat += t.vat;
+          totalAfterVat += t.afterVat;
+        });
+        const d = parseOrderDate(dateStr);
+        return {
+          dateStr,
+          timestamp: d ? d.getTime() : 0,
+          orders: dayOrders,
+          products: aggregateProductsWithAveragePrice(dayOrders),
+          totalBeforeVat,
+          totalVat,
+          totalAfterVat,
+          isAllPaid: dayOrders.every((o) => checkPaid(o)),
+        };
+      })
+      .sort((a, b) => b.timestamp - a.timestamp);
+  };
+
+  // Nhóm 1: DOANH THU THEO ĐỊA ĐIỂM
+  const locationGroups: LocationRevenueGroup[] = useMemo(() => {
+    const map = new Map<string, SharedApprovedOrderRecord[]>();
+    filteredOrders.forEach((o) => {
+      const key = o.locationName || o.customerName;
+      const list = map.get(key) || [];
+      list.push(o);
+      map.set(key, list);
+    });
+
+    return Array.from(map.entries())
+      .map(([locationName, locOrders]) => {
+        let totalBeforeVat = 0;
+        let totalVat = 0;
+        let totalAfterVat = 0;
+        let paidAmount = 0;
+        let unpaidAmount = 0;
+        const notesSet = new Set<string>();
+
+        locOrders.forEach((o) => {
+          const t = calcOrderTotals(o);
+          totalBeforeVat += t.beforeVat;
+          totalVat += t.vat;
+          totalAfterVat += t.afterVat;
+          if (checkPaid(o)) paidAmount += t.afterVat;
+          else unpaidAmount += t.afterVat;
+          if (o.note) notesSet.add(o.note);
+        });
+
+        const avgVatRate =
+          totalBeforeVat > 0 ? Math.round((totalVat / totalBeforeVat) * 100) : 8;
+
+        return {
+          locationName,
+          customerName: locOrders[0]?.customerName || '',
+          orders: locOrders,
+          dailyGroups: buildDailyGroups(locOrders),
+          summaryProducts: aggregateProductsWithAveragePrice(locOrders),
+          avgVatRate,
+          totalBeforeVat,
+          totalVat,
+          totalAfterVat,
+          paidAmount,
+          unpaidAmount,
+          isAllPaid: locOrders.length > 0 && locOrders.every((o) => checkPaid(o)),
+          notes: Array.from(notesSet).join('; '),
+        };
+      })
+      .sort((a, b) => a.locationName.localeCompare(b.locationName, 'vi'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredOrders, paidOrderIds]);
+
+  // Nhóm 2: DOANH THU THEO KHÁCH HÀNG
+  const customerGroups: CustomerRevenueGroup[] = useMemo(() => {
+    const map = new Map<string, SharedApprovedOrderRecord[]>();
+    filteredOrders.forEach((o) => {
+      const key = o.customerName || 'Khách lẻ';
+      const list = map.get(key) || [];
+      list.push(o);
+      map.set(key, list);
+    });
+
+    return Array.from(map.entries())
+      .map(([customerName, cusOrders]) => {
+        let totalBeforeVat = 0;
+        let totalVat = 0;
+        let totalAfterVat = 0;
+        let paidAmount = 0;
+        let unpaidAmount = 0;
+
+        cusOrders.forEach((o) => {
+          const t = calcOrderTotals(o);
+          totalBeforeVat += t.beforeVat;
+          totalVat += t.vat;
+          totalAfterVat += t.afterVat;
+          if (checkPaid(o)) paidAmount += t.afterVat;
+          else unpaidAmount += t.afterVat;
+        });
+
+        // Các địa điểm thuộc khách hàng này
+        const subLocMap = new Map<string, SharedApprovedOrderRecord[]>();
+        cusOrders.forEach((o) => {
+          const lk = o.locationName || customerName;
+          const l = subLocMap.get(lk) || [];
+          l.push(o);
+          subLocMap.set(lk, l);
+        });
+
+        const subLocations: LocationRevenueGroup[] = Array.from(subLocMap.entries()).map(
+          ([locName, lOrders]) => {
+            let lBefore = 0;
+            let lVat = 0;
+            let lAfter = 0;
+            let lPaid = 0;
+            let lUnpaid = 0;
+            const nSet = new Set<string>();
+            lOrders.forEach((o) => {
+              const t = calcOrderTotals(o);
+              lBefore += t.beforeVat;
+              lVat += t.vat;
+              lAfter += t.afterVat;
+              if (checkPaid(o)) lPaid += t.afterVat;
+              else lUnpaid += t.afterVat;
+              if (o.note) nSet.add(o.note);
+            });
+            return {
+              locationName: locName,
+              customerName,
+              orders: lOrders,
+              dailyGroups: buildDailyGroups(lOrders),
+              summaryProducts: aggregateProductsWithAveragePrice(lOrders),
+              avgVatRate: lBefore > 0 ? Math.round((lVat / lBefore) * 100) : 8,
+              totalBeforeVat: lBefore,
+              totalVat: lVat,
+              totalAfterVat: lAfter,
+              paidAmount: lPaid,
+              unpaidAmount: lUnpaid,
+              isAllPaid: lOrders.length > 0 && lOrders.every((o) => checkPaid(o)),
+              notes: Array.from(nSet).join('; '),
+            };
+          },
+        );
+
+        return {
+          customerName,
+          orders: cusOrders,
+          locationGroups: subLocations,
+          dailyGroups: buildDailyGroups(cusOrders),
+          summaryProducts: aggregateProductsWithAveragePrice(cusOrders),
+          totalBeforeVat,
+          totalVat,
+          totalAfterVat,
+          paidAmount,
+          unpaidAmount,
+          isAllPaid: cusOrders.length > 0 && cusOrders.every((o) => checkPaid(o)),
+        };
+      })
+      .sort((a, b) => a.customerName.localeCompare(b.customerName, 'vi'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredOrders, paidOrderIds]);
+
+  // Thu công nợ / Hoàn tác thu công nợ cho 1 tập đơn hàng
+  const handleTogglePayOrders = (
+    orders: SharedApprovedOrderRecord[],
+    targetLabel: string,
+  ) => {
+    const currentlyAllPaid = orders.every((o) => checkPaid(o));
+    const next = { ...paidOrderIds };
+    orders.forEach((o) => {
+      getRelatedOrderKeys(allOrders, o.id).forEach((k) => {
+        if (currentlyAllPaid) {
+          delete next[k];
+        } else {
+          next[k] = true;
+        }
+      });
+      const numId = Number(o.id);
+      if (!Number.isNaN(numId) && numId > 0) {
+        void httpRequest(`/orders/${numId}/paid`, {
+          method: 'PATCH',
+          body: JSON.stringify({ isPaid: !currentlyAllPaid }),
+        }).catch(() => {});
+      }
+    });
+    savePaidState(next);
+    showNotify(
+      'success',
+      currentlyAllPaid
+        ? `Đã chuyển về CHƯA THU: ${targetLabel}`
+        : `Đã thu công nợ: ${targetLabel}`,
+    );
+  };
+
+  const handleOpenViewSlip = (ord: SharedApprovedOrderRecord) => {
+    const totals = calcOrderTotals(ord);
+    setViewingSlipData({
+      orderCode: ord.code,
+      createdDate: ord.dateStr,
+      customerName: `${ord.customerName}${ord.locationName ? ` (${ord.locationName})` : ''}`,
+      address: ord.locationAddress || ord.locationName || '—',
+      contactPerson: ord.contactPerson || '—',
+      locationName: ord.locationName,
+      salesPerson: ord.salesPerson || '',
+      shipperName: ord.shipperName || '—',
+      note: ord.note || '',
+      subtotal: totals.beforeVat,
+      vatAmount: totals.vat,
+      grandTotal: totals.afterVat,
+      items: (ord.items || []).map((it, idx) => ({
+        id: it.id || String(idx),
+        sku: it.sku,
+        name: it.name,
+        category: it.category,
+        unit: it.unit,
+        quantity: it.quantity,
+        returnedQty: it.returnedQty || 0,
+        price: it.price,
+        vatRate: it.vatRate,
+        note: it.note,
+      })),
+    });
+  };
+
+  const handleDeletePxkOrder = (ord: SharedApprovedOrderRecord) => {
+    if (!window.confirm(`Bạn có chắc chắn muốn xoá phiếu ${ord.code}?`)) return;
+    markOrderDeleted(ord.id, ord.code);
+    showNotify('success', `Đã xoá phiếu ${ord.code} thành công!`);
+  };
+
+  // Nhãn hiển thị kỳ báo cáo trên banner đen
+  const periodBadgeLabel = useMemo(() => {
+    if (selectedDayTab === 'today') return 'Hôm nay';
+    if (selectedDayTab === 'tomorrow') return 'Ngày mai';
+    if (activeWeekTab === 'w_current') return 'Tuần này';
+    if (activeWeekTab === 'w_minus_1') return 'Tuần trước';
+    if (activeWeekTab === 'w_minus_2') return '2 tuần trước';
+    if (activeWeekTab === 'w_minus_3') return '3 tuần trước';
+    if (activeWeekTab === 'w_minus_4') return '4 tuần trước';
+    if (activeWeekTab === 'w_next') return 'Tuần tới';
+    return 'Tùy chọn';
+  }, [selectedDayTab, activeWeekTab]);
+
+  const dateRangeText = useMemo(() => {
+    const f = dateRange.from ? formatDisplayDate(dateRange.from) : getTodayDateStr();
+    const t = dateRange.to ? formatDisplayDate(dateRange.to) : f;
+    return `Từ ${f} tới ${t}`;
+  }, [dateRange]);
+
+  // Danh sách phiếu dưới cùng lọc theo từ khóa
+  const bottomFilteredOrders = useMemo(() => {
+    const kw = bottomKeyword.trim().toLowerCase();
+    if (!kw) return filteredOrders;
+    return filteredOrders.filter(
+      (o) =>
+        o.code.toLowerCase().includes(kw) ||
+        o.customerName.toLowerCase().includes(kw) ||
+        o.locationName.toLowerCase().includes(kw) ||
+        o.dateStr.toLowerCase().includes(kw),
+    );
+  }, [filteredOrders, bottomKeyword]);
+
+  // Xuất Excel (.xlsx) công nợ chuẩn định dạng: Sheet 1 Tổng Thanh Toán + Sheet chi tiết từng địa điểm theo ngày
+  const handleExportExcel = async () => {
+    if (filteredOrders.length === 0) {
+      showNotify('warning', 'Không có phiếu PXK nào trong khoảng ngày đang chọn để xuất!');
+      return;
+    }
+    await exportDebtWorkbook({
+      orders: filteredOrders,
+      isOrderPaid: checkPaid,
+      customerName: filterCustomer || undefined,
+      locationName: filterLocation || undefined,
+      dateFrom: dateRange.from,
+      dateTo: dateRange.to,
+    });
+    showNotify('success', 'Đã xuất file Excel công nợ!');
+  };
+
+  // Xuất Biên bản đối chiếu công nợ (.xlsx)
+  const handleExportReconciliation = async () => {
+    if (filteredOrders.length === 0) {
+      showNotify('warning', 'Không có phiếu PXK nào để xuất!');
+      return;
+    }
+    await exportDebtReconciliationWorkbook({
+      orders: filteredOrders,
+      isOrderPaid: checkPaid,
+      customerName: filterCustomer || undefined,
+      locationName: filterLocation || undefined,
+      dateFrom: dateRange.from,
+      dateTo: dateRange.to,
+    });
+    showNotify('success', 'Đã xuất biên bản công nợ!');
+  };
+
+  const WEEK_BUTTONS: Array<{ key: WeekTabKey; label: string; offset: number }> = [
+    { key: 'w_minus_4', label: '4 TUẦN TRƯỚC', offset: -4 },
+    { key: 'w_minus_3', label: '3 TUẦN TRƯỚC', offset: -3 },
+    { key: 'w_minus_2', label: '2 TUẦN TRƯỚC', offset: -2 },
+    { key: 'w_minus_1', label: 'TUẦN TRƯỚC', offset: -1 },
+    { key: 'w_current', label: 'TUẦN NÀY', offset: 0 },
+    { key: 'w_next', label: 'TUẦN TỚI', offset: 1 },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* =================================================================== */}
+      {/* 1. BANNER ĐEN ĐẦU TRANG (DOANH THU | Tuần này | PHIẾU X)            */}
+      {/* =================================================================== */}
+      <div className="bg-[#11192e] text-white rounded-2xl px-5 py-3.5 shadow-md flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-blue-400">
+            <LineChartOutlined />
+          </span>
+          <span className="text-base font-extrabold uppercase tracking-wide">
+            DOANH THU
+          </span>
+          <span className="px-3.5 py-1 rounded-full bg-slate-700/80 text-slate-200 text-xs font-bold">
+            {periodBadgeLabel}
+          </span>
+          <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-800 text-xs font-extrabold uppercase">
+            PHIẾU {filteredOrders.length}
+          </span>
         </div>
 
-        {/* Bộ lọc Khoảng ngày / Tháng + Khách hàng / Danh mục */}
-        <div className="mt-5 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 md:grid-cols-12">
-          {/* Chế độ lọc Kỳ */}
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Chế độ lọc thời gian
-            </label>
-            <div className="inline-flex w-full rounded-lg border border-slate-300 bg-slate-100 p-0.5">
-              <button
-                type="button"
-                onClick={() => setPeriodMode('date_range')}
-                className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
-                  periodMode === 'date_range'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Khoảng ngày
-              </button>
-              <button
-                type="button"
-                onClick={() => setPeriodMode('month')}
-                className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
-                  periodMode === 'month'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Theo tháng
-              </button>
-            </div>
-          </div>
-
-          {periodMode === 'date_range' ? (
-            <>
-              <div className="md:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Từ ngày giao
-                </label>
-                <input
-                  type="date"
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-600 focus:outline-none"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Đến ngày giao
-                </label>
-                <input
-                  type="date"
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-600 focus:outline-none"
-                />
-              </div>
-            </>
-          ) : (
-            <div className="md:col-span-4">
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Chọn tháng báo cáo
-              </label>
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-600 focus:outline-none"
-              />
-            </div>
-          )}
-
-          {/* Lọc Khách hàng */}
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Lọc theo Khách hàng
-            </label>
-            <select
-              value={selectedCustomerId}
-              onChange={(e) => setSelectedCustomerId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-600 focus:outline-none"
-            >
-              <option value="">-- Tất cả khách hàng --</option>
-              {(catalogs?.customers ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.code})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Lọc Danh mục */}
-          <div className="md:col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Danh mục (Category)
-            </label>
-            <select
-              value={selectedCategoryId}
-              onChange={(e) => setSelectedCategoryId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-600 focus:outline-none"
-            >
-              <option value="">-- Tất cả danh mục --</option>
-              {(catalogs?.categories ?? []).map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Phím tắt chọn kỳ nhanh */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-slate-500">Chọn nhanh:</span>
-            <button
-              type="button"
-              onClick={() => handleQuickRange('this_month')}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
-            >
-              Tháng này
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickRange('last_month')}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
-            >
-              Tháng trước
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickRange('last_7_days')}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
-            >
-              7 ngày gần nhất
-            </button>
-          </div>
-
-          {report && (
-            <div className="text-slate-500">
-              Kỳ đang xem:{' '}
-              <strong className="text-slate-800">
-                {report.period.fromDate} → {report.period.toDate}
-              </strong>{' '}
-              ({report.summary.totalDeliveredOrders} phiếu xuất kho)
-            </div>
-          )}
+        <div className="flex items-center rounded-full bg-slate-800/90 p-1 border border-slate-700 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => handleSelectDayTab('today')}
+            className={`px-3.5 py-1 rounded-full transition cursor-pointer uppercase ${
+              selectedDayTab === 'today'
+                ? 'bg-white text-slate-900 font-extrabold'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            HÔM NAY
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectDayTab('tomorrow')}
+            className={`px-3.5 py-1 rounded-full transition cursor-pointer uppercase ${
+              selectedDayTab === 'tomorrow'
+                ? 'bg-white text-slate-900 font-extrabold'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            NGÀY MAI
+          </button>
         </div>
       </div>
 
-      {/* Trạng thái Loading / Error */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {[1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white p-5"
-            />
-          ))}
+      {/* =================================================================== */}
+      {/* 2. KHỐI BỘ LỌC (4 Ô LỌC + 6 NÚT TUẦN GIỐNG HỆT ẢNH 1)               */}
+      {/* =================================================================== */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Ô 1: Khoảng ngày */}
+          <DateRangePicker
+            value={dateRange}
+            onChange={(val) => {
+              setDateRange(val);
+              setActiveWeekTab(null);
+              setSelectedDayTab(null);
+            }}
+            className="w-full"
+          />
+
+          {/* Ô 2: Chọn khách hàng */}
+          <FormControl fullWidth size="small">
+            <Select
+              value={filterCustomer}
+              onChange={(e) => {
+                setFilterCustomer(e.target.value);
+                setFilterLocation('');
+              }}
+              displayEmpty
+              renderValue={(val) => (
+                <span className="inline-flex items-center gap-2 text-xs">
+                  <UserOutlined className="text-slate-500" />
+                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
+                    {val || 'Chọn khách hàng'}
+                  </span>
+                </span>
+              )}
+              sx={commonSelectSx}
+              MenuProps={commonMenuProps}
+            >
+              <MenuItem value="">
+                <em className="text-slate-400 not-italic">-- Tất cả khách hàng --</em>
+              </MenuItem>
+              {customerOptions.map((c) => (
+                <MenuItem key={c} value={c}>
+                  {c}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          {/* Ô 3: Chọn địa điểm */}
+          <FormControl fullWidth size="small">
+            <Select
+              value={filterLocation}
+              onChange={(e) => setFilterLocation(e.target.value)}
+              displayEmpty
+              renderValue={(val) => (
+                <span className="inline-flex items-center gap-2 text-xs">
+                  <EnvironmentOutlined className="text-rose-500" />
+                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
+                    {val || 'Chọn địa điểm'}
+                  </span>
+                </span>
+              )}
+              sx={commonSelectSx}
+              MenuProps={commonMenuProps}
+            >
+              <MenuItem value="">
+                <em className="text-slate-400 not-italic">-- Tất cả địa điểm --</em>
+              </MenuItem>
+              {locationOptions.map((loc) => (
+                <MenuItem key={loc} value={loc}>
+                  {loc}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          {/* Ô 4: Chọn ship */}
+          <FormControl fullWidth size="small">
+            <Select
+              value={filterShipper}
+              onChange={(e) => setFilterShipper(e.target.value)}
+              displayEmpty
+              renderValue={(val) => (
+                <span className="inline-flex items-center gap-2 text-xs">
+                  <CarOutlined className="text-sky-500" />
+                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
+                    {val || 'Chọn ship'}
+                  </span>
+                </span>
+              )}
+              sx={commonSelectSx}
+              MenuProps={commonMenuProps}
+            >
+              <MenuItem value="">
+                <em className="text-slate-400 not-italic">-- Tất cả đơn vị ship --</em>
+              </MenuItem>
+              {shipperOptions.map((s) => (
+                <MenuItem key={s} value={s}>
+                  {s}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
         </div>
-      ) : isError ? (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center">
-          <p className="font-semibold text-rose-900">
-            {error instanceof Error
-              ? error.message
-              : 'Không thể tải dữ liệu báo cáo doanh thu.'}
-          </p>
-          <div className="mt-3">
-            <Button variant="danger" size="sm" onClick={() => void refetch()}>
-              Thử tải lại
-            </Button>
+
+        {/* 6 Nút chọn nhanh Tuần */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {WEEK_BUTTONS.map((btn) => {
+            const isActive = activeWeekTab === btn.key;
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => handleSelectWeekTab(btn.key, btn.offset)}
+                className={`h-10 rounded-xl text-xs font-extrabold uppercase tracking-wide transition cursor-pointer border ${
+                  isActive
+                    ? 'bg-[#11192e] text-white border-[#11192e] shadow-xs'
+                    : 'bg-slate-50/80 hover:bg-slate-100 text-slate-700 border-slate-200'
+                }`}
+              >
+                {btn.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* =================================================================== */}
+      {/* 3. KHỐI XUẤT DOANH THU & 3 THẺ TỔNG DOANH THU / ĐÃ THU / CHƯA THU    */}
+      {/* =================================================================== */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            XUẤT DOANH THU THEO KHÁCH HÀNG HOẶC ĐỊA ĐIỂM
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportReconciliation}
+              className="px-3.5 py-1.5 rounded-full text-[11px] font-bold uppercase flex items-center gap-1.5 transition cursor-pointer bg-[#0f5143] hover:bg-[#0b3f34] text-white shadow-2xs"
+            >
+              <FileExcelOutlined />
+              <span>XUẤT BIÊN BẢN CÔNG NỢ</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="px-3.5 py-1.5 rounded-full text-[11px] font-bold uppercase flex items-center gap-1.5 transition cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs"
+            >
+              <FileExcelOutlined />
+              <span>
+                {filterCustomer && filterLocation
+                  ? `XUẤT EXCEL: ${filterCustomer} - ${filterLocation}`
+                  : filterLocation
+                    ? `XUẤT EXCEL: ${filterLocation}`
+                    : filterCustomer
+                      ? `XUẤT EXCEL: ${filterCustomer}`
+                      : 'XUẤT EXCEL CÔNG NỢ'}
+              </span>
+            </button>
           </div>
         </div>
-      ) : (
-        report && (
-          <>
-            {/* 3 CHỈ SỐ THẺ (KPI CARDS): Doanh thu trước VAT | Thuế VAT | Tổng tiền thanh toán */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {/* Thẻ 1: Doanh thu trước VAT */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    1. Doanh thu trước VAT
-                  </span>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                    Net Revenue
-                  </span>
-                </div>
-                <p className="mt-2.5 text-2xl font-extrabold text-slate-900">
-                  {formatCurrencyVnd(report.summary.totalBeforeVat)}
-                </p>
-                <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
-                  <span>
-                    Tổng SL thực giao:{' '}
-                    <strong className="text-slate-800">
-                      {formatQuantity(report.summary.totalQtyDelivered)}
-                    </strong>
-                  </span>
-                  <span>
-                    Đặt:{' '}
-                    {formatQuantity(report.summary.totalQtyOrdered)} (
-                    {report.summary.fulfillmentRatePercent}%)
-                  </span>
-                </div>
-              </div>
 
-              {/* Thẻ 2: Thuế VAT */}
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-5 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
-                    2. Thuế GTGT (VAT)
-                  </span>
-                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
-                    VAT Thực giao
-                  </span>
-                </div>
-                <p className="mt-2.5 text-2xl font-extrabold text-amber-900">
-                  {formatCurrencyVnd(report.summary.totalVat)}
-                </p>
-                <p className="mt-2 text-xs text-amber-800/80">
-                  Tính chính xác theo từng dòng sản phẩm thực xuất kho (
-                  <code className="font-mono">ROUND_HALF_UP</code>)
-                </p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* TỔNG DOANH THU */}
+          <div className="rounded-xl bg-slate-50/90 border border-slate-200/90 px-4 py-3 flex items-center gap-3">
+            <span className="text-blue-600 text-base">
+              <WalletOutlined />
+            </span>
+            <div>
+              <div className="text-[11px] font-bold uppercase text-slate-500">
+                TỔNG DOANH THU
               </div>
+              <div className="text-base font-black text-slate-900">
+                {fmtSpace(overallTotals.totalRevenue)} VNĐ
+              </div>
+            </div>
+          </div>
 
-              {/* Thẻ 3: Tổng tiền thanh toán */}
-              <div className="rounded-2xl border border-emerald-300 bg-emerald-50/50 p-5 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
-                    3. Tổng tiền thanh toán
-                  </span>
-                  <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                    {report.summary.totalDeliveredOrders} Phiếu xuất
-                  </span>
-                </div>
-                <p className="mt-2.5 text-2xl font-extrabold text-emerald-800">
-                  {formatCurrencyVnd(report.summary.totalAmount)}
-                </p>
-                <p className="mt-2 text-xs text-emerald-800/90">
-                  = Doanh thu trước VAT + Thuế VAT (Khớp 100% công nợ phải thu)
-                </p>
+          {/* ĐÃ THU */}
+          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-4 py-3 flex items-center gap-2">
+            <span className="text-xs font-extrabold uppercase text-emerald-700">
+              ĐÃ THU
+            </span>
+            <span className="text-base font-black text-emerald-700">
+              {fmtSpace(overallTotals.paidRevenue)} VNĐ
+            </span>
+          </div>
+
+          {/* CHƯA THU */}
+          <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 px-4 py-3 flex flex-col justify-center">
+            <span className="text-[11px] font-extrabold uppercase text-amber-800">
+              CHƯA THU
+            </span>
+            <span className="text-base font-black text-amber-900">
+              {fmtSpace(overallTotals.unpaidRevenue)} VNĐ
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* =================================================================== */}
+      {/* 4. KHỐI HIỂN THỊ BẢNG TỔNG HỢP + DOANH THU ĐỊA ĐIỂM & KHÁCH HÀNG   */}
+      {/* =================================================================== */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4 shadow-2xs">
+        {/* Thanh Checkbox HIỂN THỊ BẢNG TỔNG HỢP & BẢNG TỔNG CÔNG NỢ THEO KHÁCH HÀNG */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 rounded-xl px-4 py-3 bg-white">
+          <div className="flex flex-wrap items-center gap-6">
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showSummaryTable}
+                onChange={(e) => setShowSummaryTable(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+              />
+              <span className="text-xs font-extrabold uppercase text-slate-800">
+                HIỂN THỊ BẢNG TỔNG HỢP SẢN PHẨM
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showCustomerDebtTable}
+                onChange={(e) => setShowCustomerDebtTable(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+              />
+              <span className="text-xs font-extrabold uppercase text-rose-700">
+                HIỂN THỊ BẢNG TỔNG CÔNG NỢ THEO KHÁCH HÀNG
+              </span>
+            </label>
+          </div>
+          <span className="text-sm font-black text-slate-900">
+            {fmtSpace(overallTotals.totalRevenue)} VNĐ
+          </span>
+        </div>
+
+        {/* BẢNG TỔNG CÔNG NỢ THEO KHÁCH HÀNG KHI TÍCH CHECKBOX */}
+        {showCustomerDebtTable && (
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-extrabold uppercase text-slate-800">
+                BẢNG TỔNG CÔNG NỢ THEO KHÁCH HÀNG ({dateRangeText})
+              </h3>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-slate-500">
+                  {customerGroups.length} khách hàng
+                </span>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  className="px-3 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold uppercase flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <FileExcelOutlined />
+                  <span>Xuất Excel</span>
+                </button>
               </div>
             </div>
 
-            {/* THANH CHUYỂN ĐỔI TRỤC PHÂN TÍCH (4 TRỤC) */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-                <div>
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700">
-                    Trục Phân Tích Doanh Thu
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {activeDimMeta.shortDesc}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {DIMENSION_OPTIONS.map((dim) => {
-                    const isActive = activeDimension === dim.key;
-                    const count =
-                      report.byDimension?.[dim.key]?.length ?? 0;
-                    return (
-                      <button
-                        key={dim.key}
-                        type="button"
-                        onClick={() => setActiveDimension(dim.key)}
-                        className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                          isActive
-                            ? 'border-emerald-700 bg-emerald-700 text-white shadow-xs'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <span>{dim.label}</span>
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                            isActive
-                              ? 'bg-emerald-900/60 text-emerald-100'
-                              : 'bg-slate-200 text-slate-700'
+            <div className="rounded-xl border border-slate-200 overflow-x-auto bg-white">
+              <table className="min-w-full divide-y divide-slate-200 text-xs">
+                <thead className="bg-[#0f172a] text-white font-extrabold uppercase text-[11px]">
+                  <tr>
+                    <th className="px-3 py-3 text-center w-12">STT</th>
+                    <th className="px-4 py-3 text-left">KHÁCH HÀNG</th>
+                    <th className="px-4 py-3 text-left">ĐỊA ĐIỂM</th>
+                    <th className="px-4 py-3 text-center">SỐ PHIẾU PXK</th>
+                    <th className="px-4 py-3 text-right">TỔNG TIỀN (SAU VAT)</th>
+                    <th className="px-4 py-3 text-right">ĐÃ THU</th>
+                    <th className="px-4 py-3 text-right">CÒN NỢ</th>
+                    <th className="px-4 py-3 text-center">TRẠNG THÁI</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {customerGroups.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                        Không có dữ liệu công nợ khách hàng trong kỳ đang lọc.
+                      </td>
+                    </tr>
+                  ) : (
+                    customerGroups.map((cus, idx) => (
+                      <tr key={cus.customerName} className="hover:bg-slate-50">
+                        <td className="px-3 py-3 text-center font-semibold text-slate-400">
+                          {idx + 1}
+                        </td>
+                        <td className="px-4 py-3 font-bold text-slate-900 uppercase">
+                          {cus.customerName}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {cus.locationGroups.map((l) => l.locationName).join(', ') || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-center font-semibold text-slate-700">
+                          {cus.orders.length} phiếu
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                          {fmtSpace(cus.totalAfterVat)} đ
+                        </td>
+                        <td className="px-4 py-3 text-right font-semibold text-slate-700 whitespace-nowrap">
+                          {fmtSpace(cus.paidAmount)} đ
+                        </td>
+                        <td
+                          className={`px-4 py-3 text-right font-bold whitespace-nowrap ${
+                            cus.unpaidAmount > 0 ? 'text-rose-700' : 'text-slate-400'
                           }`}
                         >
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* BIỂU ĐỒ CỘT / ĐƯỜNG TRỰC QUAN */}
-              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900">
-                      Biểu Đồ Doanh Thu Thực Giao (
-                      {chartDataSource === 'dimension'
-                        ? activeDimMeta.label
-                        : 'Xu hướng theo Ngày giao'}
-                      )
-                    </h4>
-                    <p className="text-xs text-slate-500">
-                      Di chuột vào cột hoặc điểm dữ liệu để xem chi tiết Trước
-                      VAT, Thuế VAT và Tổng thanh toán.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {/* Nguồn dữ liệu biểu đồ */}
-                    <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setChartDataSource('dimension')}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                          chartDataSource === 'dimension'
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Theo trục phân tích
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setChartDataSource('daily')}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                          chartDataSource === 'daily'
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Theo ngày giao
-                      </button>
-                    </div>
-
-                    {/* Loại biểu đồ Cột / Đường */}
-                    <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setChartType('bar')}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                          chartType === 'bar'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Biểu đồ Cột
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setChartType('line')}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                          chartType === 'line'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Biểu đồ Đường
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {chartPoints.length === 0 ? (
-                  <div className="py-12 text-center text-xs text-slate-500">
-                    Chưa có phiếu xuất kho đã giao nào trong khoảng thời gian đã
-                    chọn để vẽ biểu đồ.
-                  </div>
-                ) : chartType === 'bar' ? (
-                  /* BIỂU ĐỒ CỘT (STACKED BEFORE VAT + VAT) */
-                  <div className="mt-4">
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-10">
-                      {chartPoints.map((pt, idx) => {
-                        const totalHeightPct = Math.max(
-                          6,
-                          Math.round((pt.totalAmount / maxChartValue) * 100),
-                        );
-                        const vatRatioPct =
-                          pt.totalAmount > 0
-                            ? Math.round((pt.vat / pt.totalAmount) * 100)
-                            : 0;
-                        const isHovered = hoveredChartIndex === idx;
-
-                        return (
-                          <div
-                            key={`${pt.label}-${idx}`}
-                            onMouseEnter={() => setHoveredChartIndex(idx)}
-                            onMouseLeave={() => setHoveredChartIndex(null)}
-                            className="group relative flex flex-col items-center"
+                          {fmtSpace(cus.unpaidAmount)} đ
+                        </td>
+                        <td className="px-4 py-3 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleTogglePayOrders(cus.orders, cus.customerName)
+                            }
+                            title={
+                              cus.isAllPaid
+                                ? 'Bấm để chuyển lại trạng thái Chưa thu'
+                                : 'Bấm để xác nhận Đã thu đủ công nợ khách hàng này'
+                            }
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border cursor-pointer ${
+                              cus.isAllPaid
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-600 border-rose-200'
+                            }`}
                           >
-                            <div className="mb-1 text-[11px] font-bold text-slate-700">
-                              {formatShortVnd(pt.totalAmount)}
-                            </div>
-
-                            <div className="flex h-44 w-full items-end justify-center rounded-lg bg-white/80 px-2 pt-3 pb-1 ring-1 ring-slate-200/70">
-                              <div
-                                style={{ height: `${totalHeightPct}%` }}
-                                className="flex w-full max-w-[38px] flex-col overflow-hidden rounded-t-md shadow-xs transition-all duration-300 group-hover:scale-105"
-                              >
-                                {/* Phần VAT phía trên */}
-                                <div
-                                  style={{ height: `${vatRatioPct}%` }}
-                                  className="w-full bg-amber-400"
-                                  title={`VAT: ${formatCurrencyVnd(pt.vat)}`}
-                                />
-                                {/* Phần Trước VAT phía dưới */}
-                                <div className="flex-1 bg-emerald-600" />
-                              </div>
-                            </div>
-
-                            <div
-                              className="mt-2 w-full truncate text-center text-[11px] font-medium text-slate-700"
-                              title={pt.fullTitle}
-                            >
-                              {pt.label}
-                            </div>
-
-                            {isHovered && (
-                              <div className="pointer-events-none absolute bottom-full z-30 mb-2 w-60 rounded-xl border border-slate-200 bg-slate-900 p-3 text-xs text-white shadow-xl">
-                                <p className="font-bold text-emerald-300">
-                                  {pt.fullTitle}
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-slate-300">
-                                  {pt.subInfo}
-                                </p>
-                                <div className="mt-2 space-y-1 border-t border-slate-700 pt-1.5 text-[11px]">
-                                  <div className="flex justify-between">
-                                    <span>Trước VAT:</span>
-                                    <strong>
-                                      {formatCurrencyVnd(pt.beforeVat)}
-                                    </strong>
-                                  </div>
-                                  <div className="flex justify-between text-amber-300">
-                                    <span>Thuế VAT:</span>
-                                    <strong>{formatCurrencyVnd(pt.vat)}</strong>
-                                  </div>
-                                  <div className="flex justify-between font-bold text-emerald-300">
-                                    <span>Tổng cộng:</span>
-                                    <span>
-                                      {formatCurrencyVnd(pt.totalAmount)}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-center gap-6 text-xs text-slate-600">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-3 w-3 rounded-xs bg-emerald-600" />
-                        Doanh thu trước VAT
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-3 w-3 rounded-xs bg-amber-400" />
-                        Thuế GTGT (VAT)
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  /* BIỂU ĐỒ ĐƯỜNG (SVG LINE CHART) */
-                  <div className="mt-4 overflow-x-auto">
-                    <svg
-                      viewBox="0 0 800 220"
-                      className="h-56 w-full min-w-[600px] rounded-lg bg-white p-3 ring-1 ring-slate-200"
-                    >
-                      {/* Đường lưới ngang */}
-                      {[0.25, 0.5, 0.75, 1].map((ratio) => {
-                        const y = 180 - ratio * 150;
-                        return (
-                          <g key={ratio}>
-                            <line
-                              x1={50}
-                              y1={y}
-                              x2={770}
-                              y2={y}
-                              stroke="#e2e8f0"
-                              strokeDasharray="4 4"
-                            />
-                            <text
-                              x={44}
-                              y={y + 4}
-                              textAnchor="end"
-                              className="fill-slate-400 text-[10px]"
-                            >
-                              {formatShortVnd(maxChartValue * ratio)}
-                            </text>
-                          </g>
-                        );
-                      })}
-
-                      {/* Đường biểu diễn Tổng thanh toán & Doanh thu trước VAT */}
-                      {(() => {
-                        const count = chartPoints.length;
-                        const stepX =
-                          count > 1 ? 700 / (count - 1) : 0;
-
-                        const totalCoords = chartPoints.map((pt, i) => {
-                          const x = count > 1 ? 60 + i * stepX : 400;
-                          const y =
-                            180 - (pt.totalAmount / maxChartValue) * 150;
-                          return { x, y, pt, i };
-                        });
-
-                        const beforeVatCoords = chartPoints.map((pt, i) => {
-                          const x = count > 1 ? 60 + i * stepX : 400;
-                          const y =
-                            180 - (pt.beforeVat / maxChartValue) * 150;
-                          return { x, y };
-                        });
-
-                        const totalPolyline = totalCoords
-                          .map((c) => `${c.x},${c.y}`)
-                          .join(' ');
-                        const beforeVatPolyline = beforeVatCoords
-                          .map((c) => `${c.x},${c.y}`)
-                          .join(' ');
-
-                        return (
-                          <>
-                            <polyline
-                              fill="none"
-                              stroke="#f59e0b"
-                              strokeWidth={2.5}
-                              strokeDasharray="5 3"
-                              points={beforeVatPolyline}
-                            />
-                            <polyline
-                              fill="none"
-                              stroke="#059669"
-                              strokeWidth={3}
-                              points={totalPolyline}
-                            />
-                            {totalCoords.map(({ x, y, pt, i }) => (
-                              <g key={`${pt.label}-${i}`}>
-                                <circle
-                                  cx={x}
-                                  cy={y}
-                                  r={5}
-                                  className="fill-emerald-600 stroke-white stroke-2"
-                                />
-                                <text
-                                  x={x}
-                                  y={y - 10}
-                                  textAnchor="middle"
-                                  className="fill-slate-700 text-[10px] font-bold"
-                                >
-                                  {formatShortVnd(pt.totalAmount)}
-                                </text>
-                                <text
-                                  x={x}
-                                  y={202}
-                                  textAnchor="middle"
-                                  className="fill-slate-600 text-[10px]"
-                                >
-                                  {pt.label}
-                                </text>
-                              </g>
-                            ))}
-                          </>
-                        );
-                      })()}
-                    </svg>
-                    <div className="mt-2 flex items-center justify-center gap-6 text-xs text-slate-600">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0.5 w-4 bg-emerald-600" />
-                        Tổng tiền thanh toán (Sau VAT)
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0.5 w-4 border-b-2 border-dashed border-amber-500" />
-                        Doanh thu trước VAT
-                      </span>
-                    </div>
-                  </div>
+                            {cus.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {customerGroups.length > 0 && (
+                  <tfoot className="bg-slate-100 text-slate-900 border-t border-slate-200 font-extrabold text-xs">
+                    <tr>
+                      <td colSpan={4} className="px-4 py-3 text-right uppercase text-slate-700">
+                        TỔNG CỘNG ({customerGroups.length} KHÁCH HÀNG):
+                      </td>
+                      <td className="px-4 py-3 text-right font-black whitespace-nowrap">
+                        {fmtSpace(overallTotals.totalRevenue)} đ
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-800 whitespace-nowrap">
+                        {fmtSpace(overallTotals.paidRevenue)} đ
+                      </td>
+                      <td className="px-4 py-3 text-right font-black text-rose-700 whitespace-nowrap">
+                        {fmtSpace(overallTotals.unpaidRevenue)} đ
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
                 )}
-              </div>
-
-              {/* BẢNG PHÂN TÍCH DOANH THU CHI TIẾT THEO TRỤC */}
-              <div className="mt-5">
-                <div className="mb-3 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <h4 className="text-sm font-bold text-slate-900">
-                    Bảng Đối Soát Doanh Thu ({activeDimMeta.label})
-                  </h4>
-                  <input
-                    type="text"
-                    value={searchKeyword}
-                    onChange={(e) => setSearchKeyword(e.target.value)}
-                    placeholder={`Tìm nhanh trong bảng (${activeDimMeta.label})...`}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:border-emerald-600 focus:outline-none sm:max-w-xs"
-                  />
-                </div>
-
-                {dimensionRows.length === 0 ? (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-10 text-center">
-                    <p className="text-sm font-semibold text-slate-700">
-                      Không có dữ liệu doanh thu thực giao trong kỳ này
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Chỉ các đơn hàng đã xuất kho giao hàng (
-                      <code className="font-mono">delivered_at IS NOT NULL</code>
-                      ) mới được ghi nhận vào báo cáo doanh thu.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                      <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-600">
-                        <tr>
-                          <th className="px-3.5 py-3 text-center">STT</th>
-                          <th className="px-3.5 py-3">Mã</th>
-                          <th className="px-3.5 py-3">
-                            {activeDimMeta.label}
-                          </th>
-                          <th className="px-3.5 py-3 text-center">
-                            Số phiếu xuất
-                          </th>
-                          <th className="px-3.5 py-3 text-right">SL Đặt</th>
-                          <th className="px-3.5 py-3 text-right text-emerald-800">
-                            SL Thực giao
-                          </th>
-                          <th className="px-3.5 py-3 text-right">
-                            Doanh thu trước VAT
-                          </th>
-                          <th className="px-3.5 py-3 text-right">Thuế VAT</th>
-                          <th className="px-3.5 py-3 text-right">
-                            Tổng thanh toán
-                          </th>
-                          <th className="px-3.5 py-3 text-right">Tỷ trọng</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 bg-white">
-                        {dimensionRows.map((row, index) => (
-                          <tr
-                            key={row.key}
-                            className="transition hover:bg-slate-50/80"
-                          >
-                            <td className="px-3.5 py-3 text-center text-xs text-slate-500">
-                              {index + 1}
-                            </td>
-                            <td className="px-3.5 py-3 font-mono text-xs font-semibold text-slate-700">
-                              {row.code}
-                            </td>
-                            <td className="px-3.5 py-3">
-                              <div className="font-semibold text-slate-900">
-                                {row.name}
-                              </div>
-                              {row.subLabel && (
-                                <div className="text-xs text-slate-500">
-                                  {row.subLabel}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-3.5 py-3 text-center">
-                              <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                                {row.orderCount}
-                              </span>
-                            </td>
-                            <td className="px-3.5 py-3 text-right text-xs text-slate-500">
-                              {formatQuantity(row.qtyOrdered)} {row.unit}
-                            </td>
-                            <td className="px-3.5 py-3 text-right font-bold text-emerald-700">
-                              {formatQuantity(row.qtyDelivered)} {row.unit}
-                            </td>
-                            <td className="px-3.5 py-3 text-right font-medium text-slate-800">
-                              {formatCurrencyVnd(row.totalBeforeVat)}
-                            </td>
-                            <td className="px-3.5 py-3 text-right text-amber-800">
-                              {formatCurrencyVnd(row.totalVat)}
-                            </td>
-                            <td className="px-3.5 py-3 text-right font-bold text-slate-900">
-                              {formatCurrencyVnd(row.totalAmount)}
-                            </td>
-                            <td className="px-3.5 py-3 text-right">
-                              <div className="flex flex-col items-end gap-1">
-                                <span className="text-xs font-semibold text-slate-700">
-                                  {row.sharePercent}%
-                                </span>
-                                <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-100">
-                                  <div
-                                    style={{
-                                      width: `${Math.min(100, Number(row.sharePercent) || 0)}%`,
-                                    }}
-                                    className="h-full bg-emerald-500"
-                                  />
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot className="bg-emerald-50/70 font-bold text-slate-900">
-                        <tr>
-                          <td
-                            colSpan={3}
-                            className="px-3.5 py-3 text-right text-xs uppercase tracking-wider text-emerald-900"
-                          >
-                            Tổng cộng toàn kỳ:
-                          </td>
-                          <td className="px-3.5 py-3 text-center">
-                            {report.summary.totalDeliveredOrders}
-                          </td>
-                          <td className="px-3.5 py-3 text-right text-xs text-slate-600">
-                            {formatQuantity(report.summary.totalQtyOrdered)}
-                          </td>
-                          <td className="px-3.5 py-3 text-right text-emerald-800">
-                            {formatQuantity(report.summary.totalQtyDelivered)}
-                          </td>
-                          <td className="px-3.5 py-3 text-right">
-                            {formatCurrencyVnd(report.summary.totalBeforeVat)}
-                          </td>
-                          <td className="px-3.5 py-3 text-right text-amber-900">
-                            {formatCurrencyVnd(report.summary.totalVat)}
-                          </td>
-                          <td className="px-3.5 py-3 text-right text-emerald-800">
-                            {formatCurrencyVnd(report.summary.totalAmount)}
-                          </td>
-                          <td className="px-3.5 py-3 text-right text-xs">
-                            100.00%
-                          </td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                )}
-              </div>
+              </table>
             </div>
-          </>
-        )
-      )}
+          </div>
+        )}
+
+        {/* BẢNG TỔNG HỢP KHI TÍCH CHECKBOX */}
+        {showSummaryTable && (
+          <div className="rounded-2xl border border-blue-200 bg-blue-50/20 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-extrabold uppercase text-blue-800">
+                  BẢNG TỔNG HỢP SẢN PHẨM TOÀN KỲ ({dateRangeText})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  * Khi các điểm giao có đơn giá bán khác nhau, cột{' '}
+                  <strong className="text-slate-800">GIÁ BÁN (TB)</strong> tự động tính theo{' '}
+                  <strong className="text-amber-700">Giá bán trung bình</strong> (= Tổng tiền trước
+                  thuế / Tổng số lượng thực giao)
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-lg bg-blue-100 text-blue-800 text-xs font-bold">
+                {overallSummaryProducts.length} mặt hàng
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+              <GroupedProductTable products={overallSummaryProducts} showAverageHint />
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* PHẦN A: DOANH THU THEO ĐỊA ĐIỂM                                   */}
+        {/* ================================================================= */}
+        <div className="space-y-2.5">
+          <div className="rounded-xl bg-blue-50/70 border border-blue-100 py-2.5 text-center text-xs font-extrabold uppercase tracking-wider text-blue-600">
+            DOANH THU THEO ĐỊA ĐIỂM
+          </div>
+
+          {locationGroups.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-400">
+              Không có phiếu giao hàng nào trong khoảng thời gian đã chọn.
+            </div>
+          ) : (
+            locationGroups.map((loc) => {
+              const isOpen = !!expandedLocations[loc.locationName];
+              const viewMode = locationViewMode[loc.locationName] || 'days';
+
+              return (
+                <div
+                  key={loc.locationName}
+                  className="rounded-2xl border border-slate-200 bg-white overflow-hidden transition"
+                >
+                  {/* Header Accordion Địa điểm */}
+                  <div
+                    onClick={() =>
+                      setExpandedLocations((prev) => ({
+                        ...prev,
+                        [loc.locationName]: !prev[loc.locationName],
+                      }))
+                    }
+                    className={`px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer select-none transition ${
+                      isOpen ? 'bg-blue-50/50 border-b border-slate-200' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-extrabold text-xs sm:text-[13px] text-slate-900 uppercase">
+                      {loc.locationName}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-bold text-slate-600 hidden sm:inline">
+                        {fmtSpace(loc.totalAfterVat)} VNĐ
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                          loc.isAllPaid
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-rose-50 text-rose-600 border-rose-200'
+                        }`}
+                      >
+                        {loc.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                      </span>
+                      <span className="text-slate-400 text-xs">
+                        {isOpen ? <UpOutlined /> : <DownOutlined />}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Nội dung khi mở Địa điểm (Giống hệt Ảnh 3) */}
+                  {isOpen && (
+                    <div className="p-4 space-y-4 bg-white">
+                      {/* Thanh nút THU CÔNG NỢ & Chuyển xem Tổng sản phẩm (Giá TB) */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleTogglePayOrders(loc.orders, loc.locationName)
+                          }
+                          className={`px-4 py-1.5 rounded-full text-xs font-extrabold uppercase flex items-center gap-1.5 cursor-pointer transition shadow-2xs ${
+                            loc.isAllPaid
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-red-600 hover:bg-red-700 text-white'
+                          }`}
+                        >
+                          {loc.isAllPaid ? <CheckCircleOutlined /> : <WalletOutlined />}
+                          <span>{loc.isAllPaid ? 'ĐÃ THU CÔNG NỢ' : 'THU CÔNG NỢ'}</span>
+                        </button>
+
+                        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLocationViewMode((prev) => ({
+                                ...prev,
+                                [loc.locationName]: 'days',
+                              }))
+                            }
+                            className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                              viewMode === 'days'
+                                ? 'bg-white text-slate-900 shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Chi tiết từng ngày ({loc.dailyGroups.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLocationViewMode((prev) => ({
+                                ...prev,
+                                [loc.locationName]: 'products',
+                              }))
+                            }
+                            className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                              viewMode === 'products'
+                                ? 'bg-white text-blue-700 shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Xem tổng sản phẩm (Giá TB)
+                          </button>
+                        </div>
+                      </div>
+
+                      {viewMode === 'products' ? (
+                        <div className="rounded-xl border border-slate-200 overflow-hidden">
+                          <div className="bg-blue-50/60 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                            <span className="text-xs font-extrabold text-blue-700">
+                              Tổng hợp sản phẩm tại {loc.locationName} ({dateRangeText})
+                            </span>
+                            <span className="text-[11px] text-slate-600 font-semibold">
+                              Lấy đơn giá trung bình theo sản lượng thực giao
+                            </span>
+                          </div>
+                          <GroupedProductTable products={loc.summaryProducts} showAverageHint />
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          {loc.dailyGroups.map((day) => (
+                            <div
+                              key={day.dateStr}
+                              className="rounded-xl border border-slate-200 overflow-hidden"
+                            >
+                              <div className="bg-slate-50/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                                <span className="text-xs font-extrabold text-blue-600">
+                                  Ngày: {day.dateStr}
+                                </span>
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                                    day.isAllPaid
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-rose-50 text-rose-600 border-rose-200'
+                                  }`}
+                                >
+                                  {day.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                                </span>
+                              </div>
+                              <GroupedProductTable products={day.products} />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* ================================================================= */}
+        {/* PHẦN B: DOANH THU THEO KHÁCH HÀNG                                 */}
+        {/* ================================================================= */}
+        <div className="space-y-2.5 pt-2">
+          <div className="rounded-xl bg-blue-50/70 border border-blue-100 py-2.5 text-center text-xs font-extrabold uppercase tracking-wider text-blue-600">
+            DOANH THU THEO KHÁCH HÀNG
+          </div>
+
+          {customerGroups.map((cus) => {
+            const isOpen = !!expandedCustomers[cus.customerName];
+            const defaultMode =
+              cus.locationGroups.length > 1 ? 'locations' : 'days';
+            const mode = customerViewMode[cus.customerName] || defaultMode;
+
+            return (
+              <div
+                key={cus.customerName}
+                className="rounded-2xl border border-slate-200 bg-white overflow-hidden transition"
+              >
+                {/* Header Accordion Khách hàng */}
+                <div
+                  onClick={() =>
+                    setExpandedCustomers((prev) => ({
+                      ...prev,
+                      [cus.customerName]: !prev[cus.customerName],
+                    }))
+                  }
+                  className={`px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer select-none transition ${
+                    isOpen ? 'bg-blue-50/50 border-b border-slate-200' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="font-extrabold text-xs sm:text-[13px] text-slate-900 uppercase">
+                    {cus.customerName}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-bold text-slate-600 hidden sm:inline">
+                      {fmtSpace(cus.totalAfterVat)} VNĐ
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                        cus.isAllPaid
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-rose-50 text-rose-600 border-rose-200'
+                      }`}
+                    >
+                      {cus.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                    </span>
+                    <span className="text-slate-400 text-xs">
+                      {isOpen ? <UpOutlined /> : <DownOutlined />}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Nội dung khi mở Khách hàng (Kết hợp Ảnh 3 + Ảnh 4 + Xem tổng sản phẩm giá trung bình) */}
+                {isOpen && (
+                  <div className="p-4 space-y-4 bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTogglePayOrders(cus.orders, cus.customerName)
+                        }
+                        className={`px-4 py-1.5 rounded-full text-xs font-extrabold uppercase flex items-center gap-1.5 cursor-pointer transition shadow-2xs ${
+                          cus.isAllPaid
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-red-600 hover:bg-red-700 text-white'
+                        }`}
+                      >
+                        {cus.isAllPaid ? <CheckCircleOutlined /> : <WalletOutlined />}
+                        <span>{cus.isAllPaid ? 'ĐÃ THU CÔNG NỢ' : 'THU CÔNG NỢ'}</span>
+                      </button>
+
+                      {/* 3 Chế độ xem bên trong Khách hàng */}
+                      <div className="flex flex-wrap items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomerViewMode((prev) => ({
+                              ...prev,
+                              [cus.customerName]: 'locations',
+                            }))
+                          }
+                          className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                            mode === 'locations'
+                              ? 'bg-white text-slate-900 shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Theo Địa điểm ({cus.locationGroups.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomerViewMode((prev) => ({
+                              ...prev,
+                              [cus.customerName]: 'products',
+                            }))
+                          }
+                          className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                            mode === 'products'
+                              ? 'bg-white text-blue-700 shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Xem tổng sản phẩm (Giá TB)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomerViewMode((prev) => ({
+                              ...prev,
+                              [cus.customerName]: 'days',
+                            }))
+                          }
+                          className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                            mode === 'days'
+                              ? 'bg-white text-slate-900 shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Chi tiết từng ngày ({cus.dailyGroups.length})
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Chế độ 1: Bảng danh sách Địa điểm của Khách hàng (Giống hệt Ảnh 4) */}
+                    {mode === 'locations' && (
+                      <div className="space-y-3">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs">
+                          <span className="font-bold text-slate-500 uppercase">THỜI GIAN: </span>
+                          <span className="font-extrabold text-blue-600">{dateRangeText}</span>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 overflow-hidden">
+                          <table className="min-w-full divide-y divide-slate-200 text-xs">
+                            <thead className="bg-[#0f172a] text-white font-extrabold uppercase text-[11px]">
+                              <tr>
+                                <th className="px-4 py-3 text-center w-14">STT</th>
+                                <th className="px-4 py-3 text-left">ĐỊA ĐIỂM</th>
+                                <th className="px-4 py-3 text-center w-24">VAT</th>
+                                <th className="px-4 py-3 text-right w-40">TỔNG (VNĐ)</th>
+                                <th className="px-4 py-3 text-left">GHI CHÚ</th>
+                                <th className="px-4 py-3 text-center w-32">CÔNG NỢ</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 bg-white">
+                              {cus.locationGroups.map((loc, idx) => (
+                                <tr key={loc.locationName} className="hover:bg-slate-50">
+                                  <td className="px-4 py-3 text-center font-semibold text-slate-600">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="px-4 py-3 font-medium text-slate-900">
+                                    {loc.locationName}
+                                  </td>
+                                  <td className="px-4 py-3 text-center text-slate-700">
+                                    {loc.avgVatRate}%
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-semibold text-slate-900">
+                                    {fmtSpace(loc.totalAfterVat)}
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-500">
+                                    {loc.notes || ''}
+                                  </td>
+                                  <td className="px-4 py-3 text-center">
+                                    <span
+                                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                                        loc.isAllPaid
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          : 'bg-rose-50 text-rose-600 border-rose-200'
+                                      }`}
+                                    >
+                                      {loc.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot className="bg-slate-50 border-t border-slate-200">
+                              <tr>
+                                <td colSpan={3} className="px-4 py-3 text-right font-bold text-slate-700">
+                                  Tổng cộng ({cus.locationGroups.length} điểm giao):
+                                </td>
+                                <td className="px-4 py-3 text-right font-extrabold text-blue-600 text-sm">
+                                  {fmtSpace(cus.totalAfterVat)} VNĐ
+                                </td>
+                                <td colSpan={2} />
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Chế độ 2: Xem tổng sản phẩm của Khách hàng (Tính Giá bán Trung Bình giữa các điểm) */}
+                    {mode === 'products' && (
+                      <div className="rounded-xl border border-slate-200 overflow-hidden">
+                        <div className="bg-blue-50/60 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-blue-700">
+                            Tổng hợp sản phẩm của {cus.customerName} ({dateRangeText})
+                          </span>
+                          <span className="text-[11px] font-semibold text-amber-800">
+                            * Các điểm có giá khác nhau được tự động quy về Giá bán trung bình
+                          </span>
+                        </div>
+                        <GroupedProductTable products={cus.summaryProducts} showAverageHint />
+                      </div>
+                    )}
+
+                    {/* Chế độ 3: Chi tiết từng ngày (Giống hệt Ảnh 3) */}
+                    {mode === 'days' && (
+                      <div className="space-y-4">
+                        {cus.dailyGroups.map((day) => (
+                          <div
+                            key={day.dateStr}
+                            className="rounded-xl border border-slate-200 overflow-hidden"
+                          >
+                            <div className="bg-slate-50/80 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+                              <span className="text-xs font-extrabold text-blue-600">
+                                Ngày: {day.dateStr}
+                              </span>
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                                  day.isAllPaid
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-rose-50 text-rose-600 border-rose-200'
+                                }`}
+                              >
+                                {day.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                              </span>
+                            </div>
+                            <GroupedProductTable products={day.products} showAverageHint />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* ================================================================= */}
+        {/* PHẦN C: TẤT CẢ PHIẾU XUẤT KHO (PXK) THEO BỘ LỌC (SỬA, XOÁ, XEM)   */}
+        {/* ================================================================= */}
+        <div className="pt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+              DANH SÁCH TẤT CẢ PXK THEO BỘ LỌC ({bottomFilteredOrders.length} PHIẾU)
+            </span>
+          </div>
+
+          <div className="relative">
+            <SearchOutlined className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Tìm mã PXK, khách hàng, địa điểm..."
+              value={bottomKeyword}
+              onChange={(e) => setBottomKeyword(e.target.value)}
+              className="w-full h-11 pl-10 pr-8 text-xs rounded-xl border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none transition"
+            />
+          </div>
+
+          <div className="rounded-xl border border-slate-200 overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+              <thead className="bg-[#0f172a] text-white font-extrabold uppercase text-[11px]">
+                <tr>
+                  <th className="px-3 py-3 text-center w-28">THAO TÁC</th>
+                  <th className="px-4 py-3 text-left">MÃ PHIẾU</th>
+                  <th className="px-4 py-3 text-center">NGÀY</th>
+                  <th className="px-4 py-3 text-left">KHÁCH HÀNG</th>
+                  <th className="px-4 py-3 text-left">ĐỊA ĐIỂM</th>
+                  <th className="px-4 py-3 text-right">TỔNG TRƯỚC VAT</th>
+                  <th className="px-4 py-3 text-right">TỔNG SAU VAT (VNĐ)</th>
+                  <th className="px-4 py-3 text-center">THU TIỀN</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {bottomFilteredOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                      Không có Phiếu Xuất Kho (PXK) nào trong kỳ bộ lọc hiện tại.
+                    </td>
+                  </tr>
+                ) : (
+                  bottomFilteredOrders.map((ord) => {
+                    const t = calcOrderTotals(ord);
+                    const isPaid = checkPaid(ord);
+                    return (
+                      <tr
+                        key={ord.id}
+                        onClick={() => handleOpenViewSlip(ord)}
+                        title="Ấn vào dòng để xem chi tiết phiếu"
+                        className="hover:bg-emerald-50/40 transition cursor-pointer"
+                      >
+                        <td
+                          className="px-3 py-3 text-center whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePxkOrder(ord)}
+                              title="Xoá phiếu"
+                              className="h-7 w-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center transition cursor-pointer"
+                            >
+                              <DeleteOutlined />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(`/orders/edit/${ord.id}`, {
+                                  state: { order: ord },
+                                })
+                              }
+                              title="Sửa phiếu"
+                              className="h-7 w-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-amber-500 hover:text-amber-600 inline-flex items-center justify-center transition cursor-pointer"
+                            >
+                              <EditOutlined />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenViewSlip(ord)}
+                              title="Xem phiếu"
+                              className="h-7 w-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-blue-500 hover:text-blue-600 inline-flex items-center justify-center transition cursor-pointer"
+                            >
+                              <EyeOutlined />
+                            </button>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 font-mono font-bold text-emerald-700 whitespace-nowrap">
+                          {ord.code}
+                        </td>
+                        <td className="px-4 py-3 text-center text-slate-600 whitespace-nowrap">
+                          {ord.dateStr}
+                        </td>
+                        <td className="px-4 py-3 font-bold text-slate-900 uppercase">
+                          {ord.customerName}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{ord.locationName}</td>
+                        <td className="px-4 py-3 text-right font-medium text-slate-700 whitespace-nowrap">
+                          {fmtSpace(t.beforeVat)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-extrabold text-slate-900 whitespace-nowrap">
+                          {fmtSpace(t.afterVat)}
+                        </td>
+                        <td
+                          className="px-4 py-3 text-center whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePayOrders([ord], ord.code)}
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border cursor-pointer ${
+                              isPaid
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-600 border-rose-200'
+                            }`}
+                          >
+                            {isPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* MODAL XEM PHIẾU KHI ẤN VÀO DÒNG */}
+      <DeliverySlipModal
+        isOpen={Boolean(viewingSlipData)}
+        onClose={() => setViewingSlipData(null)}
+        order={viewingSlipData}
+      />
     </div>
   );
 };

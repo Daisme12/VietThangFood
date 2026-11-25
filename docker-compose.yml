@@ -1,42 +1,68 @@
 services:
   mysql:
     image: mysql:8.0
-    container_name: vietthangfood-mysql
+    container_name: vietthang-mysql
     restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: password
-      MYSQL_DATABASE: vietthangfood
-      TZ: Asia/Ho_Chi_Minh
-    ports:
-      - '3306:3306'
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-authentication-plugin=mysql_native_password
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-vietthangfood}
     volumes:
       - mysql_data:/var/lib/mysql
       - ./backend/docker/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-ppassword']
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
+      start_period: 15s
+    networks:
+      - vietthang_net
 
-  phpmyadmin:
-    image: phpmyadmin/phpmyadmin:latest
-    container_name: vietthangfood-phpmyadmin
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: vietthang-backend
     restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
     environment:
-      PMA_HOST: mysql
-      PMA_PORT: 3306
-      PMA_USER: root
-      PMA_PASSWORD: password
-      UPLOAD_LIMIT: 64M
+      TZ: Asia/Ho_Chi_Minh
+      NODE_ENV: production
+      PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:-vietthangfood-erp-secret-key-2026}
+      DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}@mysql:3306/${MYSQL_DATABASE:-vietthangfood}
+    networks:
+      - vietthang_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+    container_name: vietthang-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      TZ: Asia/Ho_Chi_Minh
     ports:
-      - '8080:80'
+      - "${APP_PORT:-80}:80"
+    networks:
+      - vietthang_net
 
 volumes:
   mysql_data:
+    name: vietthang_mysql_data
+
+networks:
+  vietthang_net:
+    name: vietthang_net
+    driver: bridge

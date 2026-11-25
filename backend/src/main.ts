@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
+import { RealtimeEventsService } from './modules/events/realtime-events.service';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -19,7 +20,8 @@ async function bootstrap(): Promise<void> {
   );
 
   app.useGlobalFilters(new GlobalExceptionFilter());
-  app.useGlobalInterceptors(new TransformInterceptor());
+  const realtimeEvents = app.get(RealtimeEventsService);
+  app.useGlobalInterceptors(new TransformInterceptor(realtimeEvents));
 
   const port = process.env.PORT ? Number(process.env.PORT) : 3000;
   await app.listen(port);

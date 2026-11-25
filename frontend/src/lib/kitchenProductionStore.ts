@@ -1,14 +1,28 @@
-import { getTodayDateStr } from './formatters';
+import {
+  getSystemToday,
+  getTodayDateStr,
+  getTomorrowDateStr,
+  parseOrderDate,
+  formatDisplayDate,
+} from './formatters';
 import { PendingOrderForApproval } from '../features/orders/types/order-approval.types';
+import { httpRequest } from './httpClient';
 
 export interface SafetyBufferConfig {
-  defaultPercent: number; // Tỷ lệ định mức an toàn mặc định (e.g. 10%)
+  defaultPercent: number; // Tỷ lệ định mức an toàn mặc định (mặc định 10%)
   productOverrides: Record<string, number>; // Cho phép tùy biến % riêng theo từng SKU/Mã SP
 }
 
 export interface ProductionSourceOrder {
   orderCode: string;
   customerName?: string;
+  locationName?: string;
+  locationAddress?: string;
+  contactPerson?: string;
+  shipperName?: string;
+  dateStr?: string;
+  note?: string | null;
+  kind?: string;
   qty: number;
   checkLevel?: 'green' | 'yellow' | 'red';
 }
@@ -19,19 +33,424 @@ export interface KitchenProductionItem {
   name: string;
   category: string;
   unit: string;
-  neededQty: number; // Tổng số lượng đơn đặt cần sản xuất (từ các đơn Cần SX / Thiếu hàng)
-  safetyBufferPercent: number; // Định mức an toàn tính theo % (mặc định lấy theo config)
-  safetyBufferQty: number; // Số lượng cộng thêm theo định mức an toàn (= Math.ceil(neededQty * safetyBufferPercent / 100))
-  totalPlanQty: number; // Tổng số lượng bếp cần nấu/sản xuất thực tế (= neededQty + safetyBufferQty)
-  status: 'pending' | 'cooking' | 'done'; // Trạng thái mẻ nấu
-  sourceOrders: ProductionSourceOrder[]; // Các đơn hàng kích hoạt sản xuất món này
-  dateStr: string; // Ngày sản xuất (DD/MM/YYYY)
+
+  // 1. TỔNG ĐƠN CẦN GIAO (Đồng bộ 100% từ danh sách đơn hàng thực tế đi giao trong ngày)
+  orderDeliveryQty: number;
+
+  // 2. TỒN KHO THỰC TẾ BUỔI SÁNG (Số đếm thực tế trong tủ / kho thành phẩm buổi sáng)
+  morningStock: number;
+
+  // Cảnh báo nếu tồn kho bị âm (< 0)
+  isStockNegative: boolean;
+
+  // NGUYÊN TẮC 1: Đưa tồn âm về 0 khi tính mẻ nấu (Quy tắc an toàn)
+  effectiveStock: number; // = Math.max(0, morningStock)
+
+  // LƯỢNG THIẾU CẦN NẤU BÙ (Trước khi tính định mức an toàn)
+  shortageQty: number; // = Math.max(0, orderDeliveryQty - effectiveStock)
+
+  // 3. ĐỊNH MỨC AN TOÀN
+  safetyBufferPercent: number; // Mặc định 10%
+  safetyBufferQty: number; // = Math.ceil((shortageQty * safetyBufferPercent) / 100)
+
+  // 4. TỔNG CẦN NẤU THỰC TẾ CỦA BẾP (= Cần nấu bù + Bù an toàn)
+  totalPlanQty: number;
+
+  neededQty: number;
+  status: 'pending' | 'cooking' | 'done';
+  sourceOrders: ProductionSourceOrder[];
+  dateStr: string; // DD/MM/YYYY
   note?: string;
 }
 
-const STORAGE_KEY_ITEMS = 'vietthang_kitchen_production_items';
-const STORAGE_KEY_BUFFER = 'vietthang_safety_buffer_config';
+export interface SharedApprovedOrderItem {
+  id: string;
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  quantity: number;
+  returnedQty?: number;
+  price: number;
+  vatRate: number;
+  note?: string;
+}
+
+export interface SharedApprovedOrderRecord {
+  id: string;
+  code: string;
+  parentCode?: string;
+  kind?: 'pgh' | 'pxk';
+  dateStr: string;
+  customerName: string;
+  locationName: string;
+  locationAddress: string;
+  contactPerson?: string;
+  salesPerson?: string;
+  shipperName?: string;
+  note?: string;
+  hasTagE?: boolean;
+  totalAmount: number;
+  items: SharedApprovedOrderItem[];
+}
+
+const STORAGE_KEY_BUFFER = 'vietthang_safety_buffer_config_v2';
+const STORAGE_KEY_MORNING_STOCK = 'vietthang_morning_stock_map_v2';
+const STORAGE_KEY_DELETED_ORDERS = 'vietthang_deleted_order_ids_v2';
+export const STORAGE_KEY_APPROVED_ORDERS = 'vietthang_approved_orders_v2';
+export const STORAGE_KEY_EDITED_ORDERS = 'vietthang_edited_orders_v2';
+const SESSION_KEY_DATE_FILTER = 'vietthang_shared_date_filter';
 export const KITCHEN_PRODUCTION_EVENT = 'vietthang_kitchen_production_updated';
+
+// Khởi tạo danh sách đơn hàng mặc định rỗng (đồng bộ trực tiếp từ Backend)
+export function getInitialSharedOrders(): SharedApprovedOrderRecord[] {
+  return [];
+}
+
+// Sắp xếp và gom nhóm: Đảm bảo mọi Phiếu xuất kho (PXK) luôn nằm ngay dưới Phiếu giao hàng (PGH) của thẻ đó
+export function arrangeOrdersWithPXKUnderPGH<
+  T extends { id?: string; code: string; parentCode?: string; kind?: string }
+>(orderList: T[]): T[] {
+  if (!orderList || orderList.length === 0) return [];
+
+  const isPXK = (o: T) => o.kind === 'pxk' || o.code.startsWith('PXK');
+
+  // Tập hợp tất cả các mã đơn có trong danh sách
+  const allCodes = new Set(orderList.map((o) => o.code));
+
+  // Hàm xác định mã PGH cha của 1 PXK (nếu có trong danh sách)
+  const findParentCode = (pxk: T): string | null => {
+    // 1. Khớp chính xác parentCode
+    if (pxk.parentCode && allCodes.has(pxk.parentCode)) {
+      return pxk.parentCode;
+    }
+
+    // 2. Chuyển PXK-xxx thành PGH-xxx (ví dụ: PXK-09617 -> PGH-09617, PXK-901-2 -> PGH-901)
+    const baseCode = pxk.code.replace(/^PXK/, 'PGH').replace(/-\d+$/, '');
+    if (allCodes.has(baseCode)) {
+      return baseCode;
+    }
+
+    // 3. Khớp theo phần số (ví dụ PXK-901 và PGH-901)
+    const numPart = pxk.code.replace(/^PXK-?/, '').split('-')[0];
+    if (numPart) {
+      for (const code of allCodes) {
+        if ((code.startsWith('PGH-') || code.startsWith('PGH')) && code.endsWith(numPart)) {
+          return code;
+        }
+      }
+    }
+    return null;
+  };
+
+  // Gom các PXK con vào map theo mã PGH cha
+  const childrenMap = new Map<string, T[]>();
+  const childPXKSet = new Set<T>();
+
+  for (const o of orderList) {
+    if (isPXK(o)) {
+      const parentCode = findParentCode(o);
+      if (parentCode && parentCode !== o.code) {
+        if (!childrenMap.has(parentCode)) {
+          childrenMap.set(parentCode, []);
+        }
+        childrenMap.get(parentCode)!.push(o);
+        childPXKSet.add(o);
+      }
+    }
+  }
+
+  // Tạo danh sách mới: Mỗi PGH theo sau ngay lập tức bởi các PXK con của nó
+  const result: T[] = [];
+  for (const o of orderList) {
+    if (childPXKSet.has(o)) {
+      // Đã được xếp ngay dưới PGH cha nên bỏ qua vị trí trôi nổi
+      continue;
+    }
+    result.push(o);
+    const children = childrenMap.get(o.code);
+    if (children && children.length > 0) {
+      // ĐỒNG BỘ 100% NGÀY CỦA PHIẾU XUẤT KHO THEO PHIẾU GIAO HÀNG (PGH) CHA
+      const parentDate = (o as any).dateStr || (o as any).orderDate;
+      const syncedChildren = children.map((c) => {
+        if (!parentDate) return c;
+        const synced = { ...c };
+        if ((c as any).dateStr !== undefined || !(c as any).orderDate) {
+          (synced as any).dateStr = parentDate;
+        }
+        if ((c as any).orderDate !== undefined) {
+          (synced as any).orderDate = parentDate;
+        }
+        return synced;
+      });
+      result.push(...syncedChildren);
+    }
+  }
+
+  return result;
+}
+
+let inFlightOrdersSync: Promise<void> | null = null;
+let lastOrdersSyncAt = 0;
+const ORDERS_SYNC_TTL_MS = 3000;
+
+// Nguồn dữ liệu đơn hàng duy nhất (Single Source of Truth) cho cả Danh sách đơn hàng & Tổng bếp sản xuất
+export async function syncOrdersFromBackend(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force) {
+    if (inFlightOrdersSync) {
+      return inFlightOrdersSync;
+    }
+    if (now - lastOrdersSyncAt < ORDERS_SYNC_TTL_MS) {
+      return;
+    }
+  }
+
+  const runPromise = (async () => {
+    try {
+      const apiOrders = await httpRequest<any[]>('/orders');
+    if (!Array.isArray(apiOrders)) return;
+    const mapped: SharedApprovedOrderRecord[] = apiOrders.map((o) => ({
+      id: String(o.id),
+      code: o.code,
+      parentCode: o.parentOrderCode ?? undefined,
+      kind: o.kind === 'pxk' || String(o.code).startsWith('PXK') ? 'pxk' : 'pgh',
+      dateStr: o.orderDate ? formatDisplayDate(new Date(o.orderDate)) : getTodayDateStr(),
+      customerName: o.customer?.name ?? o.customerName ?? '',
+      locationName: o.location?.name ?? o.locationName ?? '',
+      locationAddress: o.location?.address ?? o.locationAddress ?? '',
+      contactPerson: o.location?.receiverName ?? '',
+      shipperName: o.shipperName ?? '',
+      note: o.note ?? '',
+      totalAmount: Number(o.totalAmount ?? 0),
+      items: (o.items ?? []).map((it: any) => ({
+        id: String(it.id),
+        sku: it.product?.code ?? it.productCode ?? '',
+        name: it.product?.name ?? it.productName ?? '',
+        category: it.product?.category?.name ?? '',
+        unit: it.product?.unit ?? it.unit ?? '',
+        quantity: Number(it.qtyOrdered ?? 0),
+        returnedQty: Number(it.qtyReturned ?? 0),
+        price: Number(it.unitPrice ?? 0),
+        vatRate: Number(it.vatRate ?? 0),
+        note: it.note ?? '',
+      })),
+    }));
+    const serverCodes = new Set(mapped.map((m) => m.code));
+    // Đồng bộ trạng thái đã thu công nợ (isPaid) từ MySQL xuống cache
+    try {
+      const paidRaw = localStorage.getItem('vietthang_debt_paid_map_v1');
+      const paidMap: Record<string, boolean> = paidRaw ? JSON.parse(paidRaw) : {};
+      for (const o of apiOrders) {
+        if (o.isPaid === true) {
+          paidMap[String(o.id)] = true;
+          if (o.code) paidMap[String(o.code)] = true;
+        }
+      }
+      localStorage.setItem('vietthang_debt_paid_map_v1', JSON.stringify(paidMap));
+    } catch {
+      // ignore
+    }
+    let localOnly: SharedApprovedOrderRecord[] = [];
+    try {
+      const existingRaw = localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS);
+      if (existingRaw) {
+        const existingList: SharedApprovedOrderRecord[] = JSON.parse(existingRaw);
+        localOnly = existingList.filter(
+          (item) =>
+            (String(item.id).startsWith('ord_') || String(item.id).startsWith('ord_pxk_')) &&
+            !serverCodes.has(item.code),
+        );
+      }
+    } catch (err) {
+      console.error('[kitchenProductionStore] Lỗi đọc đơn local-only khi đồng bộ:', err);
+    }
+      localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify([...localOnly, ...mapped]));
+      lastOrdersSyncAt = Date.now();
+      window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
+    } catch (err) {
+      console.error('[kitchenProductionStore] Lỗi đồng bộ đơn hàng từ Backend syncOrdersFromBackend():', err);
+    } finally {
+      inFlightOrdersSync = null;
+    }
+  })();
+
+  inFlightOrdersSync = runPromise;
+  return runPromise;
+}
+
+export function getUnifiedOrdersList(): SharedApprovedOrderRecord[] {
+  try {
+    const storedEdited = JSON.parse(localStorage.getItem(STORAGE_KEY_EDITED_ORDERS) || '{}');
+    const newlyApproved: SharedApprovedOrderRecord[] = JSON.parse(
+      localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS) || '[]'
+    );
+    const deletedIds: string[] = JSON.parse(
+      localStorage.getItem(STORAGE_KEY_DELETED_ORDERS) || '[]'
+    );
+    const deletedSet = new Set(deletedIds);
+
+    const baseOrders = getInitialSharedOrders().map(
+      (o) => storedEdited[o.id] || storedEdited[o.code] || o,
+    );
+    const combined = [
+      ...newlyApproved.map((o) => {
+        const item = storedEdited[o.id] || storedEdited[o.code] || o;
+        return { ...item, code: (item.code || '').replace('20261110-', '') };
+      }),
+      ...baseOrders,
+    ];
+
+    const seen = new Set<string>();
+    const deduplicated = combined.filter((o) => {
+      const key = o.id || o.code;
+      if (deletedSet.has(o.id) || deletedSet.has(o.code)) return false;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    const arranged = arrangeOrdersWithPXKUnderPGH(deduplicated);
+
+    try {
+      let hasDateFix = false;
+      const updatedNewlyApproved = newlyApproved.map((item) => {
+        if (item.kind === 'pxk' || item.code?.startsWith('PXK')) {
+          const matchArranged = arranged.find((a) => a.code === item.code);
+          if (matchArranged && matchArranged.dateStr && matchArranged.dateStr !== item.dateStr) {
+            hasDateFix = true;
+            return { ...item, dateStr: matchArranged.dateStr };
+          }
+        }
+        return item;
+      });
+      if (hasDateFix) {
+        localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify(updatedNewlyApproved));
+      }
+    } catch (err) {
+      console.error('[kitchenProductionStore] Lỗi cập nhật ngày PXK trong cache:', err);
+    }
+
+    return arranged;
+  } catch (err) {
+    console.error('[kitchenProductionStore] Lỗi đọc danh sách đơn hàng getUnifiedOrdersList():', err);
+    return arrangeOrdersWithPXKUnderPGH(getInitialSharedOrders());
+  }
+}
+
+export function unmarkOrderDeletedByCode(orderCode?: string): void {
+  if (!orderCode) return;
+  try {
+    const deletedIds: string[] = JSON.parse(
+      localStorage.getItem(STORAGE_KEY_DELETED_ORDERS) || '[]'
+    );
+    const next = deletedIds.filter((x) => x !== orderCode);
+    if (next.length !== deletedIds.length) {
+      localStorage.setItem(STORAGE_KEY_DELETED_ORDERS, JSON.stringify(next));
+    }
+  } catch (e) {
+    console.error('[kitchenProductionStore] Lỗi unmarkOrderDeletedByCode:', e);
+  }
+}
+
+export function markOrderDeleted(orderId: string, orderCode?: string): void {
+  try {
+    const deletedIds: string[] = JSON.parse(
+      localStorage.getItem(STORAGE_KEY_DELETED_ORDERS) || '[]'
+    );
+    if (!deletedIds.includes(orderId)) deletedIds.push(orderId);
+    if (orderCode && !deletedIds.includes(orderCode)) deletedIds.push(orderCode);
+    localStorage.setItem(STORAGE_KEY_DELETED_ORDERS, JSON.stringify(deletedIds));
+
+    // Đồng thời lọc khỏi STORAGE_KEY_APPROVED_ORDERS
+    const newlyApproved: SharedApprovedOrderRecord[] = JSON.parse(
+      localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS) || '[]'
+    );
+    const nextApproved = newlyApproved.filter(
+      (o) => o.id !== orderId && o.code !== orderCode
+    );
+    localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify(nextApproved));
+    window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
+
+    // Đồng bộ ẩn phiếu (is_hidden = 1) xuống MySQL DB để không mất dữ liệu & đồng bộ đa thiết bị
+    const numId = Number(orderId);
+    if (!Number.isNaN(numId) && numId > 0) {
+      void httpRequest(`/orders/${numId}/hide`, {
+        method: 'PATCH',
+      }).catch((err) => {
+        console.error('[kitchenProductionStore] Lỗi ẩn phiếu trên Backend PATCH /orders/:id/hide:', err);
+      });
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+// Đồng bộ bộ lọc Ngày giữa trang Danh sách đơn hàng và trang Tổng bếp sản xuất
+export interface SharedDateFilterState {
+  fromIso: string;
+  toIso: string;
+  selectedDayTab: 'today' | 'tomorrow' | null;
+}
+
+export function getSharedDateFilter(): {
+  from: Date;
+  to: Date;
+  selectedDayTab: 'today' | 'tomorrow' | null;
+} {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY_DATE_FILTER);
+    if (raw) {
+      const parsed: SharedDateFilterState = JSON.parse(raw);
+      const from = new Date(parsed.fromIso);
+      const to = new Date(parsed.toIso);
+      if (!isNaN(from.getTime()) && !isNaN(to.getTime())) {
+        const fromStr = formatDisplayDate(from);
+        const toStr = formatDisplayDate(to);
+        const todayStr = getTodayDateStr();
+        const tomorrowStr = getTomorrowDateStr();
+        const computedDayTab: 'today' | 'tomorrow' | null =
+          fromStr === todayStr && toStr === todayStr
+            ? 'today'
+            : fromStr === tomorrowStr && toStr === tomorrowStr
+            ? 'tomorrow'
+            : null;
+        return {
+          from,
+          to,
+          selectedDayTab: computedDayTab,
+        };
+      }
+    }
+  } catch (e) {
+    console.error('[kitchenProductionStore] Lỗi đọc bộ lọc ngày getSharedDateFilter():', e);
+  }
+
+  const today = getSystemToday();
+  return {
+    from: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0),
+    to: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59),
+    selectedDayTab: 'today',
+  };
+}
+
+export function saveSharedDateFilter(
+  from?: Date | null,
+  to?: Date | null,
+  selectedDayTab?: 'today' | 'tomorrow' | null
+): void {
+  if (!from || !to) return;
+  try {
+    const payload: SharedDateFilterState = {
+      fromIso: from.toISOString(),
+      toIso: to.toISOString(),
+      selectedDayTab: selectedDayTab ?? null,
+    };
+    sessionStorage.setItem(SESSION_KEY_DATE_FILTER, JSON.stringify(payload));
+  } catch (e) {
+    console.error('[kitchenProductionStore] Lỗi lưu bộ lọc ngày saveSharedDateFilter():', e);
+  }
+}
 
 // 1. Cấu hình định mức an toàn
 export function getSafetyBufferConfig(): SafetyBufferConfig {
@@ -48,7 +467,7 @@ export function getSafetyBufferConfig(): SafetyBufferConfig {
     console.error('Error reading safety buffer config:', e);
   }
   return {
-    defaultPercent: 10, // Mặc định 10%
+    defaultPercent: 10,
     productOverrides: {},
   };
 }
@@ -56,316 +475,347 @@ export function getSafetyBufferConfig(): SafetyBufferConfig {
 export function saveSafetyBufferConfig(config: SafetyBufferConfig): void {
   try {
     localStorage.setItem(STORAGE_KEY_BUFFER, JSON.stringify(config));
-    // Tự động cập nhật lại safetyBufferQty và totalPlanQty cho toàn bộ danh sách
-    const items = getRawKitchenProductionItems();
-    const updated = items.map((it) => {
-      const percent = config.productOverrides[it.sku] !== undefined 
-        ? config.productOverrides[it.sku] 
-        : config.defaultPercent;
-      const bufferQty = Math.ceil((it.neededQty * percent) / 100);
-      return {
-        ...it,
-        safetyBufferPercent: percent,
-        safetyBufferQty: bufferQty,
-        totalPlanQty: it.neededQty + bufferQty,
-      };
-    });
-    localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
   } catch (e) {
     console.error('Error saving safety buffer config:', e);
   }
 }
 
-// 2. Dữ liệu mẫu khởi tạo cho Tổng Bếp Sản Xuất
-function getInitialSeedProductionItems(): KitchenProductionItem[] {
-  const todayStr = getTodayDateStr();
+// 2. Quản lý Tồn kho buổi sáng theo từng Mã SP (SKU)
+const DEFAULT_MORNING_STOCK_MAP: Record<string, number> = {};
+
+function getMorningStockMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_MORNING_STOCK);
+    if (raw) {
+      return { ...DEFAULT_MORNING_STOCK_MAP, ...JSON.parse(raw) };
+    }
+  } catch (e) {
+    console.error('[kitchenProductionStore] Lỗi đọc tồn kho buổi sáng getMorningStockMap():', e);
+  }
+  return { ...DEFAULT_MORNING_STOCK_MAP };
+}
+
+export function updateMorningStock(itemIdOrSku: string, newStock: number): void {
+  try {
+    const map = getMorningStockMap();
+    map[itemIdOrSku] = newStock;
+    localStorage.setItem(STORAGE_KEY_MORNING_STOCK, JSON.stringify(map));
+    window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+// Quy tắc chống cộng trùng PGH & PXK:
+// - Nếu 1 phiếu PGH đã tạo phiếu PXK đi kèm: Ưu tiên lấy số lượng thực xuất trên PXK (bỏ qua PGH gốc để không bị nhân đôi, đồng thời nếu chỉ sửa PXK mà không sửa PGH thì số lượng vẫn chuẩn 100%).
+// - Nếu phiếu PGH chưa có PXK: Lấy theo PGH.
+export function getEffectiveOrdersForProduction<
+  T extends { code: string; parentCode?: string; kind?: 'pgh' | 'pxk' }
+>(ordersList: T[]): T[] {
+  const pghCodesWithPXK = new Set<string>();
+  ordersList.forEach((o) => {
+    const isPXK = o.kind === 'pxk' || o.code.startsWith('PXK');
+    if (isPXK) {
+      if (o.parentCode) {
+        pghCodesWithPXK.add(o.parentCode);
+      } else {
+        const basePGHCode = o.code.replace(/^PXK/, 'PGH').replace(/-\d+$/, '');
+        pghCodesWithPXK.add(basePGHCode);
+      }
+    }
+  });
+
+  return ordersList.filter((o) => {
+    const isPXK = o.kind === 'pxk' || o.code.startsWith('PXK');
+    if (!isPXK && pghCodesWithPXK.has(o.code)) {
+      // Đã có PXK con -> Lấy theo PXK con, bỏ qua PGH gốc để tránh nhân đôi
+      return false;
+    }
+    return true;
+  });
+}
+
+// Lọc danh sách đơn hàng theo ngày hoặc khoảng ngày
+export function getDateFilteredOrders(
+  dateFilterOrRange?: string | { from?: Date | null; to?: Date | null }
+): SharedApprovedOrderRecord[] {
+  const allOrders = getUnifiedOrdersList();
+  if (!dateFilterOrRange || dateFilterOrRange === 'all') return allOrders;
+
+  return allOrders.filter((o) => {
+    if (typeof dateFilterOrRange === 'string') {
+      return formatDisplayDate(o.dateStr) === dateFilterOrRange;
+    }
+
+    if (dateFilterOrRange.from && dateFilterOrRange.to) {
+      const ordDate = parseOrderDate(o.dateStr);
+      if (ordDate) {
+        const fromDate = new Date(dateFilterOrRange.from);
+        fromDate.setHours(0, 0, 0, 0);
+        const toDate = new Date(dateFilterOrRange.to);
+        toDate.setHours(23, 59, 59, 999);
+        if (ordDate < fromDate || ordDate > toDate) {
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+}
+
+// 3. Tính toán trực tiếp danh sách sản xuất bếp từ chính danh sách đơn hàng thực tế đi giao!
+// Đảm bảo Tổng Đơn Cần Giao trên trang Bếp khớp 100% với popup Xem Tổng Đơn Hàng!
+export function getKitchenProductionList(
+  dateFilterOrRange?: string | { from?: Date | null; to?: Date | null }
+): KitchenProductionItem[] {
   const config = getSafetyBufferConfig();
+  const stockMap = getMorningStockMap();
 
-  const seed = [
-    {
-      id: 'kp_1',
-      sku: 'TP-TS-OLONG-1L',
-      name: 'Cốt Trà Sữa Ô Long Rang Mộc (Chai 1L)',
-      category: 'CỐT TRÀ SỮA',
-      unit: 'Chai',
-      neededQty: 36,
-      status: 'pending' as const,
-      sourceOrders: [
-        {
-          orderCode: 'ORD-2026-083',
-          customerName: 'Đối Tác Nhượng Quyền Trà Sữa Đài Loan',
-          qty: 36,
-          checkLevel: 'yellow' as const,
-        },
-      ],
-      dateStr: todayStr,
-      note: 'Mẻ nấu sáng 8h',
-    },
-    {
-      id: 'kp_2',
-      sku: 'TS_NUONG_330',
-      name: 'Trà Sữa Nướng Hàn Châu 330ml',
-      category: 'TRÀ SỮA 330ML',
-      unit: 'Chai',
-      neededQty: 50,
-      status: 'cooking' as const,
-      sourceOrders: [
-        {
-          orderCode: 'ORD-2026-085',
-          customerName: 'Chuỗi Trà Sữa TocoToco Ba Đình',
-          qty: 50,
-          checkLevel: 'yellow' as const,
-        },
-      ],
-      dateStr: todayStr,
-      note: 'Đang ủ trà',
-    },
-    {
-      id: 'kp_3',
-      sku: 'TP-TC-HOANGKIM',
-      name: 'Topping Trân Châu Hoàng Kim Ủ Sẵn (Túi 2kg)',
-      category: 'TOPPING',
-      unit: 'Túi',
-      neededQty: 25,
-      status: 'pending' as const,
-      sourceOrders: [
-        {
-          orderCode: 'ORD-2026-084',
-          customerName: 'Chuỗi Trà Sữa Royal Tea House',
-          qty: 25,
-          checkLevel: 'red' as const,
-        },
-      ],
-      dateStr: todayStr,
-      note: 'Luộc 35 phút + ngâm đường nâu 20 phút',
-    },
-    {
-      id: 'kp_4',
-      sku: 'TS_THAI_330',
-      name: 'Trà Sữa Thái Xanh Hàn Châu 330ml',
-      category: 'TRÀ SỮA 330ML',
-      unit: 'Chai',
-      neededQty: 40,
-      status: 'pending' as const,
-      sourceOrders: [
-        {
-          orderCode: 'ORD-2026-086',
-          customerName: 'Ding Tea Cầu Giấy',
-          qty: 40,
-          checkLevel: 'yellow' as const,
-        },
-      ],
-      dateStr: todayStr,
-      note: 'Dùng lá trà Thái nhập khẩu',
-    },
-    {
-      id: 'kp_5',
-      sku: 'TS_MATCHA_330',
-      name: 'Trà Sữa Matcha Hàn Châu 330ml',
-      category: 'TRÀ SỮA 330ML',
-      unit: 'Chai',
-      neededQty: 30,
-      status: 'pending' as const,
-      sourceOrders: [
-        {
-          orderCode: 'ORD-2026-087',
-          customerName: 'The Alley Vincom',
-          qty: 30,
-          checkLevel: 'yellow' as const,
-        },
-      ],
-      dateStr: todayStr,
-      note: 'Matcha Uji Nhật Bản',
-    },
-    {
-      id: 'kp_6',
-      sku: 'PANNA_DAU_HO',
-      name: 'Panna Cotta Dâu Tây (Hũ)',
-      category: 'PANNA COTTA',
-      unit: 'Hũ',
-      neededQty: 20,
-      status: 'done' as const,
-      sourceOrders: [
-        {
-          orderCode: 'ORD-2026-088',
-          customerName: 'Tiệm Bánh & Trà La Rose',
-          qty: 20,
-          checkLevel: 'yellow' as const,
-        },
-      ],
-      dateStr: todayStr,
-      note: 'Đã hoàn thành cấp lạnh',
-    },
-  ];
+  // Lọc đơn hàng theo khoảng ngày hoặc chuỗi ngày (giống hệt DeliverySlipListPage)
+  const dateFilteredOrders = getDateFilteredOrders(dateFilterOrRange);
 
-  return seed.map((it) => {
-    const percent = config.productOverrides[it.sku] !== undefined 
-      ? config.productOverrides[it.sku] 
-      : config.defaultPercent;
-    const bufferQty = Math.ceil((it.neededQty * percent) / 100);
+  // Áp dụng quy tắc ưu tiên PXK (chống cộng trùng PGH + PXK)
+  const matchingOrders = getEffectiveOrdersForProduction(dateFilteredOrders);
+
+  // Gom nhóm sản phẩm giống hệt 100% logic của kitchenSummary trong DeliverySlipListPage
+  const productMap = new Map<
+    string,
+    {
+      sku: string;
+      name: string;
+      category: string;
+      unit: string;
+      orderDeliveryQty: number;
+      sourceOrders: ProductionSourceOrder[];
+      dateStr: string;
+    }
+  >();
+
+  const displayDateStr =
+    typeof dateFilterOrRange === 'string' && dateFilterOrRange !== 'all'
+      ? dateFilterOrRange
+      : typeof dateFilterOrRange === 'object' && dateFilterOrRange?.from
+      ? formatDisplayDate(dateFilterOrRange.from)
+      : getTodayDateStr();
+
+  matchingOrders.forEach((order) => {
+    order.items.forEach((it) => {
+      const key = it.sku || it.name;
+      const effectiveQty = Math.max(0, Number(it.quantity) - Number(it.returnedQty || 0));
+      if (effectiveQty <= 0) return;
+
+      if (!productMap.has(key)) {
+        productMap.set(key, {
+          sku: it.sku,
+          name: it.name,
+          category: it.category || 'SẢN XUẤT CHUNG',
+          unit: it.unit,
+          orderDeliveryQty: effectiveQty,
+          sourceOrders: [
+            {
+              orderCode: order.code,
+              customerName: order.customerName,
+              locationName: order.locationName,
+              locationAddress: order.locationAddress,
+              contactPerson: order.contactPerson,
+              shipperName: order.shipperName,
+              dateStr: order.dateStr,
+              note: order.note,
+              kind: order.kind,
+              qty: effectiveQty,
+            },
+          ],
+          dateStr: displayDateStr,
+        });
+      } else {
+        const existing = productMap.get(key)!;
+        existing.orderDeliveryQty += effectiveQty;
+        existing.sourceOrders.push({
+          orderCode: order.code,
+          customerName: order.customerName,
+          locationName: order.locationName,
+          locationAddress: order.locationAddress,
+          contactPerson: order.contactPerson,
+          shipperName: order.shipperName,
+          dateStr: order.dateStr,
+          note: order.note,
+          kind: order.kind,
+          qty: effectiveQty,
+        });
+      }
+    });
+  });
+
+  // Sắp xếp giảm dần theo số lượng đơn cần giao (giống hệt popup Xem Tổng Đơn Hàng)
+  const sortedEntries = Array.from(productMap.values()).sort(
+    (a, b) => b.orderDeliveryQty - a.orderDeliveryQty
+  );
+
+  return sortedEntries.map((entry) => {
+    const sku = entry.sku;
+    const morningStock = stockMap[sku] !== undefined ? stockMap[sku] : 0;
+    const isStockNegative = morningStock < 0;
+
+    // Nguyên tắc 1: Đưa tồn âm về 0 khi tính mẻ nấu
+    const effectiveStock = Math.max(0, morningStock);
+    const shortageQty = Math.max(0, entry.orderDeliveryQty - effectiveStock);
+
+    const percent =
+      config.productOverrides[sku] !== undefined
+        ? config.productOverrides[sku]
+        : config.defaultPercent;
+    const safetyBufferQty = Math.ceil((shortageQty * percent) / 100);
+    const totalPlanQty = shortageQty + safetyBufferQty;
+
     return {
-      ...it,
+      id: sku, // Dùng trực tiếp SKU làm ID để updateMorningStock(item.id) luôn khớp
+      sku,
+      name: entry.name,
+      category: entry.category,
+      unit: entry.unit,
+      orderDeliveryQty: entry.orderDeliveryQty,
+      morningStock,
+      isStockNegative,
+      effectiveStock,
+      shortageQty,
+      neededQty: shortageQty,
       safetyBufferPercent: percent,
-      safetyBufferQty: bufferQty,
-      totalPlanQty: it.neededQty + bufferQty,
+      safetyBufferQty,
+      totalPlanQty,
+      status: totalPlanQty === 0 ? 'done' : 'pending',
+      sourceOrders: entry.sourceOrders,
+      dateStr: entry.dateStr,
+      note: `${entry.sourceOrders.length} đơn hàng`,
     };
   });
 }
 
-function getRawKitchenProductionItems(): KitchenProductionItem[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_ITEMS);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch (e) {
-    console.error('Error reading kitchen production items:', e);
-  }
-  const seed = getInitialSeedProductionItems();
-  try {
-    localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(seed));
-  } catch (e) {
-    console.error(e);
-  }
-  return seed;
-}
-
-// 3. Lấy danh sách sản xuất bếp (hỗ trợ lọc theo ngày)
-export function getKitchenProductionList(dateFilter?: string): KitchenProductionItem[] {
-  const items = getRawKitchenProductionItems();
-  if (!dateFilter || dateFilter === 'all') {
-    return items;
-  }
-  return items.filter((it) => it.dateStr === dateFilter);
-}
-
-// 4. Thêm đơn hàng vào Tổng Bếp Sản Xuất
-// QUY TẮC: "khi mà ấn nút duyệt nếu đủ hàng thì thôi, nếu cần sx hay thiếu thì sẽ cộng vào đơn sản xuất"
-export function addOrderToKitchenProduction(order: PendingOrderForApproval): {
+// Giữ hàm này để tương thích khi tạo đơn mới (thông báo sự kiện cập nhật cho Bếp)
+export function addOrderToKitchenProduction(_order: PendingOrderForApproval): {
   added: boolean;
   addedItemCount: number;
   totalQtyAdded: number;
 } {
-  // 1. Kiểm tra trạng thái: Nếu đủ hàng (green) thì thôi không cộng
-  if (order.checkLevel === 'green') {
-    return { added: false, addedItemCount: 0, totalQtyAdded: 0 };
-  }
-
-  // 2. Nếu là Cần SX (yellow) hoặc Thiếu hàng / Thiếu BOM (red): gom các món cần sản xuất
-  const config = getSafetyBufferConfig();
-  const currentItems = getRawKitchenProductionItems();
-
-  // Xác định ngày đơn hàng
-  const orderDateStr = order.orderDate
-    ? (order.orderDate.includes('/') 
-        ? order.orderDate 
-        : `${order.orderDate.slice(8, 10)}/${order.orderDate.slice(5, 7)}/${order.orderDate.slice(0, 4)}`)
-    : getTodayDateStr();
-
-  let addedItemCount = 0;
-  let totalQtyAdded = 0;
-
-  order.items.forEach((ordItem) => {
-    // Số lượng cần sản xuất: ưu tiên lấy qtyToProduce, nếu chưa có thì lấy qtyOrdered
-    const qtyToProduceNum = parseFloat(ordItem.qtyToProduce || '0');
-    const effectiveQty = qtyToProduceNum > 0 ? qtyToProduceNum : parseFloat(ordItem.qtyOrdered || '0');
-
-    if (effectiveQty <= 0) return;
-
-    addedItemCount += 1;
-    totalQtyAdded += effectiveQty;
-
-    const sku = ordItem.productCode || ordItem.id || 'SP-GEN';
-    const name = ordItem.productName || 'Sản phẩm chưa đặt tên';
-    const unit = ordItem.unit || 'Chai';
-    const category = ordItem.packageSpec?.toUpperCase().includes('CHAI') 
-      ? 'TRÀ SỮA 330ML' 
-      : (ordItem.packageSpec?.toUpperCase().includes('LÍT') || ordItem.packageSpec?.toUpperCase().includes('LIT') ? 'CỐT TRÀ SỮA' : 'SẢN XUẤT CHUNG');
-
-    // Tìm xem mặt hàng này trong ngày đã có trong kế hoạch bếp chưa
-    const existingIndex = currentItems.findIndex(
-      (it) => (it.sku === sku || it.name.trim().toLowerCase() === name.trim().toLowerCase()) && it.dateStr === orderDateStr
-    );
-
-    const sourceEntry: ProductionSourceOrder = {
-      orderCode: order.code,
-      customerName: order.customerName,
-      qty: effectiveQty,
-      checkLevel: order.checkLevel,
-    };
-
-    if (existingIndex >= 0) {
-      // Cộng dồn vào sản phẩm đã có
-      const item = currentItems[existingIndex];
-      const newNeededQty = item.neededQty + effectiveQty;
-      const percent = config.productOverrides[item.sku] !== undefined 
-        ? config.productOverrides[item.sku] 
-        : config.defaultPercent;
-      const newBufferQty = Math.ceil((newNeededQty * percent) / 100);
-
-      currentItems[existingIndex] = {
-        ...item,
-        neededQty: newNeededQty,
-        safetyBufferPercent: percent,
-        safetyBufferQty: newBufferQty,
-        totalPlanQty: newNeededQty + newBufferQty,
-        sourceOrders: [...item.sourceOrders, sourceEntry],
-      };
-    } else {
-      // Tạo mới mặt hàng vào bảng sản xuất bếp
-      const percent = config.productOverrides[sku] !== undefined 
-        ? config.productOverrides[sku] 
-        : config.defaultPercent;
-      const bufferQty = Math.ceil((effectiveQty * percent) / 100);
-
-      const newItem: KitchenProductionItem = {
-        id: `kp_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-        sku,
-        name,
-        category,
-        unit,
-        neededQty: effectiveQty,
-        safetyBufferPercent: percent,
-        safetyBufferQty: bufferQty,
-        totalPlanQty: effectiveQty + bufferQty,
-        status: 'pending',
-        sourceOrders: [sourceEntry],
-        dateStr: orderDateStr,
-        note: `Tự động từ duyệt đơn ${order.code} (${order.checkLevel === 'yellow' ? 'Cần SX' : 'Thiếu hàng'})`,
-      };
-      currentItems.unshift(newItem);
-    }
-  });
-
-  try {
-    localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(currentItems));
-    window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
-  } catch (e) {
-    console.error('Error saving updated kitchen production list:', e);
-  }
-
+  window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
   return {
     added: true,
-    addedItemCount,
-    totalQtyAdded,
+    addedItemCount: _order.items?.length || 0,
+    totalQtyAdded: 0,
   };
 }
 
-// 5. Cập nhật trạng thái sản xuất (Chờ nấu -> Đang nấu -> Hoàn thành)
-export function updateProductionItemStatus(
-  itemId: string,
-  newStatus: 'pending' | 'cooking' | 'done'
-): void {
-  const items = getRawKitchenProductionItems();
-  const updated = items.map((it) => (it.id === itemId ? { ...it, status: newStatus } : it));
-  try {
-    localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(updated));
-    window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
-  } catch (e) {
-    console.error(e);
+export const STORAGE_KEY_PAID_ORDERS = 'vietthang_revenue_paid_order_ids_v1';
+export const PAID_ORDERS_EVENT = 'vt-paid-orders-changed';
+
+export interface OrderMoneyTotals {
+  beforeVat: number;
+  vat: number;
+  afterVat: number;
+}
+
+/**
+ * Tính tiền trước VAT, thuế VAT và tổng sau VAT từ danh sách món của đơn hàng
+ */
+export function calcOrderTotals(order: {
+  totalAmount?: number;
+  items?: Array<{
+    quantity?: number;
+    returnedQty?: number;
+    price?: number;
+    vatRate?: number;
+  }>;
+}): OrderMoneyTotals {
+  if (!order.items || order.items.length === 0) {
+    const total = Number(order.totalAmount) || 0;
+    return { beforeVat: total, vat: 0, afterVat: total };
   }
+  let beforeVat = 0;
+  let vat = 0;
+  order.items.forEach((it) => {
+    const netQty = Math.max(
+      0,
+      (Number(it.quantity) || 0) - (Number(it.returnedQty) || 0),
+    );
+    const lineBefore = netQty * (Number(it.price) || 0);
+    const lineVat = Math.round((lineBefore * (Number(it.vatRate) || 0)) / 100);
+    beforeVat += lineBefore;
+    vat += lineVat;
+  });
+  return {
+    beforeVat,
+    vat,
+    afterVat: beforeVat + vat,
+  };
+}
+
+export function readPaidOrdersMap(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PAID_ORDERS);
+    return raw ? JSON.parse(raw) : {};
+  } catch (err) {
+    console.error('[kitchenProductionStore] Lỗi đọc trạng thái thu tiền từ cache:', err);
+    return {};
+  }
+}
+
+export function savePaidOrdersMap(next: Record<string, boolean>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_PAID_ORDERS, JSON.stringify(next));
+    window.dispatchEvent(new Event(PAID_ORDERS_EVENT));
+  } catch (err) {
+    console.error('[kitchenProductionStore] Lỗi lưu trạng thái thu tiền vào cache:', err);
+  }
+}
+
+/**
+ * Tìm tất cả ID & mã phiếu liên quan giữa PGH cha và các PXK con để đồng bộ thu tiền 2 chiều
+ */
+export function getRelatedOrderKeys(
+  allOrders: SharedApprovedOrderRecord[],
+  targetIdOrCode: string,
+): string[] {
+  const keys = new Set<string>([targetIdOrCode]);
+  const target = allOrders.find(
+    (o) => o.id === targetIdOrCode || o.code === targetIdOrCode,
+  );
+  if (!target) return Array.from(keys);
+
+  keys.add(target.id);
+  keys.add(target.code);
+
+  const pghCode =
+    target.kind === 'pxk' || target.code.startsWith('PXK')
+      ? target.parentCode ||
+        target.code.replace(/^PXK/, 'PGH').replace(/-\d+$/, '')
+      : target.code;
+
+  keys.add(pghCode);
+  allOrders.forEach((o) => {
+    const oIsPxk = o.kind === 'pxk' || o.code.startsWith('PXK');
+    const oPghCode = oIsPxk
+      ? o.parentCode || o.code.replace(/^PXK/, 'PGH').replace(/-\d+$/, '')
+      : o.code;
+    if (o.code === pghCode || oPghCode === pghCode) {
+      keys.add(o.id);
+      keys.add(o.code);
+    }
+  });
+
+  return Array.from(keys);
+}
+
+export function isOrderPaidSynced(
+  allOrders: SharedApprovedOrderRecord[],
+  paidOrderIds: Record<string, boolean>,
+  ord: SharedApprovedOrderRecord,
+): boolean {
+  return getRelatedOrderKeys(allOrders, ord.id).some((k) => !!paidOrderIds[k]);
+}
+
+export function updateProductionItemStatus(
+  _itemId: string,
+  _newStatus: 'pending' | 'cooking' | 'done'
+): void {
+  window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
 }

@@ -36,10 +36,8 @@ export class ProductsService {
       },
       include: {
         category: true,
-        recipeItems: {
-          include: {
-            material: true,
-          },
+        _count: {
+          select: { recipeItems: true },
         },
       },
       orderBy: [{ isHidden: 'asc' }, { id: 'asc' }],
@@ -48,22 +46,25 @@ export class ProductsService {
     return products.map((p) => ({
       id: p.id,
       categoryId: p.categoryId,
-      categoryName: p.category.name,
+      categoryName: p.category?.name ?? '—',
       code: p.code,
       name: p.name,
       packageSpec: p.packageSpec,
       unit: p.unit,
+      costPrice: p.costPrice.toFixed(2),
       price: p.price.toFixed(2),
       vatRate: p.vatRate.toFixed(2),
+      batchSize: p.batchSize,
       safetyStock: p.safetyStock.toFixed(3),
+      note: p.note,
       isHidden: p.isHidden,
       createdAt: p.createdAt.toISOString(),
-      recipeCount: p.recipeItems.length,
+      recipeCount: p._count.recipeItems,
     }));
   }
 
   /**
-   * Trang 18: Tạo mới sản phẩm (VAT mặc định 10%, Decimal(15,2) cho giá, Decimal(15,3) cho safetyStock).
+   * Trang 18: Tạo mới sản phẩm (VAT mặc định 8%, Decimal(15,2) cho giá, batchSize mặc định 50).
    */
   async createProduct(dto: CreateProductDto) {
     const existing = await this.prisma.product.findUnique({
@@ -82,9 +83,12 @@ export class ProductsService {
         name: dto.name.trim(),
         packageSpec: dto.packageSpec?.trim() ?? null,
         unit: dto.unit.trim(),
+        costPrice: new Prisma.Decimal(dto.costPrice ?? 0).toDecimalPlaces(2),
         price: new Prisma.Decimal(dto.price).toDecimalPlaces(2),
-        vatRate: new Prisma.Decimal(dto.vatRate ?? 10).toDecimalPlaces(2),
+        vatRate: new Prisma.Decimal(dto.vatRate ?? 0).toDecimalPlaces(2),
+        batchSize: dto.batchSize ?? 50,
         safetyStock: new Prisma.Decimal(dto.safetyStock ?? 0).toDecimalPlaces(3),
+        note: dto.note?.trim() ?? null,
         isHidden: false,
       },
       include: {
@@ -94,6 +98,7 @@ export class ProductsService {
 
     return {
       ...created,
+      costPrice: created.costPrice.toFixed(2),
       price: created.price.toFixed(2),
       vatRate: created.vatRate.toFixed(2),
       safetyStock: created.safetyStock.toFixed(3),
@@ -114,14 +119,20 @@ export class ProductsService {
       where: { id },
       data: {
         ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
+        ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.packageSpec !== undefined
           ? { packageSpec: dto.packageSpec }
           : {}),
         ...(dto.unit !== undefined ? { unit: dto.unit.trim() } : {}),
+        ...(dto.costPrice !== undefined
+          ? { costPrice: new Prisma.Decimal(dto.costPrice).toDecimalPlaces(2) }
+          : {}),
         ...(dto.price !== undefined
           ? { price: new Prisma.Decimal(dto.price).toDecimalPlaces(2) }
           : {}),
+        ...(dto.batchSize !== undefined ? { batchSize: dto.batchSize } : {}),
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
         ...(dto.vatRate !== undefined
           ? { vatRate: new Prisma.Decimal(dto.vatRate).toDecimalPlaces(2) }
           : {}),
@@ -136,8 +147,19 @@ export class ProductsService {
       },
     });
 
+    // Nếu giá bán mặc định mới trùng với giá đã sửa theo khu vực -> tự động gỡ bản ghi giá riêng trùng đó để đồng bộ về Mặc định
+    if (dto.price !== undefined) {
+      await this.prisma.productRegionPrice.deleteMany({
+        where: {
+          productId: id,
+          unitPrice: updated.price,
+        },
+      });
+    }
+
     return {
       ...updated,
+      costPrice: updated.costPrice.toFixed(2),
       price: updated.price.toFixed(2),
       vatRate: updated.vatRate.toFixed(2),
       safetyStock: updated.safetyStock.toFixed(3),

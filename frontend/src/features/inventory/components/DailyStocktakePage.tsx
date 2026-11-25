@@ -1,40 +1,65 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Select, MenuItem, FormControl } from '@mui/material';
+import {
+  AuditOutlined,
+  CheckCircleOutlined,
+  SearchOutlined,
+  WarningOutlined,
+  ThunderboltOutlined,
+  FireOutlined,
+  CheckOutlined,
+} from '@ant-design/icons';
+import { format } from 'date-fns';
 import {
   useDailyStocktakeSheet,
   useSubmitDailyStocktakeMutation,
+  useSubmitDailyProductionMutation,
 } from '../hooks/useInventory';
 import {
   InventoryTargetType,
   StocktakeSheetRow,
 } from '../types/inventory.types';
-import { formatQuantity } from '../../../lib/formatters';
-import { Button } from '../../../components/ui/Button';
+import { formatQuantity, getSystemToday } from '../../../lib/formatters';
+import { showNotify } from '../../../lib/notify';
+import { commonSelectSx, commonMenuProps } from './inventoryUiShared';
 
 export const DailyStocktakePage: React.FC = () => {
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const [stocktakeDate, setStocktakeDate] = useState<string>(todayStr);
-  const [activeTab, setActiveTab] = useState<'all' | InventoryTargetType>('all');
-  const [generalNote, setGeneralNote] = useState<string>('');
+  const todayStr = useMemo(() => format(getSystemToday(), 'yyyy-MM-dd'), []);
 
-  // Map lưu giá trị "Tồn thực tế" người dùng nhập theo key `${targetType}-${targetId}`
-  const [actualStockInputs, setActualStockInputs] = useState<
-    Record<string, string>
-  >({});
+  // CHẾ ĐỘ HOẠT ĐỘNG:
+  // 1. 'daily_production': Cuối ngày chỉ nhập tổng sản xuất hôm đấy
+  // 2. 'weekly_stocktake': Cuối tuần mới kiểm kê lại kho 1 lần (ra số âm '-' là hao hụt)
+  const [activeMode, setActiveMode] = useState<'daily_production' | 'weekly_stocktake'>('daily_production');
+
+  // --- TRẠNG THÁI CHO KIỂM KÊ KHO CUỐI TUẦN ---
+  const [stocktakeDate, setStocktakeDate] = useState<string>(todayStr);
+  const [stocktakeCategoryTab, setStocktakeCategoryTab] = useState<'all' | InventoryTargetType>('all');
+  const [stocktakeGeneralNote, setStocktakeGeneralNote] = useState<string>('');
+  const [stocktakeSearchKeyword, setStocktakeSearchKeyword] = useState<string>('');
+  const [actualStockInputs, setActualStockInputs] = useState<Record<string, string>>({});
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
-  const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
+
+  // --- TRẠNG THÁI CHO NHẬP TỔNG SẢN XUẤT CUỐI NGÀY ---
+  const [productionDate, setProductionDate] = useState<string>(todayStr);
+  const [productionGeneralNote, setProductionGeneralNote] = useState<string>('');
+  const [productionSearchKeyword, setProductionSearchKeyword] = useState<string>('');
+  // Map lưu số lượng sản xuất hôm nay theo productId:
+  const [productionQuantities, setProductionQuantities] = useState<Record<number, string>>({});
+  const [productionNotes, setProductionNotes] = useState<Record<number, string>>({});
+
+  // Phân trang 50 / 100 / 200
+  const [pageSize, setPageSize] = useState<50 | 100 | 200>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const {
     data: sheetData,
     isLoading,
     isError,
     error,
-    refetch,
   } = useDailyStocktakeSheet(stocktakeDate);
 
   const submitStocktakeMutation = useSubmitDailyStocktakeMutation();
+  const submitProductionMutation = useSubmitDailyProductionMutation();
 
   // Khởi tạo giá trị mặc định của ô "Tồn thực tế" bằng Tồn hệ thống khi tải dữ liệu
   useEffect(() => {
@@ -49,15 +74,55 @@ export const DailyStocktakePage: React.FC = () => {
     setActualStockInputs(nextInputs);
   }, [sheetData]);
 
-  // Gộp danh sách hiển thị theo Tab đang chọn
-  const displayedRows = useMemo<StocktakeSheetRow[]>(() => {
+  // Danh sách dòng cho KIỂM KÊ CUỐI TUẦN
+  const displayedStocktakeRows = useMemo<StocktakeSheetRow[]>(() => {
     if (!sheetData) return [];
-    if (activeTab === 'product') return sheetData.products;
-    if (activeTab === 'material') return sheetData.materials;
-    return [...sheetData.products, ...sheetData.materials];
-  }, [sheetData, activeTab]);
+    let base: StocktakeSheetRow[];
+    if (stocktakeCategoryTab === 'product') base = sheetData.products;
+    else if (stocktakeCategoryTab === 'material') base = sheetData.materials;
+    else base = [...sheetData.products, ...sheetData.materials];
 
-  // Tính toán chênh lệch (actualStock - systemStock) và thống kê số dòng lệch lớn
+    const kw = stocktakeSearchKeyword.trim().toLowerCase();
+    if (!kw) return base;
+    return base.filter(
+      (r) =>
+        r.name.toLowerCase().includes(kw) ||
+        r.code.toLowerCase().includes(kw) ||
+        (r.categoryOrSupplierName || '').toLowerCase().includes(kw),
+    );
+  }, [sheetData, stocktakeCategoryTab, stocktakeSearchKeyword]);
+
+  // Danh sách dòng cho NHẬP TỔNG SẢN XUẤT CUỐI NGÀY (chỉ gồm Thành phẩm)
+  const displayedProductionRows = useMemo<StocktakeSheetRow[]>(() => {
+    if (!sheetData) return [];
+    const products = sheetData.products;
+    const kw = productionSearchKeyword.trim().toLowerCase();
+    if (!kw) return products;
+    return products.filter(
+      (r) =>
+        r.name.toLowerCase().includes(kw) ||
+        r.code.toLowerCase().includes(kw) ||
+        (r.categoryOrSupplierName || '').toLowerCase().includes(kw),
+    );
+  }, [sheetData, productionSearchKeyword]);
+
+  // Thống kê tổng sản xuất hôm nay
+  const productionSummary = useMemo(() => {
+    if (!sheetData) return { totalProducedQty: 0, producedItemCount: 0 };
+    let totalProducedQty = 0;
+    let producedItemCount = 0;
+    for (const p of sheetData.products) {
+      const q = Number(productionQuantities[p.targetId]) || 0;
+      if (q > 0) {
+        totalProducedQty += q;
+        producedItemCount += 1;
+      }
+    }
+    return { totalProducedQty, producedItemCount };
+  }, [sheetData, productionQuantities]);
+
+  // Tính toán chênh lệch (actualStock - systemStock) cho KIỂM KÊ CUỐI TUẦN
+  // LƯU Ý NGHIỆP VỤ: Nếu âm (-) chính là HAO HỤT
   const diffSummary = useMemo(() => {
     const rowDiffMap = new Map<
       string,
@@ -66,11 +131,14 @@ export const DailyStocktakePage: React.FC = () => {
         diffPercent: number;
         isLargeVariance: boolean;
         hasVariance: boolean;
+        isLoss: boolean; // âm = hao hụt
       }
     >();
 
     let changedCount = 0;
     let largeVarianceCount = 0;
+    let lossCount = 0;
+    let surplusCount = 0;
 
     const allRows = sheetData
       ? [...sheetData.products, ...sheetData.materials]
@@ -88,6 +156,7 @@ export const DailyStocktakePage: React.FC = () => {
           diffPercent: 0,
           isLargeVariance: false,
           hasVariance: false,
+          isLoss: false,
         });
         continue;
       }
@@ -97,11 +166,19 @@ export const DailyStocktakePage: React.FC = () => {
       const diffPercent =
         sysNum > 0 ? Math.abs((diffNum / sysNum) * 100) : hasVariance ? 100 : 0;
 
-      // Cảnh báo lệch lớn nếu lệch >= 5 đơn vị hoặc lệch >= 10% tồn hệ thống
       const isLargeVariance =
         hasVariance && (Math.abs(diffNum) >= 5 || diffPercent >= 10);
 
-      if (hasVariance) changedCount += 1;
+      const isLoss = diffNum < 0; // Chênh lệch âm (-) chính là hao hụt
+
+      if (hasVariance) {
+        changedCount += 1;
+        if (isLoss) {
+          lossCount += 1;
+        } else {
+          surplusCount += 1;
+        }
+      }
       if (isLargeVariance) largeVarianceCount += 1;
 
       rowDiffMap.set(key, {
@@ -109,6 +186,7 @@ export const DailyStocktakePage: React.FC = () => {
         diffPercent,
         isLargeVariance,
         hasVariance,
+        isLoss,
       });
     }
 
@@ -116,8 +194,36 @@ export const DailyStocktakePage: React.FC = () => {
       rowDiffMap,
       changedCount,
       largeVarianceCount,
+      lossCount,
+      surplusCount,
     };
   }, [sheetData, actualStockInputs]);
+
+  // Phân trang
+  const currentDisplayedRows =
+    activeMode === 'daily_production'
+      ? displayedProductionRows
+      : displayedStocktakeRows;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    activeMode,
+    stocktakeDate,
+    productionDate,
+    stocktakeCategoryTab,
+    stocktakeSearchKeyword,
+    productionSearchKeyword,
+    pageSize,
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(currentDisplayedRows.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * pageSize;
+  const paginatedRows = useMemo(
+    () => currentDisplayedRows.slice(startIndex, startIndex + pageSize),
+    [currentDisplayedRows, startIndex, pageSize],
+  );
 
   const handleActualInputChange = useCallback((key: string, value: string) => {
     setActualStockInputs((prev) => ({
@@ -133,9 +239,23 @@ export const DailyStocktakePage: React.FC = () => {
     }));
   }, []);
 
+  const handleProductionQtyChange = useCallback((productId: number, val: string) => {
+    setProductionQuantities((prev) => ({
+      ...prev,
+      [productId]: val,
+    }));
+  }, []);
+
+  const handleProductionNoteChange = useCallback((productId: number, val: string) => {
+    setProductionNotes((prev) => ({
+      ...prev,
+      [productId]: val,
+    }));
+  }, []);
+
+  // Xử lý lưu KIỂM KÊ KHO CUỐI TUẦN
   const handleSubmitStocktake = useCallback(async () => {
     if (!sheetData) return;
-    setFeedback(null);
 
     const allRows = [...sheetData.products, ...sheetData.materials];
     const itemsPayload = allRows.map((row) => {
@@ -152,326 +272,822 @@ export const DailyStocktakePage: React.FC = () => {
     try {
       const result = await submitStocktakeMutation.mutateAsync({
         stocktakeDate,
-        generalNote: generalNote.trim() || undefined,
+        generalNote: stocktakeGeneralNote.trim() || undefined,
         items: itemsPayload,
       });
 
-      setFeedback({
-        type: 'success',
-        message: result.message,
-      });
+      showNotify(
+        'success',
+        result.message ||
+          `Đã lưu kiểm kê (${diffSummary.lossCount} hao hụt, ${diffSummary.surplusCount} thừa)`,
+      );
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Có lỗi xảy ra khi lưu kiểm kê cuối ngày.',
-      });
+      console.error('[DailyStocktakePage] Lỗi lưu kiểm kê cuối tuần:', err);
+      showNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Có lỗi xảy ra khi lưu kiểm kê cuối tuần.',
+      );
     }
   }, [
     actualStockInputs,
-    generalNote,
+    diffSummary.lossCount,
+    diffSummary.surplusCount,
     itemNotes,
     sheetData,
     stocktakeDate,
+    stocktakeGeneralNote,
     submitStocktakeMutation,
   ]);
 
+  // Xử lý lưu TỔNG SẢN XUẤT CUỐI NGÀY
+  const handleSubmitProduction = useCallback(async () => {
+    if (!sheetData) return;
+
+    const itemsPayload: Array<{
+      productId: number;
+      qty: number;
+      note?: string;
+    }> = [];
+
+    for (const p of sheetData.products) {
+      const q = Number(productionQuantities[p.targetId]) || 0;
+      if (q > 0) {
+        itemsPayload.push({
+          productId: p.targetId,
+          qty: q,
+          note: productionNotes[p.targetId]?.trim() || undefined,
+        });
+      }
+    }
+
+    if (itemsPayload.length === 0) {
+      showNotify(
+        'warning',
+        'Vui lòng nhập số lượng sản xuất lớn hơn 0!',
+      );
+      return;
+    }
+
+    try {
+      const res = await submitProductionMutation.mutateAsync({
+        productionDate,
+        note: productionGeneralNote.trim() || undefined,
+        items: itemsPayload,
+      });
+
+      showNotify(
+        'success',
+        res.message ||
+          `Đã lưu sản xuất (+${productionSummary.totalProducedQty} SP vào kho)`,
+      );
+
+      // Reset các ô nhập sau khi lưu thành công
+      setProductionQuantities({});
+      setProductionNotes({});
+    } catch (err) {
+      console.error('[DailyStocktakePage] Lỗi lưu tổng sản xuất cuối ngày:', err);
+      showNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'Có lỗi xảy ra khi lưu tổng sản xuất cuối ngày.',
+      );
+    }
+  }, [
+    sheetData,
+    productionQuantities,
+    productionNotes,
+    productionDate,
+    productionGeneralNote,
+    submitProductionMutation,
+    productionSummary.totalProducedQty,
+  ]);
+
+  const totalProducts = sheetData?.products.length ?? 0;
+  const totalMaterials = sheetData?.materials.length ?? 0;
+  const totalAll = totalProducts + totalMaterials;
+
   return (
-    <div className="space-y-5">
-      {/* Header & Thanh công cụ Kiểm kê */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Trang 12: Kiểm Kê Kho Cuối Ngày (Chốt Tồn Thực Tế)
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Đối chiếu tồn hệ thống và tồn kiểm đếm thực tế. Hệ thống tự động
-              ghi nhận chênh lệch vào{' '}
-              <code className="rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">
-                stock_movements (adjustment)
-              </code>{' '}
-              làm mốc tồn đầu ngày hôm sau.
-            </p>
-          </div>
+    <div className="space-y-4">
+      {/* THANH CHUYỂN ĐỔI CHẾ ĐỘ NGHIỆP VỤ RÕ RÀNG */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-2.5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 bg-slate-100/90 p-1 rounded-xl border border-slate-200">
+          <button
+            type="button"
+            onClick={() => setActiveMode('daily_production')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeMode === 'daily_production'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <ThunderboltOutlined className="text-sm" />
+            <span>1. Nhập tổng sản xuất (Cuối ngày)</span>
+          </button>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-semibold text-slate-600">
-                Ngày chốt kiểm kê:
-              </label>
-              <input
-                type="date"
-                value={stocktakeDate}
-                onChange={(e) => setStocktakeDate(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold focus:border-emerald-600 focus:outline-none"
-              />
-            </div>
-
-            <Button variant="secondary" onClick={() => void refetch()}>
-              Tải lại tồn hệ thống
-            </Button>
-
-            <Button
-              variant="primary"
-              isLoading={submitStocktakeMutation.isPending}
-              onClick={() => void handleSubmitStocktake()}
-            >
-              Lưu Kiểm Kê &amp; Chốt Tồn ({diffSummary.changedCount} lệch)
-            </Button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setActiveMode('weekly_stocktake')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeMode === 'weekly_stocktake'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <AuditOutlined className="text-sm" />
+            <span>2. Kiểm kê kho (Cuối tuần)</span>
+          </button>
         </div>
 
-        {/* Bộ chọn Tab Thành phẩm / Nguyên vật liệu & Ghi chú chung */}
-        <div className="mt-4 flex flex-col justify-between gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('all')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === 'all'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              Tất cả ({(sheetData?.products.length ?? 0) + (sheetData?.materials.length ?? 0)})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('product')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === 'product'
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-              }`}
-            >
-              Thành phẩm ({sheetData?.products.length ?? 0})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('material')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                activeTab === 'material'
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-              }`}
-            >
-              Nguyên vật liệu ({sheetData?.materials.length ?? 0})
-            </button>
-          </div>
-
-          <div className="flex items-center gap-3 text-xs">
-            <span className="rounded-full bg-amber-100 px-3 py-1 font-semibold text-amber-900">
-              Mặt hàng có chênh lệch: {diffSummary.changedCount}
+        {/* Thông điệp hướng dẫn nghiệp vụ chuẩn xưởng */}
+        <div className="text-xs text-slate-500 font-medium hidden md:flex items-center gap-1.5 px-2">
+          {activeMode === 'daily_production' ? (
+            <span>
+              💡 <strong>Hàng ngày cuối ca:</strong> Chỉ nhập tổng sản xuất để cộng trực tiếp vào tồn kho thành phẩm.
             </span>
-            {diffSummary.largeVarianceCount > 0 && (
-              <span className="animate-pulse rounded-full bg-rose-600 px-3 py-1 font-bold text-white">
-                Cảnh báo lệch lớn (&ge;10% hoặc &ge;5 ĐVT):{' '}
-                {diffSummary.largeVarianceCount}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-3">
-          <input
-            type="text"
-            value={generalNote}
-            onChange={(e) => setGeneralNote(e.target.value)}
-            placeholder="Ghi chú biên bản kiểm kê cuối ngày (VD: Kiểm kê ca tối 22h00)..."
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
-          />
+          ) : (
+            <span>
+              💡 <strong>Cuối tuần kiểm 1 lần:</strong> Nhập tồn thực tế, chênh lệch ra âm (<strong className="text-rose-600 font-bold">-</strong>) chính là <strong>Hao hụt</strong> trong tuần.
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Thông báo kết quả */}
-      {feedback && (
-        <div
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-medium ${
-            feedback.type === 'success'
-              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-              : 'border-rose-300 bg-rose-50 text-rose-900'
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="ml-4 text-xs font-bold underline"
-          >
-            Đóng
-          </button>
+      {/* ========================================================
+          CHẾ ĐỘ 1: NHẬP TỔNG SẢN XUẤT CUỐI NGÀY
+          ======================================================== */}
+      {activeMode === 'daily_production' && (
+        <div className="space-y-4">
+          {/* BANNER THỐNG KÊ SẢN XUẤT HÔM NAY */}
+          <div className="bg-white border border-slate-200/90 rounded-2xl px-5 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200/60 flex items-center justify-center text-blue-600">
+                  <FireOutlined className="text-base" />
+                </div>
+                <div>
+                  <span className="text-sm font-bold text-slate-900 tracking-tight block">
+                    Nhập tổng sản xuất cuối ngày
+                  </span>
+                  <span className="text-[11px] text-slate-500 font-normal">
+                    Áp dụng cho các mặt hàng thành phẩm đã sản xuất trong ngày hôm nay
+                  </span>
+                </div>
+              </div>
+
+              <div className="h-4 w-px bg-slate-200 mx-1 hidden sm:block" />
+
+              <div className="flex items-center gap-2 text-xs flex-wrap">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold border border-slate-200/80">
+                  Tổng {totalProducts} thành phẩm
+                </span>
+                {productionSummary.producedItemCount > 0 ? (
+                  <span className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
+                    Đã nhập {productionSummary.producedItemCount} món (Tổng: +{formatQuantity(productionSummary.totalProducedQty)})
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-50 text-slate-500 font-medium border border-slate-200/60">
+                    Chưa nhập sản lượng hôm nay
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-nowrap">
+              <button
+                type="button"
+                disabled={submitProductionMutation.isPending}
+                onClick={() => void handleSubmitProduction()}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-xs active:scale-95"
+              >
+                <CheckOutlined className="text-xs font-black" />
+                <span>
+                  {submitProductionMutation.isPending
+                    ? 'Đang cộng tồn kho...'
+                    : `LƯU TỔNG SẢN XUẤT (${productionSummary.producedItemCount} MÓN)`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* BỘ LỌC NGÀY VÀ TÌM KIẾM CHO SẢN XUẤT */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              {/* Chọn ngày sản xuất */}
+              <div className="w-full">
+                <div className="flex items-center h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-xs">
+                  <span className="text-slate-500 font-semibold mr-2 whitespace-nowrap">
+                    Ngày sản xuất:
+                  </span>
+                  <input
+                    type="date"
+                    value={productionDate}
+                    onChange={(e) => setProductionDate(e.target.value)}
+                    className="w-full bg-transparent text-slate-800 font-semibold focus:outline-none text-[13.5px]"
+                  />
+                </div>
+              </div>
+
+              {/* Ghi chú ca sản xuất */}
+              <div className="w-full">
+                <input
+                  type="text"
+                  value={productionGeneralNote}
+                  onChange={(e) => setProductionGeneralNote(e.target.value)}
+                  placeholder="Ghi chú ca sản xuất (VD: Ca nấu sáng 300L, ca chiều đóng chai...)"
+                  className="w-full h-[42px] rounded-xl border border-slate-200 bg-white px-3.5 text-[13px] text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none transition"
+                />
+              </div>
+            </div>
+
+            {/* Tìm kiếm thành phẩm */}
+            <div className="relative">
+              <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+              <input
+                type="text"
+                value={productionSearchKeyword}
+                onChange={(e) => setProductionSearchKeyword(e.target.value)}
+                placeholder="Tìm nhanh mã hoặc tên thành phẩm cần nhập sản xuất..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-9 pr-4 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none transition"
+              />
+              {productionSearchKeyword && (
+                <button
+                  type="button"
+                  onClick={() => setProductionSearchKeyword('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* BẢNG NHẬP SẢN XUẤT CUỐI NGÀY */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+            {isLoading ? (
+              <div className="space-y-3 p-6">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="h-12 w-full animate-pulse rounded-lg bg-slate-100" />
+                ))}
+              </div>
+            ) : isError ? (
+              <div className="p-8 text-center text-rose-800 font-semibold">
+                {error instanceof Error ? error.message : 'Không thể tải danh sách thành phẩm.'}
+              </div>
+            ) : paginatedRows.length === 0 ? (
+              <div className="p-12 text-center text-xs text-slate-500 font-medium">
+                Không tìm thấy thành phẩm nào khớp với tìm kiếm.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-[#0f172a] text-white font-bold uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3.5 w-12 text-center">STT</th>
+                      <th className="px-4 py-3.5 w-32">Mã TP</th>
+                      <th className="px-4 py-3.5 min-w-[200px]">Tên thành phẩm</th>
+                      <th className="px-4 py-3.5 text-center w-20">ĐVT</th>
+                      <th className="px-4 py-3.5 text-right w-32">Tồn hiện tại</th>
+                      <th className="px-4 py-3.5 text-right w-44">
+                        Sản xuất hôm nay (Nhập số lượng) *
+                      </th>
+                      <th className="px-4 py-3.5 text-right w-36">Tồn sau sản xuất</th>
+                      <th className="px-4 py-3.5 min-w-[180px]">Ghi chú mẻ nấu / ca</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {paginatedRows.map((row, idx) => {
+                      const currentStock = Number(row.systemStock) || 0;
+                      const enteredQtyStr = productionQuantities[row.targetId] ?? '';
+                      const enteredQty = Number(enteredQtyStr) || 0;
+                      const projectedStock = currentStock + enteredQty;
+                      const isEntered = enteredQty > 0;
+
+                      return (
+                        <tr
+                          key={`prod-${row.targetId}`}
+                          className={`transition-colors ${
+                            isEntered ? 'bg-blue-50/50 hover:bg-blue-50/80' : 'hover:bg-slate-50/80'
+                          }`}
+                        >
+                          <td className="px-4 py-3 text-center text-slate-400 font-semibold">
+                            {startIndex + idx + 1}
+                          </td>
+                          <td className="px-4 py-3 font-mono font-bold text-blue-600">
+                            {row.code}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900 uppercase">
+                              {row.name}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {row.categoryOrSupplierName}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-center font-bold text-slate-600">
+                            {row.unit}
+                          </td>
+                          <td className="px-4 py-3 text-right font-semibold text-slate-600">
+                            {formatQuantity(row.systemStock)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              placeholder="0"
+                              value={enteredQtyStr}
+                              onChange={(e) =>
+                                handleProductionQtyChange(row.targetId, e.target.value)
+                              }
+                              className={`w-36 rounded-xl border px-3 py-1.5 text-right text-xs font-black focus:outline-none transition shadow-2xs ${
+                                isEntered
+                                  ? 'border-blue-500 bg-white text-blue-800 ring-2 ring-blue-100'
+                                  : 'border-slate-300 bg-white text-slate-900 focus:border-blue-500 focus:bg-white'
+                              }`}
+                            />
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <span
+                              className={`font-black text-sm ${
+                                isEntered ? 'text-emerald-700' : 'text-slate-800'
+                              }`}
+                            >
+                              {formatQuantity(projectedStock)} {row.unit}
+                            </span>
+                            {isEntered && (
+                              <div className="text-[10px] text-emerald-600 font-bold">
+                                (+{formatQuantity(enteredQty)})
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <input
+                              type="text"
+                              value={productionNotes[row.targetId] ?? ''}
+                              onChange={(e) =>
+                                handleProductionNoteChange(row.targetId, e.target.value)
+                              }
+                              placeholder="Số mẻ, lưu ý bảo quản..."
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none transition shadow-2xs"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Bảng Kiểm Kê */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-        {isLoading ? (
-          <div className="space-y-3 p-6">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <div
-                key={i}
-                className="h-12 w-full animate-pulse rounded-lg bg-slate-100"
-              />
-            ))}
-          </div>
-        ) : isError ? (
-          <div className="p-8 text-center">
-            <p className="font-semibold text-rose-800">
-              {error instanceof Error
-                ? error.message
-                : 'Không thể tải bảng kiểm kê.'}
-            </p>
-          </div>
-        ) : displayedRows.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">
-            Chưa có mặt hàng nào trong danh mục kho.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-600">
-                <tr>
-                  <th className="px-4 py-3.5">Phân loại</th>
-                  <th className="px-4 py-3.5">Mã / Tên mặt hàng</th>
-                  <th className="px-4 py-3.5 text-center">ĐVT</th>
-                  <th className="px-4 py-3.5 text-right">
-                    Tồn hệ thống (System)
-                  </th>
-                  <th className="px-4 py-3.5 text-right">
-                    Tồn thực tế (Nhập kiểm đếm)
-                  </th>
-                  <th className="px-4 py-3.5 text-right">
-                    Chênh lệch (Tự tính)
-                  </th>
-                  <th className="px-4 py-3.5">Ghi chú nguyên nhân lệch</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {displayedRows.map((row) => {
-                  const key = `${row.targetType}-${row.targetId}`;
-                  const actualVal = actualStockInputs[key] ?? row.systemStock;
-                  const diffInfo = diffSummary.rowDiffMap.get(key) ?? {
-                    diffNum: 0,
-                    diffPercent: 0,
-                    isLargeVariance: false,
-                    hasVariance: false,
-                  };
+      {/* ========================================================
+          CHẾ ĐỘ 2: KIỂM KÊ KHO CUỐI TUẦN (HAO HỤT: ÂM '-')
+          ======================================================== */}
+      {activeMode === 'weekly_stocktake' && (
+        <div className="space-y-4">
+          {/* THANH ĐIỀU HÀNH & THỐNG KÊ KIỂM KÊ CUỐI TUẦN */}
+          <div className="bg-white border border-slate-200/90 rounded-2xl px-5 py-3 shadow-2xs flex items-center justify-between gap-4 overflow-x-auto whitespace-nowrap">
+            {/* Bên trái */}
+            <div className="flex items-center gap-3 flex-nowrap shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200/60 flex items-center justify-center text-amber-600">
+                  <AuditOutlined className="text-base" />
+                </div>
+                <div>
+                  <span className="text-sm font-bold text-slate-900 tracking-tight block">
+                    Kiểm kê kho (Cuối tuần)
+                  </span>
+                  <span className="text-[11px] text-slate-500 font-normal">
+                    Kiểm kê thực tế cả kho. Chênh lệch âm (-) chính là Hao hụt trong tuần
+                  </span>
+                </div>
+              </div>
 
-                  return (
-                    <tr
-                      key={key}
-                      className={
-                        diffInfo.isLargeVariance
-                          ? 'bg-rose-50/70'
-                          : diffInfo.hasVariance
-                            ? 'bg-amber-50/40'
-                            : 'hover:bg-slate-50'
+              <div className="h-4 w-px bg-slate-200 mx-0.5" />
+
+              <div className="flex items-center gap-2 text-xs flex-nowrap shrink-0">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold border border-slate-200/80">
+                  Tổng {totalAll}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200/60">
+                  TP {totalProducts}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 font-semibold border border-amber-200/60">
+                  NL {totalMaterials}
+                </span>
+
+                {/* THỐNG KÊ HAO HỤT RÕ RÀNG */}
+                {diffSummary.lossCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold border border-rose-300 shadow-2xs">
+                    Hao hụt (-): {diffSummary.lossCount} món
+                  </span>
+                )}
+                {diffSummary.surplusCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold border border-emerald-300 shadow-2xs">
+                    Thừa (+): {diffSummary.surplusCount} món
+                  </span>
+                )}
+                {diffSummary.changedCount === 0 && (
+                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold border border-blue-200/60">
+                    Khớp 100%
+                  </span>
+                )}
+                {diffSummary.largeVarianceCount > 0 && (
+                  <span className="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold flex items-center gap-1">
+                    <WarningOutlined />
+                    <span>Lệch lớn: {diffSummary.largeVarianceCount}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Bên phải: Nút lưu kiểm kê & chốt sổ */}
+            <div className="flex items-center gap-2 flex-nowrap shrink-0">
+              <button
+                type="button"
+                disabled={submitStocktakeMutation.isPending}
+                onClick={() => void handleSubmitStocktake()}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs border border-amber-600 whitespace-nowrap active:scale-95"
+              >
+                <CheckCircleOutlined />
+                <span>
+                  {submitStocktakeMutation.isPending
+                    ? 'Đang chốt sổ...'
+                    : `LƯU KIỂM KÊ CUỐI TUẦN (${diffSummary.changedCount} LỆCH)`}
+                </span>
+              </button>
+
+              <div className="flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setStocktakeDate(todayStr)}
+                  className="px-3 py-1 rounded-lg bg-white text-slate-900 shadow-2xs font-bold transition cursor-pointer"
+                >
+                  Hôm nay ({stocktakeDate})
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* KHỐI BỘ LỌC ĐA NĂNG CHO KIỂM KÊ CUỐI TUẦN */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              {/* Chọn ngày chốt kiểm kê */}
+              <div className="w-full">
+                <div className="flex items-center h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-xs">
+                  <span className="text-slate-500 font-semibold mr-2 whitespace-nowrap">
+                    Ngày chốt:
+                  </span>
+                  <input
+                    type="date"
+                    value={stocktakeDate}
+                    onChange={(e) => setStocktakeDate(e.target.value)}
+                    className="w-full bg-transparent text-slate-800 font-semibold focus:outline-none text-[13.5px]"
+                  />
+                </div>
+              </div>
+
+              {/* Chọn phân loại kho */}
+              <div className="w-full">
+                <FormControl fullWidth size="small">
+                  <Select
+                    value={stocktakeCategoryTab}
+                    onChange={(e) =>
+                      setStocktakeCategoryTab(e.target.value as 'all' | InventoryTargetType)
+                    }
+                    displayEmpty
+                    renderValue={(val) => {
+                      if (val === 'product') {
+                        return (
+                          <span className="font-normal text-slate-800">
+                            Thành phẩm ({totalProducts})
+                          </span>
+                        );
                       }
-                    >
-                      <td className="px-4 py-3">
-                        {row.targetType === 'product' ? (
-                          <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
-                            Thành phẩm
+                      if (val === 'material') {
+                        return (
+                          <span className="font-normal text-slate-800">
+                            Nguyên vật liệu ({totalMaterials})
                           </span>
-                        ) : (
-                          <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                            Nguyên liệu
-                          </span>
-                        )}
-                      </td>
+                        );
+                      }
+                      return (
+                        <span className="text-slate-600 font-normal">
+                          Tất cả phân loại kho ({totalAll})
+                        </span>
+                      );
+                    }}
+                    sx={commonSelectSx}
+                    MenuProps={commonMenuProps}
+                  >
+                    <MenuItem value="all">
+                      <span className="font-normal">
+                        Tất cả phân loại kho ({totalAll})
+                      </span>
+                    </MenuItem>
+                    <MenuItem value="product">
+                      <span className="font-normal">
+                        Thành phẩm ({totalProducts})
+                      </span>
+                    </MenuItem>
+                    <MenuItem value="material">
+                      <span className="font-normal">
+                        Nguyên vật liệu ({totalMaterials})
+                      </span>
+                    </MenuItem>
+                  </Select>
+                </FormControl>
+              </div>
 
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">
-                          {row.name}
-                        </div>
-                        <div className="font-mono text-xs text-slate-500">
-                          {row.code} — {row.categoryOrSupplierName}
-                        </div>
-                      </td>
+              {/* Ghi chú biên bản kiểm kê cuối tuần */}
+              <div className="w-full">
+                <input
+                  type="text"
+                  value={stocktakeGeneralNote}
+                  onChange={(e) => setStocktakeGeneralNote(e.target.value)}
+                  placeholder="Ghi chú biên bản kiểm kê cuối tuần (VD: Kiểm kê định kỳ Chủ nhật)..."
+                  className="w-full h-[42px] rounded-xl border border-slate-200 bg-white px-3.5 text-[13px] text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none transition"
+                />
+              </div>
+            </div>
 
-                      <td className="px-4 py-3 text-center text-xs font-medium text-slate-600">
-                        {row.unit}
-                      </td>
+            {/* Thanh tìm kiếm */}
+            <div className="relative">
+              <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+              <input
+                type="text"
+                value={stocktakeSearchKeyword}
+                onChange={(e) => setStocktakeSearchKeyword(e.target.value)}
+                placeholder="Tìm nhanh theo mã mặt hàng, tên thành phẩm / nguyên vật liệu, nhóm hàng..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-9 pr-4 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none transition"
+              />
+              {stocktakeSearchKeyword && (
+                <button
+                  type="button"
+                  onClick={() => setStocktakeSearchKeyword('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          </div>
 
-                      <td className="px-4 py-3 text-right font-semibold text-slate-800">
-                        {formatQuantity(row.systemStock)}
-                      </td>
+          {/* BẢNG KIỂM KÊ KHO CUỐI TUẦN */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+            {isLoading ? (
+              <div className="space-y-3 p-6">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="h-12 w-full animate-pulse rounded-lg bg-slate-100" />
+                ))}
+              </div>
+            ) : isError ? (
+              <div className="p-8 text-center text-rose-800 font-semibold">
+                {error instanceof Error ? error.message : 'Không thể tải bảng kiểm kê.'}
+              </div>
+            ) : paginatedRows.length === 0 ? (
+              <div className="p-12 text-center text-xs text-slate-500 font-medium">
+                Không tìm thấy mặt hàng nào khớp với điều kiện lọc.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-[#0f172a] text-white font-bold uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3.5 w-12 text-center">STT</th>
+                      <th className="px-4 py-3.5 w-28">Phân loại</th>
+                      <th className="px-4 py-3.5 min-w-[220px]">Mã / Tên mặt hàng</th>
+                      <th className="px-4 py-3.5 text-center w-20">ĐVT</th>
+                      <th className="px-4 py-3.5 text-right w-36">
+                        Tồn hệ thống (System)
+                      </th>
+                      <th className="px-4 py-3.5 text-right w-36">
+                        Tồn thực tế (Kiểm đếm) *
+                      </th>
+                      <th className="px-4 py-3.5 text-right min-w-[170px]">
+                        Chênh lệch (Tự tính)
+                      </th>
+                      <th className="px-4 py-3.5 min-w-[200px]">Ghi chú nguyên nhân lệch / Hao hụt</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {paginatedRows.map((row, idx) => {
+                      const key = `${row.targetType}-${row.targetId}`;
+                      const actualVal = actualStockInputs[key] ?? row.systemStock;
+                      const diffInfo = diffSummary.rowDiffMap.get(key) ?? {
+                        diffNum: 0,
+                        diffPercent: 0,
+                        isLargeVariance: false,
+                        hasVariance: false,
+                        isLoss: false,
+                      };
 
-                      <td className="px-4 py-3 text-right">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.001"
-                          value={actualVal}
-                          onChange={(e) =>
-                            handleActualInputChange(key, e.target.value)
-                          }
-                          className={`w-32 rounded-lg border px-3 py-1.5 text-right text-sm font-bold focus:outline-none ${
+                      return (
+                        <tr
+                          key={key}
+                          className={
                             diffInfo.isLargeVariance
-                              ? 'border-rose-500 bg-white text-rose-900 ring-2 ring-rose-200'
+                              ? 'bg-rose-50/70'
                               : diffInfo.hasVariance
-                                ? 'border-amber-500 bg-white text-amber-900'
-                                : 'border-slate-300 bg-white text-slate-900 focus:border-emerald-600'
-                          }`}
-                        />
-                      </td>
-
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {!diffInfo.hasVariance ? (
-                          <span className="text-xs font-medium text-slate-400">
-                            0 (Khớp)
-                          </span>
-                        ) : (
-                          <div className="inline-flex flex-col items-end">
-                            <span
-                              className={`rounded px-2 py-0.5 text-xs font-extrabold ${
-                                diffInfo.isLargeVariance
-                                  ? 'bg-rose-600 text-white shadow-xs'
-                                  : diffInfo.diffNum < 0
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-emerald-100 text-emerald-800'
-                              }`}
-                            >
-                              {diffInfo.diffNum > 0 ? '+' : ''}
-                              {formatQuantity(diffInfo.diffNum)} {row.unit}
-                            </span>
-                            {diffInfo.isLargeVariance && (
-                              <span className="mt-0.5 text-[11px] font-bold text-rose-700">
-                                Cảnh báo lệch lớn (
-                                {diffInfo.diffPercent.toFixed(1)}%)
+                                ? diffInfo.isLoss
+                                  ? 'bg-rose-50/40'
+                                  : 'bg-emerald-50/30'
+                                : 'hover:bg-slate-50/80 transition'
+                          }
+                        >
+                          <td className="px-4 py-3 text-center text-slate-400 font-semibold">
+                            {startIndex + idx + 1}
+                          </td>
+                          <td className="px-4 py-3">
+                            {row.targetType === 'product' ? (
+                              <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                                Thành phẩm
+                              </span>
+                            ) : (
+                              <span className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                                Nguyên liệu
                               </span>
                             )}
-                          </div>
-                        )}
-                      </td>
+                          </td>
 
-                      <td className="px-4 py-3">
-                        <input
-                          type="text"
-                          value={itemNotes[key] ?? ''}
-                          onChange={(e) =>
-                            handleItemNoteChange(key, e.target.value)
-                          }
-                          placeholder={
-                            diffInfo.hasVariance
-                              ? 'Nhập lý do lệch...'
-                              : 'Ghi chú (tùy chọn)'
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-600 focus:outline-none"
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900 uppercase">
+                              {row.name}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-400">
+                              {row.code} — {row.categoryOrSupplierName}
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3 text-center font-bold text-slate-600">
+                            {row.unit}
+                          </td>
+
+                          <td className="px-4 py-3 text-right font-bold text-slate-800 text-sm">
+                            {formatQuantity(row.systemStock)}
+                          </td>
+
+                          <td className="px-4 py-3 text-right">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.001"
+                              value={actualVal}
+                              onChange={(e) =>
+                                handleActualInputChange(key, e.target.value)
+                              }
+                              className={`w-32 rounded-xl border px-3 py-1.5 text-right text-xs font-black focus:outline-none transition shadow-2xs ${
+                                diffInfo.isLargeVariance
+                                  ? 'border-rose-500 bg-white text-rose-900 ring-2 ring-rose-200'
+                                  : diffInfo.hasVariance
+                                    ? diffInfo.isLoss
+                                      ? 'border-rose-400 bg-white text-rose-900 ring-1 ring-rose-200'
+                                      : 'border-emerald-500 bg-white text-emerald-900'
+                                    : 'border-slate-300 bg-slate-50/50 text-slate-900 focus:border-blue-500 focus:bg-white'
+                              }`}
+                            />
+                          </td>
+
+                          {/* CỘT CHÊNH LỆCH: NẾU ÂM (-) HIỂN THỊ RÕ "HAO HỤT: -X" */}
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            {!diffInfo.hasVariance ? (
+                              <span className="text-[11px] font-semibold text-slate-400">
+                                0 (Khớp)
+                              </span>
+                            ) : (
+                              <div className="inline-flex flex-col items-end">
+                                <span
+                                  className={`rounded-lg px-2.5 py-1 text-xs font-extrabold shadow-2xs ${
+                                    diffInfo.isLargeVariance
+                                      ? 'bg-rose-600 text-white shadow-xs'
+                                      : diffInfo.isLoss
+                                        ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  }`}
+                                >
+                                  {diffInfo.isLoss
+                                    ? `Hao hụt: ${formatQuantity(diffInfo.diffNum)} ${row.unit}`
+                                    : `Thừa: +${formatQuantity(diffInfo.diffNum)} ${row.unit}`}
+                                </span>
+                                {diffInfo.isLargeVariance && (
+                                  <span className="mt-0.5 text-[10px] font-bold text-rose-700">
+                                    Cảnh báo lệch ({diffInfo.diffPercent.toFixed(1)}%)
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="px-4 py-3">
+                            <input
+                              type="text"
+                              value={itemNotes[key] ?? ''}
+                              onChange={(e) =>
+                                handleItemNoteChange(key, e.target.value)
+                              }
+                              placeholder={
+                                diffInfo.hasVariance
+                                  ? diffInfo.isLoss
+                                    ? 'Nhập nguyên nhân hao hụt...'
+                                    : 'Lý do thừa kho...'
+                                  : 'Ghi chú (tùy chọn)'
+                              }
+                              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-1.5 text-xs focus:border-blue-500 focus:bg-white focus:outline-none"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        )}
+        </div>
+      )}
+
+      {/* ========================================================
+          THANH PHÂN TRANG (50, 100, 200) DÙNG CHUNG CẢ 2 CHẾ ĐỘ
+          ======================================================== */}
+      <div className="bg-slate-50/90 border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-slate-600">
+          <span>
+            Hiển thị{' '}
+            <strong className="text-slate-900">
+              {currentDisplayedRows.length === 0 ? 0 : startIndex + 1}–
+              {Math.min(startIndex + pageSize, currentDisplayedRows.length)}
+            </strong>{' '}
+            trên tổng <strong className="text-slate-900">{currentDisplayedRows.length}</strong>{' '}
+            {activeMode === 'daily_production' ? 'thành phẩm' : 'mặt hàng kiểm kê'}
+          </span>
+
+          <span className="text-slate-300">|</span>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 font-medium">Số dòng:</span>
+            <div className="flex items-center bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
+              {([50, 100, 200] as const).map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => {
+                    setPageSize(size);
+                    setCurrentPage(1);
+                  }}
+                  className={`px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
+                    pageSize === size
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {size}
+                </button>
+              ))}
+            </div>
+            <span className="text-slate-400">/ trang</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={safeCurrentPage <= 1}
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-2xs"
+          >
+            Trước
+          </button>
+
+          {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+            <button
+              key={page}
+              type="button"
+              onClick={() => setCurrentPage(page)}
+              className={`w-8 h-8 rounded-lg font-bold transition cursor-pointer flex items-center justify-center ${
+                safeCurrentPage === page
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {page}
+            </button>
+          ))}
+
+          <button
+            type="button"
+            disabled={safeCurrentPage >= totalPages}
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-2xs"
+          >
+            Sau
+          </button>
+        </div>
       </div>
     </div>
   );
 };
-

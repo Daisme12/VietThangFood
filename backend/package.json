@@ -9,12 +9,16 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
     "prisma:generate": "prisma generate",
+    "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "ts-node prisma/seed.ts",
     "typecheck": "tsc --noEmit",
     "verify": "ts-node src/verify-order-approval.ts",
     "verify:inventory": "ts-node src/verify-inventory.ts",
     "verify:all": "ts-node src/verify-all-rules.ts"
+  },
+  "prisma": {
+    "seed": "ts-node prisma/seed.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",

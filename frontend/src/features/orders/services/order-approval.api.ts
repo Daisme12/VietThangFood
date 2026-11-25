@@ -7,7 +7,7 @@ import {
 import { mockErpStore } from '../../../lib/mockStore';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api/v1';
+  import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
 
 async function requestJson<T>(
   endpoint: string,
@@ -44,7 +44,8 @@ export const orderApprovalApi = {
         { method: 'GET' },
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      console.error('[orderApprovalApi] Lỗi GET /orders/pending-approval:', err);
       return mockErpStore.getPendingOrders();
     }
   },
@@ -58,7 +59,8 @@ export const orderApprovalApi = {
         { method: 'POST' },
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      console.error(`[orderApprovalApi] Lỗi POST /orders/${orderId}/approve:`, err);
       return mockErpStore.approveSingleOrder(orderId);
     }
   },
@@ -75,7 +77,8 @@ export const orderApprovalApi = {
         },
       );
       return res.data;
-    } catch {
+    } catch (err) {
+      console.error('[orderApprovalApi] Lỗi POST /orders/approve-bulk-green-yellow:', err);
       return mockErpStore.approveBulkGreenYellow(orderIds);
     }
   },

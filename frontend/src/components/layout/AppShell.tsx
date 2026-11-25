@@ -1,10 +1,21 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { notification, Tooltip } from 'antd';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../stores/useAuthStore';
+import { bindGlobalNotifyApi, showNotify } from '../../lib/notify';
+import {
+  KITCHEN_PRODUCTION_EVENT,
+  syncOrdersFromBackend,
+} from '../../lib/kitchenProductionStore';
+import { NETWORK_LOADING_EVENT } from '../../lib/httpClient';
+import {
+  subscribeRealtimeChanges,
+  SseDataChangedPayload,
+} from '../../lib/realtimeClient';
 import {
   OrderedListOutlined,
   LineChartOutlined,
-  ThunderboltOutlined,
   TeamOutlined,
   ShoppingOutlined,
   PlusCircleOutlined,
@@ -17,22 +28,15 @@ import {
   SearchOutlined,
   CalendarOutlined,
   AppstoreOutlined,
-  FormOutlined,
-  ApartmentOutlined,
-  SafetyCertificateOutlined,
   TagsOutlined,
   BarsOutlined,
   DollarOutlined,
   ShopOutlined,
   BankOutlined,
   TagOutlined,
-  CreditCardOutlined,
-  DollarCircleOutlined,
-  PayCircleOutlined,
   PieChartOutlined,
   AccountBookOutlined,
   SettingOutlined,
-  FolderOpenOutlined,
   ToolOutlined,
   UserSwitchOutlined,
   LogoutOutlined,
@@ -41,7 +45,19 @@ import {
   EnvironmentOutlined,
   ContactsOutlined,
   FireOutlined,
+  ReloadOutlined,
+  CompassOutlined,
+  CarOutlined,
+  LoadingOutlined,
+  SyncOutlined,
+  BugOutlined,
 } from '@ant-design/icons';
+import {
+  ERROR_LOG_UPDATED_EVENT,
+  getUnreadErrorCount,
+  initGlobalErrorLogger,
+} from '../../lib/errorLogger';
+import { ErrorReportModal } from './ErrorReportModal';
 
 export interface AppShellProps {
   children?: React.ReactNode;
@@ -62,16 +78,25 @@ interface MainMenuItem {
 
 const MENU_DATA: MainMenuItem[] = [
   {
+    id: 'reports',
+    label: 'BÁO CÁO',
+    icon: <PieChartOutlined />,
+    items: [
+      { label: 'BÁO CÁO DOANH THU', to: '/reports/revenue', icon: <LineChartOutlined /> },
+      { label: 'BÁO CÁO LÃI / LỖ', to: '/reports/debts', icon: <AccountBookOutlined /> },
+      { label: 'BÁO CÁO THÁNG', to: '/reports/monthly', icon: <CalendarOutlined /> },
+    ],
+  },
+  {
     id: 'orders',
     label: 'QL PHIẾU HÀNG',
     icon: <ShoppingOutlined />,
     items: [
       { label: 'DANH SÁCH', to: '/orders/list', icon: <UnorderedListOutlined /> },
-      { label: 'ĐƠN CẦN DUYỆT', to: '/orders/approval', icon: <AuditOutlined /> },
       { label: 'TỔNG BẾP SẢN XUẤT', to: '/kitchen/production', icon: <FireOutlined /> },
       { label: 'TẠO PHIẾU GIAO HÀNG', to: '/orders/add', icon: <PlusCircleOutlined /> },
-      { label: 'NHẬP PGH TỪ ẢNH', to: '/orders/approval', icon: <CameraOutlined /> },
-      { label: 'NHẬP PGH TỪ EXCEL', to: '/orders/approval', icon: <FileExcelOutlined /> },
+      { label: 'NHẬP PGH TỪ ẢNH', to: '/orders/list', icon: <CameraOutlined /> },
+      { label: 'NHẬP PGH TỪ EXCEL', to: '/orders/list', icon: <FileExcelOutlined /> },
     ],
   },
   {
@@ -92,10 +117,7 @@ const MENU_DATA: MainMenuItem[] = [
     icon: <CalendarOutlined />,
     items: [
       { label: 'TỔNG BẾP SẢN XUẤT', to: '/kitchen/production', icon: <FireOutlined /> },
-      { label: 'TỔNG SẢN XUẤT', to: '/kitchen/production', icon: <AppstoreOutlined /> },
-      { label: 'GHI NHẬN SẢN XUẤT', to: '/production/record', icon: <FormOutlined /> },
-      { label: 'ĐỊNH MỨC BOM', to: '/production/bom', icon: <ApartmentOutlined /> },
-      { label: 'ĐỊNH MỨC AN TOÀN', to: '/production/safety-stock', icon: <SafetyCertificateOutlined /> },
+      { label: 'QUY ĐỔI MẺ SẢN XUẤT', to: '/kitchen/batch', icon: <AppstoreOutlined /> },
     ],
   },
   {
@@ -103,8 +125,8 @@ const MENU_DATA: MainMenuItem[] = [
     label: 'QL HÀNG HOÁ',
     icon: <TagsOutlined />,
     items: [
-      { label: 'DANH SÁCH SẢN PHẨM', to: '/settings/categories', icon: <BarsOutlined /> },
-      { label: 'BẢNG GIÁ & ĐỊNH LƯỢNG', to: '/settings/categories', icon: <DollarOutlined /> },
+      { label: 'DANH SÁCH SẢN PHẨM', to: '/catalog/products', icon: <BarsOutlined /> },
+      { label: 'DANH SÁCH DANH MỤC', to: '/catalog/categories', icon: <DollarOutlined /> },
     ],
   },
   {
@@ -112,8 +134,10 @@ const MENU_DATA: MainMenuItem[] = [
     label: 'QL KHÁCH HÀNG',
     icon: <TeamOutlined />,
     items: [
-      { label: 'DANH SÁCH KHÁCH HÀNG', to: '/customers', icon: <ContactsOutlined /> },
-      { label: 'ĐIỂM GIAO HÀNG', to: '/customers', icon: <EnvironmentOutlined /> },
+      { label: 'DANH SÁCH KHÁCH HÀNG', to: '/customers/list', icon: <ContactsOutlined /> },
+      { label: 'ĐIỂM GIAO HÀNG', to: '/customers/locations', icon: <EnvironmentOutlined /> },
+      { label: 'KHU VỰC GIAO HÀNG', to: '/customers/regions', icon: <CompassOutlined /> },
+      { label: 'ĐƠN VỊ SHIP / GIAO VẬN', to: '/customers/shippers', icon: <CarOutlined /> },
     ],
   },
   {
@@ -121,26 +145,8 @@ const MENU_DATA: MainMenuItem[] = [
     label: 'QL NHÀ CUNG CẤP',
     icon: <ShopOutlined />,
     items: [
-      { label: 'DANH SÁCH NHÀ CUNG CẤP', to: '/suppliers', icon: <BankOutlined /> },
-      { label: 'BẢNG GIÁ NGUYÊN LIỆU', to: '/suppliers', icon: <TagOutlined /> },
-    ],
-  },
-  {
-    id: 'cashflow',
-    label: 'QL THU CHI',
-    icon: <CreditCardOutlined />,
-    items: [
-      { label: 'PHIẾU THU TIỀN HÀNG', to: '/reports/debts', icon: <DollarCircleOutlined /> },
-      { label: 'PHIẾU CHI TIỀN NVL', to: '/inventory/purchases', icon: <PayCircleOutlined /> },
-    ],
-  },
-  {
-    id: 'reports',
-    label: 'BÁO CÁO',
-    icon: <PieChartOutlined />,
-    items: [
-      { label: 'BÁO CÁO DOANH THU', to: '/reports/revenue', icon: <LineChartOutlined /> },
-      { label: 'ĐỐI SOÁT CÔNG NỢ', to: '/reports/debts', icon: <AccountBookOutlined /> },
+      { label: 'DANH SÁCH NHÀ CUNG CẤP', to: '/catalog/suppliers', icon: <BankOutlined /> },
+      { label: 'DANH SÁCH NGUYÊN VẬT LIỆU', to: '/materials/list', icon: <TagOutlined /> },
     ],
   },
   {
@@ -148,8 +154,8 @@ const MENU_DATA: MainMenuItem[] = [
     label: 'HỆ THỐNG',
     icon: <SettingOutlined />,
     items: [
-      { label: 'DANH MỤC HỆ THỐNG', to: '/settings/categories', icon: <FolderOpenOutlined /> },
       { label: 'CẤU HÌNH XƯỞNG', to: '/settings/config', icon: <ToolOutlined /> },
+      { label: 'CẤU HÌNH VAT', to: '/settings/vat', icon: <DollarOutlined /> },
       { label: 'NGƯỜI DÙNG & PHÂN QUYỀN', to: '/settings/users', icon: <UserSwitchOutlined /> },
     ],
   },
@@ -159,12 +165,101 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
+  const [notifyApi, notifyContextHolder] = notification.useNotification({
+    placement: 'topRight',
+    duration: 3,
+    top: 16,
+    maxCount: 3,
+  });
+
+  useEffect(() => {
+    bindGlobalNotifyApi(notifyApi);
+  }, [notifyApi]);
 
   // Trạng thái mở menu đa cấp
   const [menuOpen, setMenuOpen] = useState(false);
   // Mục đang hover ở Menu cấp 1
-  const [hoveredCategory, setHoveredCategory] = useState<string>('orders');
+  const [hoveredCategory, setHoveredCategory] = useState<string>('reports');
   const menuContainerRef = useRef<HTMLDivElement>(null);
+
+  // Xử lý làm mới dữ liệu toàn hệ thống & hiệu ứng Spin Load
+  const queryClient = useQueryClient();
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isNetworkLoading, setIsNetworkLoading] = useState(false);
+  const [pendingRealtimeNotice, setPendingRealtimeNotice] =
+    useState<SseDataChangedPayload | null>(null);
+  const [errorModalOpen, setErrorModalOpen] = useState(false);
+  const [unreadErrorCount, setUnreadErrorCount] = useState(() => getUnreadErrorCount());
+
+  useEffect(() => {
+    initGlobalErrorLogger();
+    const syncUnread = () => setUnreadErrorCount(getUnreadErrorCount());
+    window.addEventListener(ERROR_LOG_UPDATED_EVENT, syncUnread);
+    return () => {
+      window.removeEventListener(ERROR_LOG_UPDATED_EVENT, syncUnread);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleNetworkLoading = (evt: Event) => {
+      const customEvt = evt as CustomEvent<{ isLoading: boolean }>;
+      setIsNetworkLoading(Boolean(customEvt.detail?.isLoading));
+    };
+    window.addEventListener(NETWORK_LOADING_EVENT, handleNetworkLoading);
+    return () => {
+      window.removeEventListener(NETWORK_LOADING_EVENT, handleNetworkLoading);
+    };
+  }, []);
+
+  const executeSyncAllData = async (silent = false) => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries(),
+        syncOrdersFromBackend(true),
+      ]);
+      window.dispatchEvent(new CustomEvent('vietthang_app_global_refresh'));
+      window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
+      setPendingRealtimeNotice(null);
+      if (!silent) {
+        showNotify('success', 'Đã làm mới dữ liệu mới nhất thành công!');
+      }
+    } catch (err) {
+      console.error('[AppShell] Lỗi làm mới dữ liệu toàn hệ thống:', err);
+      if (!silent) {
+        showNotify('error', 'Có lỗi xảy ra khi làm mới dữ liệu!');
+      }
+    } finally {
+      setTimeout(() => setIsRefreshing(false), 500);
+    }
+  };
+
+  // Kết nối SSE Realtime Push từ Backend
+  useEffect(() => {
+    const unsubscribe = subscribeRealtimeChanges((payload) => {
+      const isEditingForm =
+        location.pathname.includes('/add') ||
+        location.pathname.includes('/edit') ||
+        location.pathname.includes('/create');
+
+      if (isEditingForm) {
+        // Nếu đang nhập form, chỉ hiện banner nhắc người dùng bấm tải lại để không mất dữ liệu đang gõ
+        setPendingRealtimeNotice(payload);
+        showNotify('info', `${payload.message}. Bấm cập nhật để lấy dữ liệu mới!`);
+      } else {
+        // Nếu đang ở trang danh sách / báo cáo / bếp -> tự động tải lại & hiện thông báo
+        void executeSyncAllData(true);
+        showNotify('info', `🔄 ${payload.message}`);
+      }
+    });
+    return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+
+  const handleGlobalRefresh = () => {
+    void executeSyncAllData(false);
+  };
 
   // Đóng menu khi click bên ngoài
   useEffect(() => {
@@ -186,19 +281,62 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   }, [menuOpen]);
 
   const activeMainItem = MENU_DATA.find((m) => m.id === hoveredCategory) || MENU_DATA[0];
+  const showSpinIndicator = isNetworkLoading || isRefreshing;
 
   return (
     <div className="min-h-screen bg-[#f3f4f6] text-slate-900 font-sans">
+      {notifyContextHolder}
+
       {/* =========================================================================
-          TOP HEADER: NÚT HAMBURGER + CÁC BUTTON CHUYỂN TRANG NHANH
+          HIỆU ỨNG SPIN LOAD TOÀN HỆ THỐNG (NHẬN BIẾT ĐANG TẢI, KHÔNG BỊ ĐƠ)
           ========================================================================= */}
-      <header className="sticky top-0 z-40 h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between shadow-2xs">
-        <div className="flex items-center gap-2 sm:gap-3" ref={menuContainerRef}>
+      {showSpinIndicator && (
+        <div className="fixed top-0 left-0 right-0 z-[70] pointer-events-none print:hidden">
+          <div className="h-1 w-full bg-emerald-100 overflow-hidden">
+            <div className="h-full w-1/2 bg-emerald-600 animate-pulse rounded-r-full" />
+          </div>
+          <div className="flex justify-center mt-2">
+            <div className="inline-flex items-center gap-2 rounded-full bg-slate-900/95 text-white px-4 py-1.5 text-xs font-extrabold shadow-lg border border-slate-700 backdrop-blur-xs">
+              <LoadingOutlined spin className="text-emerald-400 text-sm" />
+              <span>Đang tải &amp; đồng bộ dữ liệu...</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          BANNER THÔNG BÁO REALTIME KHI NGƯỜI KHÁC CẬP NHẬT DỮ LIỆU (TRONG LÚC ĐANG NHẬP FORM)
+          ========================================================================= */}
+      {pendingRealtimeNotice && (
+        <div className="sticky top-14 z-30 bg-amber-50 border-b border-amber-300 px-4 py-2 flex flex-wrap items-center justify-center gap-3 text-xs font-bold text-amber-950 shadow-xs print:hidden">
+          <SyncOutlined spin className="text-amber-600" />
+          <span>{pendingRealtimeNotice.message} từ một người dùng khác.</span>
+          <button
+            type="button"
+            onClick={() => void executeSyncAllData(false)}
+            className="rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1 text-xs font-extrabold transition cursor-pointer shadow-2xs"
+          >
+            Tải dữ liệu mới ngay
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingRealtimeNotice(null)}
+            className="text-amber-700 hover:text-amber-950 font-bold px-1.5 cursor-pointer"
+          >
+            Bỏ qua
+          </button>
+        </div>
+      )}
+      {/* =========================================================================
+          TOP HEADER: NÚT HAMBURGER + CÁC BUTTON CHUYỂN TRANG NHANH (ẨN KHI IN)
+          ========================================================================= */}
+      <header className="sticky top-0 z-40 h-14 bg-white border-b border-slate-200 px-2.5 sm:px-4 flex items-center justify-between gap-2 shadow-2xs print:hidden print-hidden">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1" ref={menuContainerRef}>
           {/* Nút Hamburger ☰ */}
           <button
             type="button"
             onClick={() => setMenuOpen(!menuOpen)}
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+            className={`flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl transition ${
               menuOpen
                 ? 'bg-slate-100 text-[#0d5c46]'
                 : 'text-slate-700 hover:bg-slate-100'
@@ -222,12 +360,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </button>
 
           {/* Các nút chuyển trang nhanh trên Header */}
-          <nav className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
+          <nav className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto min-w-0 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {/* Nút 1: Phiếu hàng */}
             <NavLink
               to="/orders"
               className={({ isActive }) =>
-                `flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
+                `shrink-0 whitespace-nowrap flex items-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
                   isActive
                     ? 'bg-[#0f172a] text-white'
                     : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
@@ -242,7 +380,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             <NavLink
               to="/reports/revenue"
               className={({ isActive }) =>
-                `flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
+                `shrink-0 whitespace-nowrap flex items-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
                   isActive
                     ? 'bg-[#0f172a] text-white'
                     : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
@@ -253,77 +391,121 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <span>Doanh thu</span>
             </NavLink>
 
-            {/* Nút 3: Xem nhanh (Dashboard) */}
+            {/* Nút 3: Đơn bếp (Tổng bếp sản xuất) */}
             <NavLink
-              to="/dashboard"
+              to="/kitchen/production"
               className={({ isActive }) =>
-                `flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
-                  isActive || location.pathname === '/'
+                `shrink-0 whitespace-nowrap flex items-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
+                  isActive || location.pathname === '/kitchen'
                     ? 'bg-[#0f172a] text-white'
                     : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                 }`
               }
             >
-              <ThunderboltOutlined className="text-sm" />
-              <span>Xem nhanh</span>
+              <FireOutlined className="text-sm" />
+              <span>Đơn bếp</span>
             </NavLink>
 
-            {/* Nút 4: Công nợ KH */}
+            {/* Nút 4: Lãi / Lỗ */}
             <NavLink
               to="/reports/debts"
               className={({ isActive }) =>
-                `flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
+                `shrink-0 whitespace-nowrap flex items-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
                   isActive
                     ? 'bg-[#0f172a] text-white'
                     : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                 }`
               }
             >
-              <TeamOutlined className="text-sm" />
-              <span>Công nợ KH</span>
+              <PieChartOutlined className="text-sm" />
+              <span>Lãi / Lỗ</span>
+            </NavLink>
+
+            {/* Nút 5: Báo cáo Tháng */}
+            <NavLink
+              to="/reports/monthly"
+              className={({ isActive }) =>
+                `shrink-0 whitespace-nowrap flex items-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-3.5 py-1.5 text-xs font-bold transition shadow-xs ${
+                  isActive
+                    ? 'bg-[#0f172a] text-white'
+                    : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+                }`
+              }
+            >
+              <CalendarOutlined className="text-sm" />
+              <span>Báo cáo tháng</span>
             </NavLink>
           </nav>
 
           {/* =========================================================================
-              CASCADING FLYOUT MENU: 2 CỘT CHUẨN XÁC THEO ẢNH MẪU
-              Cột 1: Menu chính  |  Cột 2: Trang con khi hover
+              CASCADING FLYOUT MENU:
+              - Desktop (sm+): 2 cột chuẩn gốc
+              - Mobile (< sm): Accordion chạm để mở trang con, vừa khít màn hình điện thoại
               ========================================================================= */}
           {menuOpen && (
-            <div className="absolute left-4 top-14 mt-1 flex z-50 rounded-2xl bg-white shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+            <div className="fixed sm:absolute left-2 right-2 sm:left-4 sm:right-auto top-14 mt-1 flex flex-col sm:flex-row z-50 rounded-2xl bg-white shadow-2xl border border-slate-200 max-h-[calc(100vh-4.5rem)] overflow-y-auto sm:overflow-visible animate-in fade-in zoom-in-95 duration-150">
               {/* CỘT 1: DANH SÁCH MENU CHÍNH (BÊN TRÁI) */}
-              <div className="w-64 p-3 border-r border-slate-100 flex flex-col justify-between">
+              <div className="w-full sm:w-64 p-3 sm:border-r border-slate-100 flex flex-col justify-between">
                 <div>
-                  <div className="mb-2 px-3 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-                    MENU
+                  <div className="mb-3 px-3 pb-2.5 border-b border-slate-100 flex items-center justify-between">
+                    <img src="/logo-full.png" alt="VietThangFood" className="h-6 w-auto object-contain" />
                   </div>
 
                   <div className="space-y-0.5">
                     {MENU_DATA.map((item) => {
                       const isHovered = hoveredCategory === item.id;
                       return (
-                        <div
-                          key={item.id}
-                          onMouseEnter={() => setHoveredCategory(item.id)}
-                          onClick={() => {
-                            if (!item.items || item.items.length === 0) {
-                              setMenuOpen(false);
-                            }
-                          }}
-                          className={`flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition cursor-pointer ${
-                            isHovered
-                              ? 'bg-slate-100 text-slate-900'
-                              : 'text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 text-sm">
-                              {item.icon}
-                            </span>
-                            <span>{item.label}</span>
+                        <div key={item.id}>
+                          <div
+                            onMouseEnter={() => setHoveredCategory(item.id)}
+                            onClick={() => {
+                              setHoveredCategory(item.id);
+                              if (!item.items || item.items.length === 0) {
+                                setMenuOpen(false);
+                              }
+                            }}
+                            className={`flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition cursor-pointer ${
+                              isHovered
+                                ? 'bg-slate-100 text-slate-900'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 text-sm">
+                                {item.icon}
+                              </span>
+                              <span>{item.label}</span>
+                            </div>
+
+                            {item.items && item.items.length > 0 && (
+                              <RightOutlined
+                                className={`text-slate-400 text-[10px] transition-transform sm:rotate-0 ${
+                                  isHovered ? 'rotate-90 sm:rotate-0' : ''
+                                }`}
+                              />
+                            )}
                           </div>
 
-                          {item.items && item.items.length > 0 && (
-                            <RightOutlined className="text-slate-400 text-[10px]" />
+                          {/* Submenu dạng Accordion trên điện thoại (< sm) */}
+                          {isHovered && item.items && item.items.length > 0 && (
+                            <div className="sm:hidden pl-5 pr-1 py-1 space-y-1">
+                              {item.items.map((subItem) => (
+                                <button
+                                  key={subItem.label}
+                                  type="button"
+                                  onClick={() => {
+                                    navigate(subItem.to);
+                                    setMenuOpen(false);
+                                  }}
+                                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition text-left"
+                                >
+                                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-slate-100 text-xs">
+                                    {subItem.icon}
+                                  </span>
+                                  <span>{subItem.label}</span>
+                                </button>
+                              ))}
+                            </div>
                           )}
                         </div>
                       );
@@ -349,9 +531,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 </div>
               </div>
 
-              {/* CỘT 2: SUBMENU KHI HOVER (BÊN PHẢI) */}
+              {/* CỘT 2: SUBMENU KHI HOVER (BÊN PHẢI - DESKTOP/TABLET) */}
               {activeMainItem && activeMainItem.items && activeMainItem.items.length > 0 && (
-                <div className="w-72 p-3 bg-white rounded-r-2xl">
+                <div className="hidden sm:block w-72 p-3 bg-white rounded-r-2xl">
                   <div className="mb-2 px-3 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
                     {activeMainItem.label}
                   </div>
@@ -391,19 +573,74 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 Admin / Quản trị viên
               </p>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-bold text-xs ring-1 ring-orange-200">
-              VT
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50/80 text-amber-700 font-bold text-xs ring-1 ring-amber-200/80 overflow-hidden shrink-0">
+              <img src="/logo-leaf.png" alt="Logo" className="w-5 h-5 object-contain" />
             </div>
           </div>
         </div>
       </header>
 
       {/* =========================================================================
-          NỘI DUNG CHÍNH (TOÀN MÀN HÌNH THOÁNG ĐÃNG)
+          NỘI DUNG CHÍNH (KÍN MÀN HÌNH TRÊN MỌI KÍCH THƯỚC MÀN HÌNH)
           ========================================================================= */}
-      <main className="p-4 sm:p-6 lg:p-8">
+      <main className="p-3 sm:p-5 lg:p-6 print:p-0">
         {children ?? <Outlet />}
       </main>
+
+      {/* =========================================================================
+          CỤM NÚT LÀM MỚI & CẢNH BÁO LỖI CỐ ĐỊNH Ở DƯỚI GÓC TRÁI MÀN HÌNH (ẨN KHI IN)
+          ========================================================================= */}
+      <div className="fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-50 flex flex-col items-center gap-2 print:hidden print-hidden">
+        <Tooltip placement="right" title="Làm mới dữ liệu mới nhất">
+          <button
+            type="button"
+            onClick={handleGlobalRefresh}
+            disabled={isRefreshing}
+            className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full bg-white hover:bg-slate-50 active:scale-95 text-slate-700 hover:text-emerald-600 border border-slate-200/90 shadow-md hover:shadow-lg transition-all duration-200 cursor-pointer disabled:opacity-60 group"
+            aria-label="Làm mới dữ liệu mới nhất"
+          >
+            <ReloadOutlined
+              className={`text-base transition-transform duration-500 ${
+                isRefreshing ? 'animate-spin text-emerald-600' : 'group-hover:rotate-180'
+              }`}
+            />
+          </button>
+        </Tooltip>
+
+        <Tooltip
+          placement="right"
+          title={
+            unreadErrorCount > 0
+              ? `Cảnh báo lỗi & Ghi log gửi Admin (${unreadErrorCount} log mới)`
+              : 'Cảnh báo lỗi & Ghi log gửi Admin'
+          }
+        >
+          <button
+            type="button"
+            onClick={() => setErrorModalOpen(true)}
+            className={`relative flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full border shadow-md hover:shadow-lg active:scale-95 transition-all duration-200 cursor-pointer ${
+              unreadErrorCount > 0
+                ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500'
+                : 'bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border-slate-200/90'
+            }`}
+            aria-label="Cảnh báo lỗi & Ghi log gửi Admin"
+          >
+            <BugOutlined className="text-base" />
+            {unreadErrorCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black flex items-center justify-center shadow-xs">
+                {unreadErrorCount > 9 ? '9+' : unreadErrorCount}
+              </span>
+            )}
+          </button>
+        </Tooltip>
+      </div>
+
+      <ErrorReportModal
+        open={errorModalOpen}
+        onClose={() => setErrorModalOpen(false)}
+        userName={user?.fullName ?? 'Nguyễn Văn Thắng'}
+        currentRoute={`${location.pathname}${location.search}`}
+      />
     </div>
   );
 };

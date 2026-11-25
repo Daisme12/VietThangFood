@@ -1,18 +1,32 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Select, MenuItem, FormControl, ListSubheader } from '@mui/material';
+import { commonSelectSx, commonMenuProps } from '../../styles/commonUiTheme';
 import { SearchOutlined } from '@ant-design/icons';
 import { DateRangePicker, DateRangePickerValue } from './DateRangePicker';
+import { getSystemToday } from '../../lib/formatters';
+import {
+  MASTER_KEYS,
+  MasterCustomer,
+  MasterLocation,
+  MasterShipper,
+  useMasterList,
+} from '../../lib/masterDataStore';
 
 export interface CustomerOption {
   id: string;
   name: string;
   location: string;
+  address?: string;
+  code?: string;
 }
 
 export interface LocationOption {
   id: string;
   name: string;
   note: string;
+  address?: string;
+  customerId?: string;
+  customerName?: string;
 }
 
 export interface ShippingOption {
@@ -20,34 +34,56 @@ export interface ShippingOption {
   label: string;
 }
 
-export const DEFAULT_CUSTOMERS: CustomerOption[] = [
-  { id: 'yen_thuc', name: 'YẾN THỨC', location: 'Cơ sở Yến Thức' },
-  { id: '1', name: 'Chu Văn Thức', location: 'THPT Chu Văn An' },
-  { id: '2', name: 'Nguyễn Thu Hà', location: 'ĐH Bách Khoa' },
-  { id: '3', name: 'Trần Bảo Trâm', location: 'FPT Tower' },
-  { id: '4', name: 'Hoàng Minh Tuấn', location: 'Viettel HQ' },
-  { id: '5', name: 'Đặng Hoàng Long', location: 'ĐH Quốc Gia' },
-  { id: '6', name: 'Phạm Thị Mai', location: 'Keangnam' },
-];
+export function useOperationalOptions(): {
+  customers: CustomerOption[];
+  locations: LocationOption[];
+  shippers: ShippingOption[];
+} {
+  const { list: masterCustomers } = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
+  const { list: masterShippers } = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
 
-export const DEFAULT_LOCATIONS: LocationOption[] = [
-  { id: 'hn_cva', name: 'CHU VĂN THỨC', note: 'Cơ sở THPT Chu Văn An' },
-  { id: 'yen_thuc', name: 'YẾN THỨC', note: 'Cơ sở Yến Thức' },
-  { id: 'hn_bk', name: 'Hà Nội - Hai Bà Trưng', note: 'Bách Khoa' },
-  { id: 'hn_cg', name: 'Hà Nội - Cầu Giấy', note: 'FPT Tower' },
-  { id: 'hn_vt', name: 'Hà Nội - Cầu Giấy', note: 'Viettel' },
-  { id: 'hn_qg', name: 'Hà Nội - Cầu Giấy', note: 'Đại Học Quốc Gia' },
-  { id: 'hn_kn', name: 'Hà Nội - Nam Từ Liêm', note: 'Keangnam' },
-];
+  const customers = useMemo(
+    () =>
+      masterCustomers
+        .filter((c) => c.active !== false)
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          location: c.address || '',
+          address: c.address || '',
+          code: c.code,
+        })),
+    [masterCustomers],
+  );
 
-export const DEFAULT_SHIPPING_METHODS: ShippingOption[] = [
-  { id: 'a_luong', label: 'A Lương' },
-  { id: 'express', label: 'Hỏa tốc / Ahamove' },
-  { id: 'standard', label: 'Tiêu chuẩn / Xe xưởng' },
-  { id: 'xe_xuong_01', label: 'Xe xưởng 01 (A Nam)' },
-  { id: 'xe_xuong_02', label: 'Xe xưởng 02 (A Hùng)' },
-  { id: 'pickup', label: 'Khách tự lấy tại kho' },
-];
+  const locations = useMemo(() => {
+    const custMap = new Map(masterCustomers.map((c) => [c.id, c.name]));
+    return masterLocations
+      .filter((l) => l.active !== false)
+      .map((l) => ({
+        id: l.id,
+        name: l.name,
+        note: l.address || '',
+        address: l.address || '',
+        customerId: l.customerId,
+        customerName: custMap.get(l.customerId) || '',
+      }));
+  }, [masterLocations, masterCustomers]);
+
+  const shippers = useMemo(
+    () =>
+      masterShippers
+        .filter((s) => s.active !== false)
+        .map((s) => ({
+          id: s.id,
+          label: s.vehicleType ? `${s.name} (${s.vehicleType})` : s.name,
+        })),
+    [masterShippers],
+  );
+
+  return { customers, locations, shippers };
+}
 
 export interface OperationalFilterBarProps {
   // Bộ chọn ngày
@@ -93,129 +129,149 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
   columns = 4,
   customer,
   onCustomerChange,
-  customersList = DEFAULT_CUSTOMERS,
+  customersList,
   location,
   onLocationChange,
-  locationsList = DEFAULT_LOCATIONS,
+  locationsList,
   shippingMethod,
   onShippingMethodChange,
-  shippingList = DEFAULT_SHIPPING_METHODS,
+  shippingList,
   className = '',
   customerLabel = 'Chọn khách hàng',
   locationLabel = 'Chọn địa điểm',
   shippingLabel = 'Chọn ship / Giao vận',
 }) => {
+  const fallbackOptions = useOperationalOptions();
+
+  const effectiveCustomers: CustomerOption[] =
+    customersList && customersList.length > 0 ? customersList : fallbackOptions.customers;
+
+  const effectiveLocations: LocationOption[] =
+    locationsList && locationsList.length > 0 ? locationsList : fallbackOptions.locations;
+
+  const effectiveShipping: ShippingOption[] =
+    shippingList && shippingList.length > 0 ? shippingList : fallbackOptions.shippers;
+
   const [customerSearch, setCustomerSearch] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
 
   // Lọc real-time khách hàng & địa điểm
-  const filteredCustomers = customersList.filter(
+  const filteredCustomers = effectiveCustomers.filter(
     (c) =>
       c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
-      c.location.toLowerCase().includes(customerSearch.toLowerCase())
+      c.location.toLowerCase().includes(customerSearch.toLowerCase()) ||
+      (c.address && c.address.toLowerCase().includes(customerSearch.toLowerCase()))
   );
 
-  const filteredLocations = locationsList.filter(
+  // Khi đã chọn khách hàng: ưu tiên đưa các địa điểm của khách hàng đó lên đầu, nhưng vẫn giữ các địa điểm khác bên dưới để có thể đổi sang bất kỳ địa điểm nào khi sửa phiếu
+  const locationsForCustomer = useMemo(() => {
+    if (!customer) return effectiveLocations;
+    const custObj = effectiveCustomers.find((c) => c.id === customer || c.name === customer);
+    const targetName = (custObj ? custObj.name : customer).toLowerCase();
+
+    const matched: LocationOption[] = [];
+    const others: LocationOption[] = [];
+
+    effectiveLocations.forEach((l) => {
+      const isMatch =
+        Boolean(
+          l.customerId &&
+            (l.customerId === customer ||
+              l.customerId.toLowerCase() === customer.toLowerCase()),
+        ) ||
+        Boolean(
+          l.customerName &&
+            (l.customerName.toLowerCase().includes(targetName) ||
+              targetName.includes(l.customerName.toLowerCase())),
+        ) ||
+        Boolean(
+          custObj &&
+            custObj.location &&
+            (l.note.toLowerCase().includes(custObj.location.toLowerCase()) ||
+              custObj.location.toLowerCase().includes(l.note.toLowerCase())),
+        );
+      if (isMatch) {
+        matched.push(l);
+      } else {
+        others.push(l);
+      }
+    });
+
+    return [...matched, ...others];
+  }, [effectiveLocations, customer, effectiveCustomers]);
+
+  const filteredLocations = locationsForCustomer.filter(
     (l) =>
       l.name.toLowerCase().includes(locationSearch.toLowerCase()) ||
-      l.note.toLowerCase().includes(locationSearch.toLowerCase())
+      l.note.toLowerCase().includes(locationSearch.toLowerCase()) ||
+      (l.address && l.address.toLowerCase().includes(locationSearch.toLowerCase()))
   );
 
-  // Danh sách preset 6 tabs thời gian
+  const fmtShort = (d: Date) =>
+    `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+  const sysToday = getSystemToday();
+  const sysYesterday = new Date(sysToday);
+  sysYesterday.setDate(sysToday.getDate() - 1);
+  const sysTomorrow = new Date(sysToday);
+  sysTomorrow.setDate(sysToday.getDate() + 1);
+
+  const dayOfWeek = sysToday.getDay() || 7;
+  const thisMonday = new Date(sysToday);
+  thisMonday.setDate(sysToday.getDate() - dayOfWeek + 1);
+  const thisSunday = new Date(thisMonday);
+  thisSunday.setDate(thisMonday.getDate() + 6);
+
+  const nextMonday = new Date(thisMonday);
+  nextMonday.setDate(thisMonday.getDate() + 7);
+  const nextSunday = new Date(nextMonday);
+  nextSunday.setDate(nextMonday.getDate() + 6);
+
+  // Danh sách preset 6 tabs thời gian theo thời gian thực
   const dateTabs = [
-    { id: 'yesterday', label: 'HÔM QUA', sub: '09/11' },
-    { id: 'today', label: 'HÔM NAY', sub: '10/11' },
-    { id: 'tomorrow', label: 'NGÀY MAI', sub: '11/11' },
-    { id: 'this_week', label: 'TUẦN NÀY', sub: '09–15/11' },
-    { id: 'next_week', label: 'TUẦN TỚI', sub: '16–22/11' },
-    { id: 'this_month', label: 'THÁNG NÀY', sub: 'Thg 11' },
+    { id: 'yesterday', label: 'HÔM QUA', sub: fmtShort(sysYesterday) },
+    { id: 'today', label: 'HÔM NAY', sub: fmtShort(sysToday) },
+    { id: 'tomorrow', label: 'NGÀY MAI', sub: fmtShort(sysTomorrow) },
+    { id: 'this_week', label: 'TUẦN NÀY', sub: `${String(thisMonday.getDate()).padStart(2, '0')}–${fmtShort(thisSunday)}` },
+    { id: 'next_week', label: 'TUẦN TỚI', sub: `${String(nextMonday.getDate()).padStart(2, '0')}–${fmtShort(nextSunday)}` },
+    { id: 'this_month', label: 'THÁNG NÀY', sub: `Thg ${sysToday.getMonth() + 1}` },
   ];
 
   const handleSelectTab = (tabId: string) => {
     if (onDateTabChange) {
       onDateTabChange(tabId);
     }
-    // Cập nhật dateRange tương ứng
     if (tabId === 'yesterday') {
       onDateRangeChange({
-        from: new Date('2026-11-09T00:00:00'),
-        to: new Date('2026-11-09T23:59:59'),
+        from: new Date(sysYesterday.getFullYear(), sysYesterday.getMonth(), sysYesterday.getDate(), 0, 0, 0),
+        to: new Date(sysYesterday.getFullYear(), sysYesterday.getMonth(), sysYesterday.getDate(), 23, 59, 59),
       });
     } else if (tabId === 'today') {
       onDateRangeChange({
-        from: new Date('2026-11-10T00:00:00'),
-        to: new Date('2026-11-10T23:59:59'),
+        from: new Date(sysToday.getFullYear(), sysToday.getMonth(), sysToday.getDate(), 0, 0, 0),
+        to: new Date(sysToday.getFullYear(), sysToday.getMonth(), sysToday.getDate(), 23, 59, 59),
       });
     } else if (tabId === 'tomorrow') {
       onDateRangeChange({
-        from: new Date('2026-11-11T00:00:00'),
-        to: new Date('2026-11-11T23:59:59'),
+        from: new Date(sysTomorrow.getFullYear(), sysTomorrow.getMonth(), sysTomorrow.getDate(), 0, 0, 0),
+        to: new Date(sysTomorrow.getFullYear(), sysTomorrow.getMonth(), sysTomorrow.getDate(), 23, 59, 59),
       });
     } else if (tabId === 'this_week') {
       onDateRangeChange({
-        from: new Date('2026-11-09T00:00:00'),
-        to: new Date('2026-11-15T23:59:59'),
+        from: new Date(thisMonday.getFullYear(), thisMonday.getMonth(), thisMonday.getDate(), 0, 0, 0),
+        to: new Date(thisSunday.getFullYear(), thisSunday.getMonth(), thisSunday.getDate(), 23, 59, 59),
       });
     } else if (tabId === 'next_week') {
       onDateRangeChange({
-        from: new Date('2026-11-16T00:00:00'),
-        to: new Date('2026-11-22T23:59:59'),
+        from: new Date(nextMonday.getFullYear(), nextMonday.getMonth(), nextMonday.getDate(), 0, 0, 0),
+        to: new Date(nextSunday.getFullYear(), nextSunday.getMonth(), nextSunday.getDate(), 23, 59, 59),
       });
     } else if (tabId === 'this_month') {
       onDateRangeChange({
-        from: new Date('2026-11-01T00:00:00'),
-        to: new Date('2026-11-30T23:59:59'),
+        from: new Date(sysToday.getFullYear(), sysToday.getMonth(), 1, 0, 0, 0),
+        to: new Date(sysToday.getFullYear(), sysToday.getMonth() + 1, 0, 23, 59, 59),
       });
     }
-  };
-
-  const commonSelectSx = {
-    height: '46px',
-    borderRadius: '14px',
-    backgroundColor: '#ffffff',
-    fontSize: '13px',
-    fontWeight: 400,
-    color: '#0f172a',
-    '& .MuiOutlinedInput-notchedOutline': {
-      borderColor: '#e2e8f0',
-      borderWidth: '1px',
-    },
-    '&:hover .MuiOutlinedInput-notchedOutline': {
-      borderColor: '#94a3b8',
-    },
-    '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
-      borderColor: '#3553ab',
-      borderWidth: '1.5px',
-      boxShadow: '0 0 0 3px rgba(53, 83, 171, 0.12)',
-    },
-  };
-
-  const commonMenuProps = {
-    slotProps: {
-      paper: {
-        sx: {
-          borderRadius: '14px',
-          boxShadow: '0 12px 30px -4px rgba(15, 23, 42, 0.15)',
-          border: '1px solid #e2e8f0',
-          mt: 1,
-          maxHeight: 320,
-          '& .MuiMenuItem-root': {
-            fontSize: '13px',
-            fontWeight: 500,
-            py: 1.2,
-            px: 2,
-            '&:hover': {
-              backgroundColor: '#f1f5f9',
-            },
-            '&.Mui-selected': {
-              backgroundColor: '#dbe4f9 !important',
-              fontWeight: 700,
-              color: '#1e3a8a',
-            },
-          },
-        },
-      },
-    },
   };
 
   return (
@@ -242,7 +298,13 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
           <FormControl fullWidth size="small">
             <Select
               value={customer}
-              onChange={(e) => onCustomerChange(e.target.value)}
+              onChange={(e) => {
+                const newCust = e.target.value;
+                onCustomerChange(newCust);
+                if (onLocationChange) {
+                  onLocationChange('');
+                }
+              }}
               onClose={() => setCustomerSearch('')}
               displayEmpty
               renderValue={(selected) => {
@@ -253,24 +315,26 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                     </span>
                   );
                 }
-                const found = customersList.find((c) => c.id === selected || c.name === selected);
+                const found = effectiveCustomers.find((c) => c.id === selected || c.name === selected);
                 return (
-                  <span className="font-normal text-slate-800 truncate">
-                    {found ? `${found.name} (${found.location})` : selected}
+                  <span className="font-semibold text-slate-800 truncate">
+                    {found ? `${found.name}${found.location ? ` (${found.location})` : ''}` : selected}
                   </span>
                 );
               }}
               startAdornment={
-                <svg
-                  className="w-4 h-4 mr-2 text-slate-500 shrink-0"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                  <circle cx="12" cy="7" r="4" />
-                </svg>
+                <div className="w-6 h-6 rounded-md bg-blue-50 border border-blue-100/80 flex items-center justify-center text-blue-600 mr-2 shrink-0">
+                  <svg
+                    className="w-3.5 h-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                  >
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                </div>
               }
               sx={commonSelectSx}
               MenuProps={commonMenuProps}
@@ -312,17 +376,56 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                 </div>
               </ListSubheader>
 
-              <MenuItem value="">
-                <em className="text-slate-400">Tất cả khách hàng</em>
+              <MenuItem
+                value=""
+                sx={{
+                  py: 1.25,
+                  px: 2,
+                  my: 0.75,
+                  mx: 1,
+                  borderRadius: '8px',
+                  bgcolor: '#f1f5f9',
+                  fontWeight: 600,
+                  color: '#334155',
+                  fontSize: '13px',
+                  '&:hover': { bgcolor: '#e2e8f0' },
+                  '&.Mui-selected': { bgcolor: '#e2e8f0' },
+                }}
+              >
+                Chọn khách hàng (Tất cả)
               </MenuItem>
 
               {filteredCustomers.length > 0 ? (
                 filteredCustomers.map((c) => (
-                  <MenuItem key={c.id} value={c.id}>
-                    <span className="font-semibold">{c.name}</span>
-                    <span className="text-slate-500 font-normal ml-1">
-                      ({c.location})
-                    </span>
+                  <MenuItem
+                    key={c.id}
+                    value={c.id}
+                    sx={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      justifyContent: 'center',
+                      py: 1.25,
+                      px: 2,
+                      mx: 0.5,
+                      my: 0.25,
+                      borderRadius: '6px',
+                      whiteSpace: 'normal',
+                      borderBottom: '1px solid #f8fafc',
+                      '&:last-child': { borderBottom: 'none' },
+                      '&:hover': { bgcolor: '#f8fafc' },
+                      '&.Mui-selected': {
+                        bgcolor: '#eff6ff',
+                        '&:hover': { bgcolor: '#dbeafe' },
+                      },
+                    }}
+                  >
+                    <div className="font-bold text-slate-900 text-[13.5px] leading-tight">
+                      {c.name}
+                    </div>
+                    <div className="text-[11.5px] text-slate-500 font-normal leading-tight mt-0.5 line-clamp-1">
+                      {c.address || (c.location ? `Cơ sở: ${c.location}` : '') || 'Khách hàng'}
+                    </div>
                   </MenuItem>
                 ))
               ) : (
@@ -350,24 +453,26 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                     </span>
                   );
                 }
-                const found = locationsList.find((l) => l.id === selected || l.name === selected);
+                const found = effectiveLocations.find((l) => l.id === selected || l.name === selected);
                 return (
-                  <span className="font-normal text-slate-800 truncate">
-                    {found ? `${found.name} (${found.note})` : selected}
+                  <span className="font-semibold text-slate-800 truncate">
+                    {found ? `${found.name}${found.note && found.note !== found.name ? ` (${found.note})` : ''}` : selected}
                   </span>
                 );
               }}
               startAdornment={
-                <svg
-                  className="w-4 h-4 mr-2 text-rose-500 shrink-0"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                  <circle cx="12" cy="7" r="3" />
-                </svg>
+                <div className="w-6 h-6 rounded-md bg-rose-50 border border-rose-100/80 flex items-center justify-center text-rose-500 mr-2 shrink-0">
+                  <svg
+                    className="w-3.5 h-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                </div>
               }
               sx={commonSelectSx}
               MenuProps={commonMenuProps}
@@ -391,7 +496,7 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                   <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
                   <input
                     type="text"
-                    placeholder="Tìm nhanh địa điểm (quận, toà nhà)..."
+                    placeholder="Tìm địa điểm..."
                     value={locationSearch}
                     onChange={(e) => setLocationSearch(e.target.value)}
                     className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
@@ -409,17 +514,59 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                 </div>
               </ListSubheader>
 
-              <MenuItem value="">
-                <em className="text-slate-400">Tất cả địa điểm</em>
+              <MenuItem
+                value=""
+                sx={{
+                  py: 1.25,
+                  px: 2,
+                  my: 0.75,
+                  mx: 1,
+                  borderRadius: '8px',
+                  bgcolor: '#f1f5f9',
+                  fontWeight: 600,
+                  color: '#334155',
+                  fontSize: '13px',
+                  '&:hover': { bgcolor: '#e2e8f0' },
+                  '&.Mui-selected': { bgcolor: '#e2e8f0' },
+                }}
+              >
+                Chọn địa điểm (Tất cả)
               </MenuItem>
 
               {filteredLocations.length > 0 ? (
                 filteredLocations.map((l) => (
-                  <MenuItem key={l.id} value={l.id}>
-                    <span className="font-semibold">{l.name}</span>
-                    <span className="text-slate-500 font-normal ml-1">
-                      ({l.note})
-                    </span>
+                  <MenuItem
+                    key={l.id}
+                    value={l.id}
+                    sx={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      justifyContent: 'center',
+                      py: 1.25,
+                      px: 2,
+                      mx: 0.5,
+                      my: 0.25,
+                      borderRadius: '6px',
+                      whiteSpace: 'normal',
+                      borderBottom: '1px solid #f8fafc',
+                      '&:last-child': { borderBottom: 'none' },
+                      '&:hover': { bgcolor: '#f8fafc' },
+                      '&.Mui-selected': {
+                        bgcolor: '#eff6ff',
+                        '&:hover': { bgcolor: '#dbeafe' },
+                      },
+                    }}
+                  >
+                    <div className="font-bold text-slate-900 text-[13.5px] leading-tight">
+                      {l.name}
+                      {l.note && l.note !== l.name && (
+                        <span className="font-semibold text-slate-700 ml-1">({l.note})</span>
+                      )}
+                    </div>
+                    <div className="text-[11.5px] text-slate-500 font-normal leading-tight mt-0.5 line-clamp-1">
+                      {l.address || l.note || 'Địa chỉ đang cập nhật'}
+                    </div>
                   </MenuItem>
                 ))
               ) : (
@@ -446,7 +593,7 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                     </span>
                   );
                 }
-                const found = shippingList.find((s) => s.id === selected || s.label === selected);
+                const found = effectiveShipping.find((s) => s.id === selected || s.label === selected);
                 return (
                   <span className="font-normal text-slate-800">
                     {found ? found.label : selected}
@@ -473,7 +620,7 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
               <MenuItem value="">
                 <em className="text-slate-400">Tất cả giao vận</em>
               </MenuItem>
-              {shippingList.map((s) => (
+              {effectiveShipping.map((s) => (
                 <MenuItem key={s.id} value={s.id}>
                   {s.label}
                 </MenuItem>

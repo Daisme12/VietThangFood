@@ -1,10 +1,12 @@
-import React, { useMemo, useEffect } from 'react';
+import React, { useMemo, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FireOutlined,
   PrinterOutlined,
   CloseOutlined,
 } from '@ant-design/icons';
+import { ProductionSourceOrder } from '../../../lib/kitchenProductionStore';
+import { ProductOrderLocationsModal } from '../../kitchen/ProductOrderLocationsModal';
 
 export interface KitchenItemSummary {
   sku: string;
@@ -13,6 +15,7 @@ export interface KitchenItemSummary {
   unit: string;
   totalQty: number;
   orderCount: number;
+  sourceOrders?: ProductionSourceOrder[];
 }
 
 export interface KitchenReportModalProps {
@@ -63,6 +66,8 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
     if (totalOrdersCount !== undefined) return totalOrdersCount;
     return Math.max(...items.map((i) => i.orderCount), 0);
   }, [totalOrdersCount, items]);
+
+  const [selectedProduct, setSelectedProduct] = useState<KitchenItemSummary | null>(null);
 
   if (!isOpen) return null;
 
@@ -235,13 +240,22 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
                     {leftItems.map((item, idx) => (
                       <tr
                         key={item.sku || idx}
-                        className="hover:bg-slate-50/80 transition-colors"
+                        onClick={() => setSelectedProduct(item)}
+                        className="hover:bg-blue-50/70 transition-colors cursor-pointer group"
+                        title="Click để xem các điểm đặt mặt hàng này"
                       >
                         <td className="px-4 py-2.5 font-medium text-slate-500 text-xs whitespace-nowrap">
                           {item.sku}
                         </td>
-                        <td className="px-4 py-2.5 font-bold text-slate-900 uppercase text-xs">
-                          {item.name}
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-slate-900 uppercase text-xs group-hover:text-blue-700 transition">
+                              {item.name}
+                            </span>
+                            <span className="text-[10.5px] text-blue-600 font-semibold opacity-0 group-hover:opacity-100 transition shrink-0">
+                              Xem điểm đặt →
+                            </span>
+                          </div>
                         </td>
                         <td className="px-4 py-2.5 text-right font-black text-slate-900 text-sm">
                           {item.totalQty.toLocaleString('vi-VN')}
@@ -267,13 +281,22 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
                       rightItems.map((item, idx) => (
                         <tr
                           key={item.sku || idx}
-                          className="hover:bg-slate-50/80 transition-colors"
+                          onClick={() => setSelectedProduct(item)}
+                          className="hover:bg-blue-50/70 transition-colors cursor-pointer group"
+                          title="Click để xem các điểm đặt mặt hàng này"
                         >
                           <td className="px-4 py-2.5 font-medium text-slate-500 text-xs whitespace-nowrap">
                             {item.sku}
                           </td>
-                          <td className="px-4 py-2.5 font-bold text-slate-900 uppercase text-xs">
-                            {item.name}
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-bold text-slate-900 uppercase text-xs group-hover:text-blue-700 transition">
+                                {item.name}
+                              </span>
+                              <span className="text-[10.5px] text-blue-600 font-semibold opacity-0 group-hover:opacity-100 transition shrink-0">
+                                Xem điểm đặt →
+                              </span>
+                            </div>
                           </td>
                           <td className="px-4 py-2.5 text-right font-black text-slate-900 text-sm">
                             {item.totalQty.toLocaleString('vi-VN')}
@@ -296,6 +319,14 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
             </div>
           )}
         </div>
+
+        {/* MODAL CHI TIẾT CÁC ĐIỂM ĐÃ ĐẶT SẢN PHẨM NÀY */}
+        <ProductOrderLocationsModal
+          isOpen={!!selectedProduct}
+          onClose={() => setSelectedProduct(null)}
+          product={selectedProduct}
+          sourceOrders={selectedProduct?.sourceOrders || []}
+        />
       </div>
 
       {/* KHUNG IN A4 RIÊNG BIỆT (CHỈ HIỂN THỊ KHI BẤM IN - KHỔ NGANG LANDSCAPE CHỮ TO RÕ) */}

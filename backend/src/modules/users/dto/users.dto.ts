@@ -25,13 +25,17 @@ export class CreateUserDto {
   @IsNotEmpty({ message: 'Tên đăng nhập không được để trống.' })
   username!: string;
 
+  @IsOptional()
   @IsString()
-  @MinLength(6, { message: 'Mật khẩu phải có ít nhất 6 ký tự.' })
-  password!: string;
+  password?: string;
 
   @IsString()
   @IsNotEmpty({ message: 'Họ và tên không được để trống.' })
   fullName!: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
 
   @IsEnum(UserRole, {
     message:
@@ -43,7 +47,15 @@ export class CreateUserDto {
 export class UpdateUserDto {
   @IsOptional()
   @IsString()
+  username?: string;
+
+  @IsOptional()
+  @IsString()
   fullName?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
 
   @IsOptional()
   @IsEnum(UserRole)

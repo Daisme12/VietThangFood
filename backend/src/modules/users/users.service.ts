@@ -35,6 +35,7 @@ export class UsersService {
       id: u.id,
       username: u.username,
       fullName: u.fullName,
+      phone: u.phone,
       role: u.role,
       isHidden: u.isHidden,
       createdAt: u.createdAt.toISOString(),
@@ -55,12 +56,13 @@ export class UsersService {
       );
     }
 
-    const passwordHash = this.authService.hashPassword(dto.password);
+    const passwordHash = this.authService.hashPassword(dto.password || '123456');
     const created = await this.prisma.user.create({
       data: {
         username: dto.username.trim(),
         passwordHash,
         fullName: dto.fullName.trim(),
+        phone: dto.phone?.trim() ?? null,
         role: dto.role,
         isHidden: false,
       },
@@ -70,6 +72,7 @@ export class UsersService {
       id: created.id,
       username: created.username,
       fullName: created.fullName,
+      phone: created.phone,
       role: created.role,
       isHidden: created.isHidden,
       createdAt: created.createdAt.toISOString(),
@@ -89,7 +92,9 @@ export class UsersService {
     const updated = await this.prisma.user.update({
       where: { id },
       data: {
+        ...(dto.username !== undefined ? { username: dto.username.trim() } : {}),
         ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+        ...(dto.phone !== undefined ? { phone: dto.phone?.trim() || null } : {}),
         ...(dto.role !== undefined ? { role: dto.role } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },
@@ -99,6 +104,7 @@ export class UsersService {
       id: updated.id,
       username: updated.username,
       fullName: updated.fullName,
+      phone: updated.phone,
       role: updated.role,
       isHidden: updated.isHidden,
       permissions: ROLE_PERMISSIONS_MATRIX[updated.role],

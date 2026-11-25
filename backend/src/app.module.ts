@@ -13,9 +13,11 @@ import { ProductionModule } from './modules/production/production.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { RealtimeEventsModule } from './modules/events/realtime-events.module';
 
 @Module({
   imports: [
+    RealtimeEventsModule,
     PrismaModule,
     AuthModule,
     UsersModule,

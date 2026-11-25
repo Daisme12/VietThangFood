@@ -61,6 +61,39 @@ export function useCreatePurchaseReceiptMutation() {
   });
 }
 
+export function useUpdatePurchaseReceiptMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      receiptCode,
+      payload,
+    }: {
+      receiptCode: string;
+      payload: CreatePurchaseReceiptPayload;
+    }) => inventoryApi.updatePurchaseReceipt(receiptCode, payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: INVENTORY_QUERY_KEYS.all,
+      });
+    },
+  });
+}
+
+export function useDeletePurchaseReceiptMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (receiptCode: string) =>
+      inventoryApi.deletePurchaseReceipt(receiptCode),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: INVENTORY_QUERY_KEYS.all,
+      });
+    },
+  });
+}
+
 // Trang 12: Kiểm kê cuối ngày
 export function useDailyStocktakeSheet(date?: string) {
   return useQuery({
@@ -76,6 +109,23 @@ export function useSubmitDailyStocktakeMutation() {
   return useMutation({
     mutationFn: (payload: SubmitDailyStocktakePayload) =>
       inventoryApi.submitDailyStocktake(payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: INVENTORY_QUERY_KEYS.all,
+      });
+    },
+  });
+}
+
+export function useSubmitDailyProductionMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: {
+      productionDate: string;
+      note?: string;
+      items: Array<{ productId: number; qty: string | number; note?: string }>;
+    }) => inventoryApi.submitDailyProduction(payload),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: INVENTORY_QUERY_KEYS.all,

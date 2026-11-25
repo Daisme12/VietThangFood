@@ -74,6 +74,7 @@ export class OrdersService {
     return orders.map((o) => ({
       id: o.id.toString(),
       code: o.code,
+      kind: o.kind,
       orderType: o.orderType,
       parentOrderId: o.parentOrderId?.toString() ?? null,
       parentOrderCode: o.parentOrder?.code ?? null,
@@ -83,6 +84,8 @@ export class OrdersService {
       locationId: o.locationId,
       locationName: o.location.name,
       locationAddress: o.location.address,
+      shipperName: o.shipperName,
+      isPaid: o.isPaid,
       orderDate: o.orderDate.toISOString().slice(0, 10),
       deliveryAt: o.deliveryAt.toISOString(),
       status: o.status,
@@ -154,6 +157,20 @@ export class OrdersService {
 
       const productMap = new Map(products.map((p) => [p.id, p]));
 
+      // Tra cứu bảng giá theo khu vực của điểm giao hàng (chỉ áp dụng khi tạo đơn mới)
+      const regionPriceMap = new Map<number, Prisma.Decimal>();
+      if (location.regionId) {
+        const regionPrices = await tx.productRegionPrice.findMany({
+          where: {
+            regionId: location.regionId,
+            productId: { in: productIds },
+          },
+        });
+        for (const rp of regionPrices) {
+          regionPriceMap.set(rp.productId, rp.unitPrice);
+        }
+      }
+
       let totalBeforeVat = ZERO_DEC;
       let totalVat = ZERO_DEC;
 
@@ -166,8 +183,13 @@ export class OrdersService {
           );
         }
 
-        const lineBeforeVat = qtyOrdered.mul(product.price);
-        const lineVat = lineBeforeVat.mul(product.vatRate).div(HUNDRED_DEC);
+        const effectiveUnitPrice =
+          item.unitPrice !== undefined
+            ? new Prisma.Decimal(item.unitPrice).toDecimalPlaces(2)
+            : (regionPriceMap.get(product.id) ?? product.price);
+        const effectiveVatRate = location.applyVat === false ? ZERO_DEC : product.vatRate;
+        const lineBeforeVat = qtyOrdered.mul(effectiveUnitPrice);
+        const lineVat = lineBeforeVat.mul(effectiveVatRate).div(HUNDRED_DEC);
 
         totalBeforeVat = totalBeforeVat.add(lineBeforeVat);
         totalVat = totalVat.add(lineVat);
@@ -175,8 +197,8 @@ export class OrdersService {
         return {
           productId: product.id,
           qtyOrdered: qtyOrdered.toDecimalPlaces(3),
-          unitPrice: product.price,
-          vatRate: product.vatRate,
+          unitPrice: effectiveUnitPrice,
+          vatRate: effectiveVatRate,
           note: item.note ?? null,
         };
       });
@@ -193,12 +215,27 @@ export class OrdersService {
 
       const code = await this.generateNextOrderCode(tx, dto.orderDate);
 
+      const resolvedShipperId = dto.shipperId ?? location.shipperId ?? null;
+      let resolvedShipperName = dto.shipperName?.trim() || null;
+      if (!resolvedShipperName && resolvedShipperId) {
+        const shipperRow = await tx.shipper.findUnique({
+          where: { id: resolvedShipperId },
+        });
+        if (shipperRow) {
+          resolvedShipperName = shipperRow.vehicleType
+            ? `${shipperRow.name} (${shipperRow.vehicleType})`
+            : shipperRow.name;
+        }
+      }
+
       const created = await tx.order.create({
         data: {
           code,
           orderType: OrderType.standard,
           customerId: dto.customerId,
           locationId: dto.locationId,
+          shipperId: resolvedShipperId,
+          shipperName: resolvedShipperName,
           orderDate: new Date(dto.orderDate),
           deliveryAt: new Date(dto.deliveryAt),
           status: OrderStatus.pending,
@@ -231,6 +268,90 @@ export class OrdersService {
   }
 
   /**
+   * Tạo Phiếu xuất kho (PXK) trực tiếp từ Phiếu giao hàng (PGH) và lưu vào DB.
+   */
+  async createPxkFromOrder(
+    orderId: number,
+    userId: number,
+    requestedCode?: string,
+  ) {
+    const parentId = BigInt(orderId);
+    return this.prisma.$transaction(async (tx) => {
+      const parent = await tx.order.findFirst({
+        where: { id: parentId, isHidden: false },
+        include: { items: true },
+      });
+
+      if (!parent) {
+        throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
+      }
+
+      const basePxkCode =
+        requestedCode?.trim() || parent.code.replace(/^PGH/, 'PXK');
+      let finalCode = basePxkCode;
+      let seq = 2;
+      while (
+        await tx.order.findUnique({
+          where: { code: finalCode },
+          select: { id: true },
+        })
+      ) {
+        finalCode = `${parent.code.replace(/^PGH/, 'PXK')}-${seq}`;
+        seq++;
+      }
+
+      const created = await tx.order.create({
+        data: {
+          code: finalCode,
+          kind: 'pxk',
+          orderType: parent.orderType,
+          parentOrderId: parent.id,
+          customerId: parent.customerId,
+          locationId: parent.locationId,
+          shipperId: parent.shipperId,
+          shipperName: parent.shipperName,
+          orderDate: parent.orderDate,
+          deliveryAt: parent.deliveryAt,
+          status: OrderStatus.delivered,
+          checkLevel: parent.checkLevel,
+          note: `Phiếu xuất kho từ ${parent.code}`,
+          totalBeforeVat: parent.totalBeforeVat,
+          totalVat: parent.totalVat,
+          totalAmount: parent.totalAmount,
+          createdBy: userId,
+          items: {
+            create: parent.items.map((it) => ({
+              productId: it.productId,
+              qtyOrdered: it.qtyOrdered,
+              qtyReturned: it.qtyReturned,
+              unitPrice: it.unitPrice,
+              vatRate: it.vatRate,
+              qtyFromStock: it.qtyOrdered,
+              qtyToProduce: ZERO_DEC,
+              qtyDelivered: it.qtyOrdered,
+              qtyShort: ZERO_DEC,
+              note: it.note,
+            })),
+          },
+        },
+        include: { items: true },
+      });
+
+      return {
+        ...created,
+        id: created.id.toString(),
+        parentOrderId: created.parentOrderId?.toString() ?? null,
+        items: created.items.map((i) => ({
+          ...i,
+          id: i.id.toString(),
+          orderId: i.orderId.toString(),
+          makeUpOrderId: i.makeUpOrderId?.toString() ?? null,
+        })),
+      };
+    });
+  }
+
+  /**
    * Trang 2: Cập nhật đơn hàng.
    * Quy tắc bắt buộc (Mục 4.2): Đơn Đã giao (delivered) CẤM SỬA tuyệt đối.
    */
@@ -246,18 +367,6 @@ export class OrdersService {
         throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
       }
 
-      if (order.status === OrderStatus.delivered) {
-        throw new BadRequestException(
-          `Đơn hàng ${order.code} đã giao hàng (delivered) — CẤM SỬA theo Quy tắc 4.2.`,
-        );
-      }
-
-      if (order.status === OrderStatus.cancelled) {
-        throw new BadRequestException(
-          `Đơn hàng ${order.code} đã hủy. Vui lòng khôi phục về trạng thái Nháp (draft) trước khi chỉnh sửa.`,
-        );
-      }
-
       let totalBeforeVat = order.totalBeforeVat;
       let totalVat = order.totalVat;
       let totalAmount = order.totalAmount;
@@ -267,12 +376,20 @@ export class OrdersService {
           new Set(dto.items.map((i) => i.productId)),
         );
         const products = await tx.product.findMany({
-          where: { id: { in: productIds }, isHidden: false },
+          where: { id: { in: productIds } },
         });
         const productMap = new Map(products.map((p) => [p.id, p]));
 
         totalBeforeVat = ZERO_DEC;
         totalVat = ZERO_DEC;
+
+        // Lưu lại đơn giá cũ của các món đã có trên hoá đơn cũ để không bị đổi giá khi sửa đơn cũ
+        const existingItems = await tx.orderItem.findMany({
+          where: { orderId: orderBigIntId },
+        });
+        const existingPriceMap = new Map(
+          existingItems.map((ei) => [ei.productId, ei.unitPrice]),
+        );
 
         await tx.orderItem.deleteMany({
           where: { orderId: orderBigIntId },
@@ -288,8 +405,23 @@ export class OrdersService {
           const qtyOrdered = new Prisma.Decimal(item.qtyOrdered).toDecimalPlaces(
             3,
           );
-          const lineBefore = qtyOrdered.mul(product.price);
-          const lineVat = lineBefore.mul(product.vatRate).div(HUNDRED_DEC);
+          const qtyReturned = item.qtyReturned
+            ? new Prisma.Decimal(item.qtyReturned).toDecimalPlaces(3)
+            : ZERO_DEC;
+          const netQty = Prisma.Decimal.max(
+            ZERO_DEC,
+            qtyOrdered.sub(qtyReturned),
+          );
+          const resolvedUnitPrice =
+            item.unitPrice !== undefined
+              ? new Prisma.Decimal(item.unitPrice).toDecimalPlaces(2)
+              : (existingPriceMap.get(product.id) ?? product.price);
+          const resolvedVatRate =
+            item.vatRate !== undefined
+              ? new Prisma.Decimal(item.vatRate).toDecimalPlaces(2)
+              : product.vatRate;
+          const lineBefore = netQty.mul(resolvedUnitPrice);
+          const lineVat = lineBefore.mul(resolvedVatRate).div(HUNDRED_DEC);
           totalBeforeVat = totalBeforeVat.add(lineBefore);
           totalVat = totalVat.add(lineVat);
 
@@ -298,8 +430,13 @@ export class OrdersService {
               orderId: orderBigIntId,
               productId: product.id,
               qtyOrdered,
-              unitPrice: product.price,
-              vatRate: product.vatRate,
+              qtyReturned,
+              qtyDelivered:
+                order.kind === 'pxk' || order.status === OrderStatus.delivered
+                  ? netQty
+                  : ZERO_DEC,
+              unitPrice: resolvedUnitPrice,
+              vatRate: resolvedVatRate,
               note: item.note ?? null,
             },
           });
@@ -316,17 +453,33 @@ export class OrdersService {
       const updated = await tx.order.update({
         where: { id: orderBigIntId },
         data: {
+          ...(dto.customerId !== undefined
+            ? { customerId: dto.customerId }
+            : {}),
           ...(dto.locationId !== undefined
             ? { locationId: dto.locationId }
+            : {}),
+          ...(dto.shipperId !== undefined
+            ? { shipperId: dto.shipperId }
+            : {}),
+          ...(dto.shipperName !== undefined
+            ? { shipperName: dto.shipperName }
+            : {}),
+          ...(dto.orderDate !== undefined
+            ? { orderDate: new Date(dto.orderDate) }
             : {}),
           ...(dto.deliveryAt !== undefined
             ? { deliveryAt: new Date(dto.deliveryAt) }
             : {}),
           ...(dto.note !== undefined ? { note: dto.note } : {}),
+          ...(dto.isPaid !== undefined
+            ? {
+                isPaid: dto.isPaid,
+                paidAt: dto.isPaid ? new Date() : null,
+              }
+            : {}),
           ...(dto.items
             ? {
-                status: OrderStatus.pending,
-                checkLevel: null,
                 totalBeforeVat,
                 totalVat,
                 totalAmount,
@@ -343,6 +496,42 @@ export class OrdersService {
         message: `Đã cập nhật đơn hàng ${updated.code}.`,
       };
     });
+  }
+
+  /**
+   * Cập nhật trạng thái thanh toán công nợ (Đã thu / Chưa thu) cho đơn hàng và các đơn liên kết (PGH <-> PXK).
+   */
+  async setOrderPaid(orderId: number, isPaid: boolean) {
+    const orderBigIntId = BigInt(orderId);
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderBigIntId },
+      select: { id: true, code: true, parentOrderId: true },
+    });
+    if (!order) {
+      throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
+    }
+
+    const paidAt = isPaid ? new Date() : null;
+    await this.prisma.order.updateMany({
+      where: {
+        OR: [
+          { id: orderBigIntId },
+          { parentOrderId: orderBigIntId },
+          ...(order.parentOrderId ? [{ id: order.parentOrderId }] : []),
+        ],
+      },
+      data: {
+        isPaid,
+        paidAt,
+      },
+    });
+
+    return {
+      id: order.id.toString(),
+      code: order.code,
+      isPaid,
+      paidAt: paidAt ? paidAt.toISOString() : null,
+    };
   }
 
   /**
@@ -446,6 +635,30 @@ export class OrdersService {
         message: `Đã khôi phục đơn hàng ${restored.code} về trạng thái Nháp (draft).`,
       };
     });
+  }
+
+  /**
+   * Ẩn / hiện đơn hàng (soft-delete qua cột is_hidden: 0 = hiện, 1 = ẩn) để tránh mất dữ liệu.
+   */
+  async setOrderHidden(orderId: number, isHidden = true) {
+    const orderBigIntId = BigInt(orderId);
+    const existing = await this.prisma.order.findUnique({
+      where: { id: orderBigIntId },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
+    }
+
+    const updated = await this.prisma.order.update({
+      where: { id: orderBigIntId },
+      data: { isHidden },
+    });
+
+    return {
+      orderId: updated.id.toString(),
+      orderCode: updated.code,
+      isHidden: updated.isHidden,
+    };
   }
 
   /**

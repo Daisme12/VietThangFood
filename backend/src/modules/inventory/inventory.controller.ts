@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Post, Put, Query } from '@nestjs/common';
 import {
   CreatePurchaseReceiptDto,
   InventoryReportQueryDto,
@@ -43,6 +43,20 @@ export class InventoryController {
     return this.inventoryService.createPurchaseReceipt(dto, defaultUserId);
   }
 
+  @Put('purchases')
+  async updatePurchaseReceipt(
+    @Query('code') code: string,
+    @Body() dto: CreatePurchaseReceiptDto,
+  ) {
+    const defaultUserId = 1;
+    return this.inventoryService.updatePurchaseReceipt(code, dto, defaultUserId);
+  }
+
+  @Delete('purchases')
+  async deletePurchaseReceipt(@Query('code') code: string) {
+    return this.inventoryService.deletePurchaseReceipt(code);
+  }
+
   // ==========================================================================
   // TRANG 12: KIỂM KÊ CUỐI NGÀY (stock_movements: adjustment)
   // ==========================================================================
@@ -56,6 +70,19 @@ export class InventoryController {
   async submitDailyStocktake(@Body() dto: SubmitDailyStocktakeDto) {
     const defaultUserId = 1;
     return this.inventoryService.submitDailyStocktake(dto, defaultUserId);
+  }
+
+  @Post('daily-production')
+  async submitDailyProduction(
+    @Body()
+    body: {
+      productionDate: string;
+      note?: string;
+      items: Array<{ productId: number; qty: string | number; note?: string }>;
+    },
+  ) {
+    const defaultUserId = 1;
+    return this.inventoryService.submitDailyProduction(body, defaultUserId);
   }
 
   // ==========================================================================

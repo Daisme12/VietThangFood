@@ -68,6 +68,8 @@ export class CustomersService {
         name: dto.name.trim(),
         taxCode: dto.taxCode?.trim() ?? null,
         phone: dto.phone?.trim() ?? null,
+        address: dto.address?.trim() ?? null,
+        representative: dto.representative?.trim() ?? null,
         note: dto.note?.trim() ?? null,
         isHidden: false,
         ...(dto.locations && dto.locations.length > 0
@@ -75,7 +77,7 @@ export class CustomersService {
               locations: {
                 create: dto.locations.map((loc) => ({
                   name: loc.name.trim(),
-                  address: loc.address.trim(),
+                  address: (loc.address ?? '').trim(),
                   receiverName: loc.receiverName?.trim() ?? null,
                   receiverPhone: loc.receiverPhone?.trim() ?? null,
                   isHidden: false,
@@ -111,9 +113,14 @@ export class CustomersService {
     const updated = await this.prisma.customer.update({
       where: { id: customerId },
       data: {
+        ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.taxCode !== undefined ? { taxCode: dto.taxCode } : {}),
         ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+        ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
+        ...(dto.representative !== undefined
+          ? { representative: dto.representative?.trim() || null }
+          : {}),
         ...(dto.note !== undefined ? { note: dto.note } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },
@@ -147,10 +154,16 @@ export class CustomersService {
     return this.prisma.customerLocation.create({
       data: {
         customerId,
+        code: dto.code?.trim() ?? null,
         name: dto.name.trim(),
-        address: dto.address.trim(),
+        address: (dto.address ?? '').trim(),
         receiverName: dto.receiverName?.trim() ?? null,
         receiverPhone: dto.receiverPhone?.trim() ?? null,
+        salesPerson: dto.salesPerson?.trim() ?? null,
+        regionId: dto.regionId ?? null,
+        shipperId: dto.shipperId ?? null,
+        printCopies: dto.printCopies ?? 2,
+        applyVat: dto.applyVat ?? true,
         isHidden: false,
       },
     });
@@ -175,6 +188,7 @@ export class CustomersService {
     return this.prisma.customerLocation.update({
       where: { id: locationId },
       data: {
+        ...(dto.code !== undefined ? { code: dto.code?.trim() || null } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.address !== undefined ? { address: dto.address.trim() } : {}),
         ...(dto.receiverName !== undefined
@@ -183,7 +197,216 @@ export class CustomersService {
         ...(dto.receiverPhone !== undefined
           ? { receiverPhone: dto.receiverPhone }
           : {}),
+        ...(dto.salesPerson !== undefined
+          ? { salesPerson: dto.salesPerson?.trim() || null }
+          : {}),
+        ...(dto.regionId !== undefined ? { regionId: dto.regionId } : {}),
+        ...(dto.shipperId !== undefined ? { shipperId: dto.shipperId } : {}),
+        ...(dto.printCopies !== undefined
+          ? { printCopies: dto.printCopies }
+          : {}),
+        ...(dto.applyVat !== undefined ? { applyVat: dto.applyVat } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
+      },
+    });
+  }
+
+  async listRegions() {
+    return this.prisma.region.findMany({
+      orderBy: [{ isHidden: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  async createRegion(body: {
+    code: string;
+    name: string;
+    description?: string;
+    note?: string;
+  }) {
+    return this.prisma.region.create({
+      data: {
+        code: body.code.trim(),
+        name: body.name.trim(),
+        description: body.description?.trim() ?? null,
+        note: body.note?.trim() ?? null,
+        isHidden: false,
+      },
+    });
+  }
+
+  async updateRegion(
+    id: number,
+    body: {
+      code?: string;
+      name?: string;
+      description?: string;
+      note?: string;
+      isHidden?: boolean;
+    },
+  ) {
+    return this.prisma.region.update({
+      where: { id },
+      data: {
+        ...(body.code !== undefined ? { code: body.code.trim() } : {}),
+        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.note !== undefined ? { note: body.note } : {}),
+        ...(body.isHidden !== undefined ? { isHidden: body.isHidden } : {}),
+      },
+    });
+  }
+
+  async listAllRegionPrices() {
+    const rows = await this.prisma.productRegionPrice.findMany({
+      orderBy: [{ regionId: 'asc' }, { productId: 'asc' }],
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      productId: r.productId,
+      regionId: r.regionId,
+      unitPrice: Number(r.unitPrice),
+      updatedAt: r.updatedAt.toISOString(),
+    }));
+  }
+
+  async getRegionPriceTable(regionId: number) {
+    const region = await this.prisma.region.findUnique({
+      where: { id: regionId },
+    });
+    if (!region) {
+      throw new NotFoundException(`Không tìm thấy khu vực ID #${regionId}.`);
+    }
+
+    const [products, regionPrices] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { isHidden: false },
+        include: { category: true },
+        orderBy: [{ categoryId: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.productRegionPrice.findMany({
+        where: { regionId },
+      }),
+    ]);
+
+    const priceMap = new Map(
+      regionPrices.map((rp) => [rp.productId, Number(rp.unitPrice)]),
+    );
+
+    return {
+      region,
+      products: products.map((p) => {
+        const defaultPrice = Number(p.price);
+        const customPrice = priceMap.has(p.id) ? priceMap.get(p.id)! : null;
+        return {
+          productId: p.id,
+          code: p.code,
+          name: p.name,
+          categoryId: p.categoryId,
+          categoryName: p.category?.name ?? 'Sản phẩm',
+          unit: p.unit,
+          defaultPrice,
+          regionPrice: customPrice,
+          effectivePrice: customPrice !== null ? customPrice : defaultPrice,
+        };
+      }),
+    };
+  }
+
+  async saveRegionPriceTable(
+    regionId: number,
+    items: Array<{ productId: number; unitPrice: number | string | null }>,
+  ) {
+    const region = await this.prisma.region.findUnique({
+      where: { id: regionId },
+    });
+    if (!region) {
+      throw new NotFoundException(`Không tìm thấy khu vực ID #${regionId}.`);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const item of items) {
+        const productId = Number(item.productId);
+        if (!productId || Number.isNaN(productId)) continue;
+
+        if (
+          item.unitPrice === null ||
+          item.unitPrice === undefined ||
+          String(item.unitPrice).trim() === ''
+        ) {
+          await tx.productRegionPrice.deleteMany({
+            where: { regionId, productId },
+          });
+        } else {
+          const numPrice = Number(item.unitPrice);
+          if (Number.isNaN(numPrice) || numPrice < 0) continue;
+          await tx.productRegionPrice.upsert({
+            where: {
+              productId_regionId: {
+                productId,
+                regionId,
+              },
+            },
+            create: {
+              productId,
+              regionId,
+              unitPrice: numPrice,
+            },
+            update: {
+              unitPrice: numPrice,
+            },
+          });
+        }
+      }
+    });
+
+    return this.getRegionPriceTable(regionId);
+  }
+
+  async listShippers() {
+    return this.prisma.shipper.findMany({
+      orderBy: [{ isHidden: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  async createShipper(body: {
+    code: string;
+    name: string;
+    phone?: string;
+    vehicleType?: string;
+    note?: string;
+  }) {
+    return this.prisma.shipper.create({
+      data: {
+        code: body.code.trim(),
+        name: body.name.trim(),
+        phone: body.phone?.trim() ?? null,
+        vehicleType: body.vehicleType?.trim() ?? null,
+        note: body.note?.trim() ?? null,
+        isHidden: false,
+      },
+    });
+  }
+
+  async updateShipper(
+    id: number,
+    body: {
+      code?: string;
+      name?: string;
+      phone?: string;
+      vehicleType?: string;
+      note?: string;
+      isHidden?: boolean;
+    },
+  ) {
+    return this.prisma.shipper.update({
+      where: { id },
+      data: {
+        ...(body.code !== undefined ? { code: body.code.trim() } : {}),
+        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+        ...(body.phone !== undefined ? { phone: body.phone } : {}),
+        ...(body.vehicleType !== undefined ? { vehicleType: body.vehicleType } : {}),
+        ...(body.note !== undefined ? { note: body.note } : {}),
+        ...(body.isHidden !== undefined ? { isHidden: body.isHidden } : {}),
       },
     });
   }

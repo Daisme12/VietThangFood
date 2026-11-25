@@ -1,17 +1,10 @@
 export interface LocationCopyConfig {
   defaultCopies: number;
   locationCopies: Record<string, number>;
+  customLocations?: Array<{ id: string; name: string; note: string; copies: number; print: number }>;
 }
 
-export const DEFAULT_LOCATION_LIST: Array<{ id: string; name: string; note: string; copies: number }> = [
-  { id: 'hn_cva', name: 'CHU VĂN THỨC', note: 'Cơ sở THPT Chu Văn An', copies: 2 },
-  { id: 'yen_thuc', name: 'YẾN THỨC', note: 'Cơ sở Yến Thức', copies: 2 },
-  { id: 'hn_bk', name: 'Hà Nội - Hai Bà Trưng', note: 'Bách Khoa', copies: 2 },
-  { id: 'hn_cg', name: 'Hà Nội - Cầu Giấy', note: 'FPT Tower', copies: 2 },
-  { id: 'hn_vt', name: 'Hà Nội - Cầu Giấy', note: 'Viettel', copies: 2 },
-  { id: 'hn_qg', name: 'Hà Nội - Cầu Giấy', note: 'Đại Học Quốc Gia', copies: 2 },
-  { id: 'hn_kn', name: 'Hà Nội - Nam Từ Liêm', note: 'Keangnam', copies: 2 },
-];
+export const DEFAULT_LOCATION_LIST: Array<{ id: string; name: string; note: string; copies: number; print: number }> = [];
 
 const STORAGE_KEY = 'vietthang_location_copy_settings';
 
@@ -23,9 +16,10 @@ export const getLocationCopyConfig = (): LocationCopyConfig => {
       return {
         defaultCopies: Number(parsed.defaultCopies) || 2,
         locationCopies: {
-          ...DEFAULT_LOCATION_LIST.reduce((acc, loc) => ({ ...acc, [loc.id]: loc.copies, [loc.name]: loc.copies }), {}),
+          ...DEFAULT_LOCATION_LIST.reduce((acc, loc) => ({ ...acc, [loc.id]: loc.print, [loc.name]: loc.print }), {}),
           ...(parsed.locationCopies || {}),
         },
+        customLocations: parsed.customLocations || [],
       };
     }
   } catch (e) {
@@ -33,7 +27,8 @@ export const getLocationCopyConfig = (): LocationCopyConfig => {
   }
   return {
     defaultCopies: 2,
-    locationCopies: DEFAULT_LOCATION_LIST.reduce((acc, loc) => ({ ...acc, [loc.id]: loc.copies, [loc.name]: loc.copies }), {}),
+    locationCopies: DEFAULT_LOCATION_LIST.reduce((acc, loc) => ({ ...acc, [loc.id]: loc.print, [loc.name]: loc.print }), {}),
+    customLocations: [],
   };
 };
 

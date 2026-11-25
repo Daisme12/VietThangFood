@@ -213,4 +213,79 @@ export class SettingsService {
 
     return `${basePrefix}${String(nextSeq).padStart(4, '0')}`;
   }
+
+  private async readErrorLogsArray(): Promise<any[]> {
+    const row = await this.prisma.setting.findUnique({
+      where: { settingKey: 'system_error_logs' },
+    });
+    if (!row?.settingValue) return [];
+    try {
+      const parsed = JSON.parse(row.settingValue);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async writeErrorLogsArray(logs: any[]): Promise<void> {
+    await this.prisma.setting.upsert({
+      where: { settingKey: 'system_error_logs' },
+      create: {
+        settingKey: 'system_error_logs',
+        settingValue: JSON.stringify(logs),
+        description: 'Nhật ký báo lỗi người dùng và log kỹ thuật cho Admin',
+      },
+      update: {
+        settingValue: JSON.stringify(logs),
+      },
+    });
+  }
+
+  async listErrorLogs() {
+    return this.readErrorLogsArray();
+  }
+
+  async createErrorLog(body: {
+    userNote: string;
+    userName?: string;
+    route?: string;
+    userAgent?: string;
+    logs?: Array<{
+      time: string;
+      source: string;
+      message: string;
+      detail?: string;
+    }>;
+  }) {
+    const current = await this.readErrorLogsArray();
+    const entry = {
+      id: `err_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+      userNote: (body.userNote || '').trim() || 'Người dùng báo lỗi hệ thống',
+      userName: body.userName?.trim() || 'Người dùng',
+      route: body.route || '/',
+      userAgent: body.userAgent || '',
+      logs: Array.isArray(body.logs) ? body.logs.slice(0, 30) : [],
+      status: 'open',
+    };
+    const next = [entry, ...current].slice(0, 100);
+    await this.writeErrorLogsArray(next);
+    return entry;
+  }
+
+  async resolveErrorLog(id: string) {
+    const current = await this.readErrorLogsArray();
+    const next = current.map((item) =>
+      item.id === id
+        ? { ...item, status: 'resolved', resolvedAt: new Date().toISOString() }
+        : item,
+    );
+    await this.writeErrorLogsArray(next);
+    return { updated: true, id };
+  }
+
+  async clearErrorLogs() {
+    await this.writeErrorLogsArray([]);
+    return { cleared: true };
+  }
 }

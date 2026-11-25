@@ -63,6 +63,18 @@ export class CreateOrderItemDto {
   qtyOrdered!: string;
 
   @IsOptional()
+  @IsNumberString()
+  qtyReturned?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  unitPrice?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  vatRate?: string;
+
+  @IsOptional()
   @IsString()
   @MaxLength(255)
   note?: string;
@@ -86,6 +98,16 @@ export class CreateOrderDto {
   deliveryAt!: string;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsPositive()
+  shipperId?: number;
+
+  @IsOptional()
+  @IsString()
+  shipperName?: string;
+
+  @IsOptional()
   @IsString()
   note?: string;
 
@@ -101,15 +123,39 @@ export class UpdateOrderDto {
   @Type(() => Number)
   @IsInt()
   @IsPositive()
+  customerId?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsPositive()
   locationId?: number;
+
+  @IsOptional()
+  @IsDateString()
+  orderDate?: string;
 
   @IsOptional()
   @IsDateString()
   deliveryAt?: string;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsPositive()
+  shipperId?: number;
+
+  @IsOptional()
+  @IsString()
+  shipperName?: string;
+
+  @IsOptional()
   @IsString()
   note?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isPaid?: boolean;
 
   @IsOptional()
   @IsArray()

@@ -1,0 +1,217 @@
+import React from 'react';
+import { ContactsOutlined, EnvironmentOutlined } from '@ant-design/icons';
+import { MasterDataListPage } from './MasterDataListPage';
+import {
+  MASTER_KEYS,
+  MasterCustomer,
+  MasterLocation,
+  MasterRegion,
+  MasterShipper,
+  newId,
+  useMasterList,
+} from '../../lib/masterDataStore';
+
+export const CustomerListPage: React.FC = () => {
+  const cus = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const locs = useMasterList<MasterLocation>(MASTER_KEYS.locations);
+
+  return (
+    <MasterDataListPage<MasterCustomer>
+      title="KHÁCH HÀNG"
+      icon={<ContactsOutlined />}
+      entityLabel="khách hàng"
+      createLabel="+ TẠO KHÁCH HÀNG"
+      rows={cus.list}
+      searchPlaceholder="Tìm nhanh theo mã, tên khách hàng, SĐT, MST, đại diện..."
+      searchText={(r) => `${r.code} ${r.name} ${r.phone} ${r.taxCode} ${r.representative ?? ''} ${r.address}`}
+      columns={[
+        { header: 'Mã KH', render: (r) => <span className="font-mono font-extrabold text-slate-900">{r.code}</span> },
+        {
+          header: 'Khách hàng',
+          render: (r) => (
+            <div>
+              <div className="font-bold text-slate-900 uppercase">{r.name}</div>
+              <div className="text-[11px] text-slate-400">MST: {r.taxCode || '—'}</div>
+            </div>
+          ),
+        },
+        { header: 'Đại diện', render: (r) => <span className="text-slate-700 font-medium">{r.representative || '—'}</span> },
+        { header: 'SĐT', render: (r) => <span className="text-slate-600">{r.phone || '—'}</span> },
+        { header: 'Địa chỉ', render: (r) => <span className="text-slate-600">{r.address || '—'}</span> },
+        {
+          header: 'Số địa điểm',
+          align: 'center',
+          render: (r) => (
+            <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+              {locs.list.filter((l) => l.customerId === r.id && l.active).length}
+            </span>
+          ),
+        },
+      ]}
+      fields={[
+        { key: 'code', label: 'Mã khách hàng', type: 'text', required: true },
+        { key: 'name', label: 'Tên khách hàng', type: 'text', required: true },
+        { key: 'phone', label: 'Số điện thoại', type: 'text' },
+        { key: 'taxCode', label: 'Mã số thuế', type: 'text' },
+        { key: 'representative', label: 'Đại diện', type: 'text', placeholder: 'VD: Ông Nguyễn Văn A (Giám đốc)' },
+        { key: 'address', label: 'Địa chỉ', type: 'text' },
+        { key: 'note', label: 'Ghi chú', type: 'textarea' },
+      ]}
+      toForm={(r) => ({
+        code: r?.code ?? '',
+        name: r?.name ?? '',
+        phone: r?.phone ?? '',
+        taxCode: r?.taxCode ?? '',
+        representative: r?.representative ?? '',
+        address: r?.address ?? '',
+        note: r?.note ?? '',
+      })}
+      fromForm={(v, old) => ({
+        id: old?.id ?? newId('cus'),
+        code: v.code.trim().toUpperCase(),
+        name: v.name.trim(),
+        phone: v.phone.trim(),
+        taxCode: v.taxCode.trim(),
+        representative: v.representative.trim(),
+        address: v.address.trim(),
+        note: v.note.trim(),
+        active: old?.active ?? true,
+      })}
+      onSave={cus.upsert}
+      onDelete={(r) => {
+        cus.upsert({ ...r, active: false }); // Soft delete
+        return null;
+      }}
+    />
+  );
+};
+
+export const LocationListPage: React.FC = () => {
+  const cus = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const locs = useMasterList<MasterLocation>(MASTER_KEYS.locations);
+  const regions = useMasterList<MasterRegion>(MASTER_KEYS.regions);
+  const shippers = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
+
+  const cusOptions = cus.list.map((c) => ({ value: c.id, label: c.name }));
+  const regionOptions = regions.list
+    .filter((r) => r.active !== false)
+    .map((r) => ({ value: r.id, label: r.name }));
+  const shipperOptions = shippers.list
+    .filter((s) => s.active !== false)
+    .map((s) => ({
+      value: s.id,
+      label: s.vehicleType ? `${s.name} (${s.vehicleType})` : s.name,
+    }));
+
+  const cusName = (id: string) => cus.list.find((c) => c.id === id)?.name ?? '—';
+  const regionName = (id?: string) => regions.list.find((r) => r.id === id)?.name ?? '—';
+  const shipperName = (id?: string) => shippers.list.find((s) => s.id === id)?.name ?? '—';
+
+  return (
+    <MasterDataListPage<MasterLocation>
+      title="ĐIỂM GIAO HÀNG"
+      icon={<EnvironmentOutlined />}
+      entityLabel="địa điểm"
+      createLabel="+ TẠO ĐỊA ĐIỂM"
+      rows={locs.list}
+      searchPlaceholder="Tìm nhanh theo mã, tên địa điểm, khách hàng, địa chỉ, liên hệ, phụ trách BH..."
+      searchText={(r) =>
+        `${r.code} ${r.name} ${cusName(r.customerId)} ${regionName(r.regionId)} ${shipperName(r.shipperId)} ${r.address} ${r.contactName} ${r.salesPerson ?? ''}`
+      }
+      filters={[
+        { allLabel: 'Chọn khách hàng (Tất cả)', options: cusOptions, predicate: (r, v) => r.customerId === v },
+        { allLabel: 'Chọn khu vực (Tất cả)', options: regionOptions, predicate: (r, v) => r.regionId === v },
+      ]}
+      columns={[
+        { header: 'Mã ĐĐ', render: (r) => <span className="font-mono font-extrabold text-slate-900">{r.code}</span> },
+        {
+          header: 'Địa điểm',
+          render: (r) => (
+            <div>
+              <div className="font-bold text-slate-900">{r.name}</div>
+              <div className="text-[11px] text-slate-400">{r.address || '—'}</div>
+            </div>
+          ),
+        },
+        { header: 'Khách hàng', render: (r) => <span className="font-semibold text-slate-800 uppercase">{cusName(r.customerId)}</span> },
+        {
+          header: 'Khu vực / Ship',
+          render: (r) => (
+            <div className="text-[11px]">
+              <div className="font-semibold text-slate-700">{regionName(r.regionId)}</div>
+              <div className="text-slate-500">Ship: {shipperName(r.shipperId)}</div>
+            </div>
+          ),
+        },
+        {
+          header: 'Liên hệ & Phụ trách BH',
+          render: (r) => (
+            <div className="text-[11px]">
+              <div className="text-slate-700 font-medium">{r.contactName || '—'}</div>
+              {r.salesPerson && <div className="text-blue-700 font-semibold">BH: {r.salesPerson}</div>}
+            </div>
+          ),
+        },
+        {
+          header: 'Số bản in (Print)',
+          align: 'center',
+          render: (r) => <span className="font-bold text-slate-700">{r.print ?? r.copies ?? 2} bản</span>,
+        },
+      ]}
+      fields={[
+        { key: 'code', label: 'Mã địa điểm', type: 'text', required: true },
+        { key: 'name', label: 'Tên địa điểm', type: 'text', required: true },
+        { key: 'customerId', label: 'Thuộc khách hàng', type: 'select', required: true, options: cusOptions },
+        { key: 'print', label: 'Số bản in (print - Mặc định 2)', type: 'number' },
+        {
+          key: 'contactName',
+          label: 'Người liên hệ & SĐT',
+          type: 'text',
+          placeholder: 'VD: Chị Mai - 0963456781',
+        },
+        {
+          key: 'salesPerson',
+          label: 'Phụ trách bán hàng',
+          type: 'text',
+          placeholder: 'VD: Nguyễn Văn A - 0912.345.678',
+        },
+        { key: 'regionId', label: 'Khu vực giao hàng', type: 'select', options: regionOptions },
+        { key: 'shipperId', label: 'Đơn vị ship mặc định', type: 'select', options: shipperOptions },
+        { key: 'address', label: 'Địa chỉ giao hàng', type: 'text', half: false },
+      ]}
+      toForm={(r) => ({
+        code: r?.code ?? '',
+        name: r?.name ?? '',
+        customerId: r?.customerId ?? '',
+        print: String(r?.print ?? r?.copies ?? 2),
+        regionId: r?.regionId ?? '',
+        shipperId: r?.shipperId ?? '',
+        contactName: r?.contactName ?? '',
+        salesPerson: r?.salesPerson ?? '',
+        address: r?.address ?? '',
+      })}
+      fromForm={(v, old) => ({
+        id: old?.id ?? newId('loc'),
+        code: v.code.trim().toUpperCase(),
+        name: v.name.trim(),
+        customerId: v.customerId,
+        print: Number(v.print) || 2,
+        copies: Number(v.print) || 2,
+        regionId: v.regionId || '',
+        shipperId: v.shipperId || '',
+        contactName: v.contactName.trim(),
+        phone: '',
+        salesPerson: v.salesPerson.trim(),
+        address: v.address.trim(),
+        applyVat: old?.applyVat ?? true,
+        active: old?.active ?? true,
+      })}
+      onSave={locs.upsert}
+      onImportMany={locs.upsertMany}
+      onDelete={(r) => {
+        locs.upsert({ ...r, active: false });
+        return null;
+      }}
+    />
+  );
+};

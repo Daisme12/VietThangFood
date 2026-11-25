@@ -76,6 +76,23 @@ export class OrdersController {
   }
 
   /**
+   * Tạo Phiếu xuất kho (PXK) từ Phiếu giao hàng (PGH) và lưu xuống MySQL.
+   * POST /api/v1/orders/:orderId/create-pxk
+   */
+  @Post(':orderId/create-pxk')
+  async createPxkFromOrder(
+    @Param() params: ApproveOrderParamDto,
+    @Body() body?: { code?: string },
+  ) {
+    const defaultUserId = 1;
+    return this.ordersService.createPxkFromOrder(
+      params.orderId,
+      defaultUserId,
+      body?.code,
+    );
+  }
+
+  /**
    * Trang 2: Cập nhật đơn hàng (Đơn Đã giao cấm sửa).
    * PATCH /api/v1/orders/:orderId
    */
@@ -85,6 +102,30 @@ export class OrdersController {
     @Body() dto: UpdateOrderDto,
   ) {
     return this.ordersService.updateOrder(params.orderId, dto);
+  }
+
+  /**
+   * Ẩn đơn hàng (soft-delete: cập nhật is_hidden = 1 trong MySQL để không mất dữ liệu).
+   * PATCH /api/v1/orders/:orderId/hide
+   */
+  @Patch(':orderId/hide')
+  async hideOrder(@Param() params: ApproveOrderParamDto) {
+    return this.ordersService.setOrderHidden(params.orderId, true);
+  }
+
+  /**
+   * Cập nhật trạng thái thanh toán công nợ (Đã thu / Chưa thu) cho đơn hàng.
+   * PATCH /api/v1/orders/:orderId/paid
+   */
+  @Patch(':orderId/paid')
+  async setOrderPaid(
+    @Param() params: ApproveOrderParamDto,
+    @Body() body: { isPaid: boolean },
+  ) {
+    return this.ordersService.setOrderPaid(
+      params.orderId,
+      Boolean(body?.isPaid),
+    );
   }
 
   /**

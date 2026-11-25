@@ -136,4 +136,54 @@ div[style*="zIndex: 100000"],
   font-weight: 500 !important;
 }
 
+/* ==========================================================================
+   THÔNG BÁO GỌN 1 DÒNG Ở GÓC TRÊN BÊN PHẢI (3 GIÂY TỰ ẨN, CĂN GIỮA CHUẨN)
+   ========================================================================== */
+.vt-compact-toast.ant-notification-notice,
+.ant-notification-notice-wrapper:has(.vt-compact-toast) {
+  border-radius: 10px !important;
+  width: fit-content !important;
+  max-width: 460px !important;
+}
+
+.vt-compact-toast.ant-notification-notice {
+  padding: 9px 16px !important;
+  border-radius: 10px !important;
+  box-shadow: 0 8px 20px -4px rgba(15, 23, 42, 0.14) !important;
+  border: 1px solid #e2e8f0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.vt-compact-toast .ant-notification-notice-content,
+.vt-compact-toast .ant-notification-notice-message {
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: #0f172a !important;
+  line-height: 1 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+}
+
+.vt-compact-toast .ant-notification-notice-close {
+  display: none !important;
+}
+
+@media print {
+  .print-hidden,
+  .print\:hidden {
+    display: none !important;
+  }
+  body, html {
+    background-color: #ffffff !important;
+  }
+}
+
+
+
 

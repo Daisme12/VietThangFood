@@ -54,5 +54,97 @@ export class CustomersController {
   ) {
     return this.customersService.updateCustomerLocation(locationId, dto);
   }
+
+  @Get('regions')
+  async listRegions() {
+    return this.customersService.listRegions();
+  }
+
+  @Post('regions')
+  async createRegion(
+    @Body()
+    body: {
+      code: string;
+      name: string;
+      description?: string;
+      note?: string;
+    },
+  ) {
+    return this.customersService.createRegion(body);
+  }
+
+  @Patch('regions/:id')
+  async updateRegion(
+    @Param('id', ParseIntPipe) id: number,
+    @Body()
+    body: {
+      code?: string;
+      name?: string;
+      description?: string;
+      note?: string;
+      isHidden?: boolean;
+    },
+  ) {
+    return this.customersService.updateRegion(id, body);
+  }
+
+  @Get('region-prices')
+  async listAllRegionPrices() {
+    return this.customersService.listAllRegionPrices();
+  }
+
+  @Get('regions/:id/prices')
+  async getRegionPriceTable(@Param('id', ParseIntPipe) id: number) {
+    return this.customersService.getRegionPriceTable(id);
+  }
+
+  @Post('regions/:id/prices')
+  async saveRegionPriceTable(
+    @Param('id', ParseIntPipe) id: number,
+    @Body()
+    body: {
+      items: Array<{
+        productId: number;
+        unitPrice: number | string | null;
+      }>;
+    },
+  ) {
+    return this.customersService.saveRegionPriceTable(id, body?.items ?? []);
+  }
+
+  @Get('shippers')
+  async listShippers() {
+    return this.customersService.listShippers();
+  }
+
+  @Post('shippers')
+  async createShipper(
+    @Body()
+    body: {
+      code: string;
+      name: string;
+      phone?: string;
+      vehicleType?: string;
+      note?: string;
+    },
+  ) {
+    return this.customersService.createShipper(body);
+  }
+
+  @Patch('shippers/:id')
+  async updateShipper(
+    @Param('id', ParseIntPipe) id: number,
+    @Body()
+    body: {
+      code?: string;
+      name?: string;
+      phone?: string;
+      vehicleType?: string;
+      note?: string;
+      isHidden?: boolean;
+    },
+  ) {
+    return this.customersService.updateShipper(id, body);
+  }
 }
 

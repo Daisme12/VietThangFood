@@ -42,7 +42,9 @@ export class MaterialsService {
       code: m.code,
       name: m.name,
       unit: m.unit,
+      unitPrice: m.unitPrice.toFixed(2),
       minStock: m.minStock.toFixed(3),
+      note: m.note,
       supplierId: m.supplierId,
       supplierName: m.supplier?.name ?? null,
       isHidden: m.isHidden,
@@ -67,7 +69,9 @@ export class MaterialsService {
         code: dto.code.trim(),
         name: dto.name.trim(),
         unit: dto.unit.trim(),
+        unitPrice: new Prisma.Decimal(dto.unitPrice ?? 0).toDecimalPlaces(2),
         minStock: new Prisma.Decimal(dto.minStock).toDecimalPlaces(3),
+        note: dto.note?.trim() ?? null,
         supplierId: dto.supplierId ?? null,
         isHidden: false,
       },
@@ -78,6 +82,7 @@ export class MaterialsService {
 
     return {
       ...created,
+      unitPrice: created.unitPrice.toFixed(2),
       minStock: created.minStock.toFixed(3),
     };
   }
@@ -94,11 +99,16 @@ export class MaterialsService {
     const updated = await this.prisma.material.update({
       where: { id },
       data: {
+        ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.unit !== undefined ? { unit: dto.unit.trim() } : {}),
+        ...(dto.unitPrice !== undefined
+          ? { unitPrice: new Prisma.Decimal(dto.unitPrice).toDecimalPlaces(2) }
+          : {}),
         ...(dto.minStock !== undefined
           ? { minStock: new Prisma.Decimal(dto.minStock).toDecimalPlaces(3) }
           : {}),
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
         ...(dto.supplierId !== undefined ? { supplierId: dto.supplierId } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },
@@ -109,6 +119,7 @@ export class MaterialsService {
 
     return {
       ...updated,
+      unitPrice: updated.unitPrice.toFixed(2),
       minStock: updated.minStock.toFixed(3),
     };
   }

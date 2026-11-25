@@ -2,9 +2,11 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
@@ -20,13 +22,17 @@ export class QueryCustomersDto {
 }
 
 export class CreateCustomerLocationDto {
+  @IsOptional()
+  @IsString()
+  code?: string;
+
   @IsString()
   @IsNotEmpty({ message: 'Tên địa điểm nhận hàng không được để trống.' })
   name!: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'Địa chỉ giao hàng không được để trống.' })
-  address!: string;
+  address?: string;
 
   @IsOptional()
   @IsString()
@@ -35,9 +41,37 @@ export class CreateCustomerLocationDto {
   @IsOptional()
   @IsString()
   receiverPhone?: string;
+
+  @IsOptional()
+  @IsString()
+  salesPerson?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  regionId?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  shipperId?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  printCopies?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  applyVat?: boolean;
 }
 
 export class UpdateCustomerLocationDto {
+  @IsOptional()
+  @IsString()
+  code?: string;
+
   @IsOptional()
   @IsString()
   name?: string;
@@ -53,6 +87,30 @@ export class UpdateCustomerLocationDto {
   @IsOptional()
   @IsString()
   receiverPhone?: string;
+
+  @IsOptional()
+  @IsString()
+  salesPerson?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  regionId?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  shipperId?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  printCopies?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  applyVat?: boolean;
 
   @IsOptional()
   @IsBoolean()
@@ -78,6 +136,14 @@ export class CreateCustomerDto {
 
   @IsOptional()
   @IsString()
+  address?: string;
+
+  @IsOptional()
+  @IsString()
+  representative?: string;
+
+  @IsOptional()
+  @IsString()
   note?: string;
 
   @IsOptional()
@@ -90,6 +156,10 @@ export class CreateCustomerDto {
 export class UpdateCustomerDto {
   @IsOptional()
   @IsString()
+  code?: string;
+
+  @IsOptional()
+  @IsString()
   name?: string;
 
   @IsOptional()
@@ -99,6 +169,14 @@ export class UpdateCustomerDto {
   @IsOptional()
   @IsString()
   phone?: string;
+
+  @IsOptional()
+  @IsString()
+  address?: string;
+
+  @IsOptional()
+  @IsString()
+  representative?: string;
 
   @IsOptional()
   @IsString()
