@@ -8,7 +8,7 @@ import {
   Post,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { ChangePasswordDto, LoginDto } from './dto/auth.dto';
+import { ChangePasswordDto, GoogleLoginDto, LoginDto } from './dto/auth.dto';
 import { ROLE_PERMISSIONS_MATRIX } from './roles.guard';
 
 @Controller('auth')
@@ -22,6 +22,15 @@ export class AuthController {
   @Post('login')
   async login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
+  }
+
+  /**
+   * Đăng nhập / Đăng ký bằng Google OAuth (ID Token).
+   * POST /api/v1/auth/google
+   */
+  @Post('google')
+  async googleLogin(@Body() dto: GoogleLoginDto) {
+    return this.authService.googleLogin(dto);
   }
 
   /**
@@ -45,9 +54,10 @@ export class AuthController {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7);
       const payload = this.authService.verifyJwt(token);
+      const user = await this.authService.getCurrentUser(payload.sub);
       return {
         authenticated: true,
-        user: payload,
+        user,
         rolePermissionsMatrix: ROLE_PERMISSIONS_MATRIX,
       };
     }

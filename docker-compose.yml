@@ -37,6 +37,8 @@ services:
       NODE_ENV: production
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:-vietthangfood-erp-secret-key-2026}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}@mysql:3306/${MYSQL_DATABASE:-vietthangfood}
     networks:
       - vietthang_net
@@ -47,6 +49,7 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE_URL: /api/v1
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     container_name: vietthang-frontend
     restart: unless-stopped
     depends_on:

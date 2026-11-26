@@ -15,6 +15,10 @@ export class QueryUsersDto {
   role?: UserRole;
 
   @IsOptional()
+  @IsString()
+  status?: string;
+
+  @IsOptional()
   @Transform(({ value }) => value === 'true' || value === true)
   @IsBoolean()
   includeHidden?: boolean;
@@ -62,7 +66,20 @@ export class UpdateUserDto {
   role?: UserRole;
 
   @IsOptional()
+  @IsString()
+  status?: 'pending' | 'active' | 'rejected';
+
+  @IsOptional()
   @IsBoolean()
   isHidden?: boolean;
+}
+
+export class ApproveUserDto {
+  @IsOptional()
+  @IsEnum(UserRole, {
+    message:
+      'Vai trò phải thuộc một trong: admin, manager (Quản lý), kitchen (Bếp/Kho), staff (Nhân viên).',
+  })
+  role?: UserRole;
 }
 

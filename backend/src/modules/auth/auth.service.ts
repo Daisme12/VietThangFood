@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ChangePasswordDto, LoginDto } from './dto/auth.dto';
+import { ChangePasswordDto, GoogleLoginDto, LoginDto } from './dto/auth.dto';
 import { ROLE_PERMISSIONS_MATRIX } from './roles.guard';
 
 export interface JwtPayload {
@@ -122,7 +122,19 @@ export class AuthService {
 
     if (!user || user.isHidden) {
       throw new UnauthorizedException(
-        'Tài khoản không tồn tại hoặc đã bị vô hiệu hóa (Soft Delete).',
+        'Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.',
+      );
+    }
+
+    if (user.status === 'pending') {
+      throw new UnauthorizedException(
+        'Tài khoản của bạn đang chờ Quản trị viên phê duyệt quyền truy cập.',
+      );
+    }
+
+    if (user.status === 'rejected') {
+      throw new UnauthorizedException(
+        'Tài khoản của bạn đã bị từ chối quyền truy cập.',
       );
     }
 
@@ -138,16 +150,218 @@ export class AuthService {
     });
 
     return {
+      status: 'active',
       accessToken,
       tokenType: 'Bearer',
       expiresIn: 86400,
       user: {
         id: user.id,
         username: user.username,
+        email: user.email,
         fullName: user.fullName,
+        avatarUrl: user.avatarUrl,
         role: user.role,
+        status: user.status,
         permissions: ROLE_PERMISSIONS_MATRIX[user.role],
       },
+    };
+  }
+
+  /**
+   * Đăng nhập / Đăng ký qua Google OAuth (ID Token).
+   * - Nếu email thuộc ADMIN_EMAILS -> tự động tạo & kích hoạt quyền admin.
+   * - Nếu người dùng mới -> tạo tài khoản ở trạng thái 'pending' chờ Admin duyệt.
+   * - Nếu đã được duyệt ('active') -> trả JWT Access Token để vào hệ thống.
+   */
+  async googleLogin(dto: GoogleLoginDto) {
+    const tokenInfoRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(dto.credential)}`,
+    );
+
+    if (!tokenInfoRes.ok) {
+      throw new UnauthorizedException(
+        'Mã xác thực Google không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.',
+      );
+    }
+
+    const tokenInfo = (await tokenInfoRes.json()) as {
+      sub?: string;
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+      picture?: string;
+      aud?: string;
+    };
+
+    const configuredClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    if (configuredClientId && tokenInfo.aud !== configuredClientId) {
+      throw new UnauthorizedException(
+        'Google Client ID không khớp với cấu hình hệ thống.',
+      );
+    }
+
+    const email = tokenInfo.email?.trim().toLowerCase();
+    const googleId = tokenInfo.sub?.trim();
+    const isVerified =
+      tokenInfo.email_verified === true || tokenInfo.email_verified === 'true';
+
+    if (!email || !googleId || !isVerified) {
+      throw new UnauthorizedException(
+        'Tài khoản Google chưa xác minh email hoặc thiếu thông tin định danh.',
+      );
+    }
+
+    const fullName =
+      tokenInfo.name?.trim() || email.split('@')[0] || 'Người dùng Google';
+    const avatarUrl = tokenInfo.picture?.trim() || null;
+
+    const adminEmails = (process.env.ADMIN_EMAILS ?? '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const isAdminEmail = adminEmails.includes(email);
+
+    let user = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ googleId }, { email }, { username: email }],
+      },
+    });
+
+    if (!user) {
+      // Tạo mới tài khoản: nếu thuộc ADMIN_EMAILS thì active + admin, ngược lại chờ duyệt (pending)
+      user = await this.prisma.user.create({
+        data: {
+          username: email,
+          email,
+          googleId,
+          fullName,
+          avatarUrl,
+          passwordHash: '$google-oauth$',
+          role: isAdminEmail ? 'admin' : 'staff',
+          status: isAdminEmail ? 'active' : 'pending',
+          isHidden: false,
+        },
+      });
+
+      if (user.status === 'pending') {
+        return {
+          status: 'pending' as const,
+          message:
+            'Yêu cầu đăng nhập qua Google đã được ghi nhận. Tài khoản của bạn đang chờ Quản trị viên phê duyệt và cấp quyền.',
+          user: {
+            id: user.id,
+            username: user.username,
+            email: user.email,
+            fullName: user.fullName,
+            avatarUrl: user.avatarUrl,
+            role: user.role,
+            status: user.status,
+          },
+        };
+      }
+    } else {
+      // Cập nhật thông tin Google nếu thiếu hoặc nếu là admin email được nâng cấp
+      const shouldAutoActivateAdmin =
+        isAdminEmail && (user.status !== 'active' || user.role !== 'admin');
+      if (
+        !user.googleId ||
+        !user.email ||
+        (avatarUrl && user.avatarUrl !== avatarUrl) ||
+        shouldAutoActivateAdmin
+      ) {
+        user = await this.prisma.user.update({
+          where: { id: user.id },
+          data: {
+            googleId: user.googleId ?? googleId,
+            email: user.email ?? email,
+            avatarUrl: avatarUrl ?? user.avatarUrl,
+            ...(shouldAutoActivateAdmin
+              ? { role: 'admin', status: 'active', isHidden: false }
+              : {}),
+          },
+        });
+      }
+
+      if (user.isHidden || user.status === 'rejected') {
+        return {
+          status: 'rejected' as const,
+          message:
+            'Tài khoản của bạn đã bị từ chối hoặc vô hiệu hóa. Vui lòng liên hệ Quản trị viên.',
+          user: {
+            id: user.id,
+            username: user.username,
+            email: user.email,
+            fullName: user.fullName,
+            avatarUrl: user.avatarUrl,
+            role: user.role,
+            status: user.status,
+          },
+        };
+      }
+
+      if (user.status === 'pending') {
+        return {
+          status: 'pending' as const,
+          message:
+            'Tài khoản của bạn đang chờ Quản trị viên phê duyệt quyền truy cập. Vui lòng thử lại sau khi được duyệt.',
+          user: {
+            id: user.id,
+            username: user.username,
+            email: user.email,
+            fullName: user.fullName,
+            avatarUrl: user.avatarUrl,
+            role: user.role,
+            status: user.status,
+          },
+        };
+      }
+    }
+
+    const accessToken = this.signJwt({
+      sub: user.id,
+      username: user.username,
+      role: user.role,
+    });
+
+    return {
+      status: 'active' as const,
+      accessToken,
+      tokenType: 'Bearer',
+      expiresIn: 86400,
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        fullName: user.fullName,
+        avatarUrl: user.avatarUrl,
+        role: user.role,
+        status: user.status,
+        permissions: ROLE_PERMISSIONS_MATRIX[user.role],
+      },
+    };
+  }
+
+  /**
+   * Lấy thông tin người dùng hiện tại từ DB theo JWT payload.
+   */
+  async getCurrentUser(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+    if (!user || user.isHidden || user.status !== 'active') {
+      throw new UnauthorizedException(
+        'Tài khoản không còn hoạt động hoặc chưa được phê duyệt.',
+      );
+    }
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      fullName: user.fullName,
+      avatarUrl: user.avatarUrl,
+      role: user.role,
+      status: user.status,
+      permissions: ROLE_PERMISSIONS_MATRIX[user.role],
     };
   }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Select, MenuItem, FormControl, ListSubheader } from '@mui/material';
 import { commonSelectSx, commonMenuProps } from '../../styles/commonUiTheme';
@@ -30,6 +30,7 @@ import {
   getKitchenProductionList,
   getSharedDateFilter,
   saveSharedDateFilter,
+  syncOrdersFromBackend,
   KITCHEN_PRODUCTION_EVENT,
 } from '../../lib/kitchenProductionStore';
 import {
@@ -37,42 +38,23 @@ import {
   BatchIngredientLine,
   getAllBatchRecipes,
   getBatchRecipeForProduct,
-  getBatchOverrides,
-  saveBatchOverride,
-  clearBatchOverride,
   calculateSuggestedBatches,
 } from '../../lib/batchConversionStore';
 import {
   MASTER_KEYS,
   MasterCategory,
   MasterProduct,
-  readMasterList,
+  refreshMasterList,
+  useMasterList,
 } from '../../lib/masterDataStore';
+import { httpRequest } from '../../lib/httpClient';
 import { showNotify } from '../../lib/notify';
 
-const STORAGE_BATCH_HIDDEN_SKUS = 'vt_batch_hidden_skus_v1';
-const STORAGE_BATCH_ADDED_ITEMS = 'vt_batch_added_items_v1';
-
-function readBatchDateMap<T>(storageKey: string, dateStr: string): T[] {
-  try {
-    const raw = localStorage.getItem(storageKey);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as Record<string, T[]>;
-    return Array.isArray(parsed?.[dateStr]) ? parsed[dateStr] : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeBatchDateMap<T>(storageKey: string, dateStr: string, list: T[]): void {
-  try {
-    const raw = localStorage.getItem(storageKey);
-    const parsed = raw ? (JSON.parse(raw) as Record<string, T[]>) : {};
-    parsed[dateStr] = list;
-    localStorage.setItem(storageKey, JSON.stringify(parsed));
-  } catch (err) {
-    console.error('[KitchenBatchConversionPage] Lỗi lưu localStorage:', err);
-  }
+interface KitchenBatchPlanResponse {
+  dateKey: string;
+  overrides: Record<string, number>;
+  hiddenSkus: string[];
+  addedItems: KitchenProductionItem[];
 }
 
 export interface EnrichedBatchRow {
@@ -139,37 +121,104 @@ export const KitchenBatchConversionPage: React.FC = () => {
     return getTodayDateStr();
   }, [selectedDayTab, dateRange.from]);
 
-  const [overridesMap, setOverridesMap] = useState<Record<string, number>>(() =>
-    getBatchOverrides(activeDateStr),
-  );
-  const [hiddenSkus, setHiddenSkus] = useState<string[]>(() =>
-    readBatchDateMap<string>(STORAGE_BATCH_HIDDEN_SKUS, activeDateStr),
-  );
-  const [addedItems, setAddedItems] = useState<KitchenProductionItem[]>(() =>
-    readBatchDateMap<KitchenProductionItem>(STORAGE_BATCH_ADDED_ITEMS, activeDateStr),
-  );
+  const planDateKey = useMemo(() => {
+    if (selectedDayTab === 'today') return getTodayDateStr();
+    if (selectedDayTab === 'tomorrow') return getTomorrowDateStr();
+    const fromStr = dateRange.from ? formatDisplayDate(dateRange.from) : getTodayDateStr();
+    const toStr = dateRange.to ? formatDisplayDate(dateRange.to) : fromStr;
+    return fromStr === toStr ? fromStr : `${fromStr}_${toStr}`;
+  }, [selectedDayTab, dateRange.from, dateRange.to]);
+
+  const [overridesMap, setOverridesMap] = useState<Record<string, number>>({});
+  const [hiddenSkus, setHiddenSkus] = useState<string[]>([]);
+  const [addedItems, setAddedItems] = useState<KitchenProductionItem[]>([]);
+  const productsMaster = useMasterList<MasterProduct>(MASTER_KEYS.products);
+  const categoriesMaster = useMasterList<MasterCategory>(MASTER_KEYS.categories);
+
   const [isAddRowOpen, setIsAddRowOpen] = useState(false);
   const [selectedAddProductId, setSelectedAddProductId] = useState<string>('');
   const [addProductSearch, setAddProductSearch] = useState<string>('');
 
+  const loadBatchPlanFromDb = useCallback(async (dateKey: string) => {
+    try {
+      const data = await httpRequest<KitchenBatchPlanResponse>(
+        `/settings/kitchen-batch-plan?dateKey=${encodeURIComponent(dateKey)}`,
+      );
+      setOverridesMap(data?.overrides ?? {});
+      setHiddenSkus(Array.isArray(data?.hiddenSkus) ? data.hiddenSkus : []);
+      setAddedItems(Array.isArray(data?.addedItems) ? data.addedItems : []);
+    } catch (err) {
+      console.error('[KitchenBatchConversionPage] Lỗi tải kế hoạch mẻ từ MySQL:', err);
+    }
+  }, []);
+
+  const persistBatchPlan = useCallback(
+    async (next: {
+      overrides: Record<string, number>;
+      hiddenSkus: string[];
+      addedItems: KitchenProductionItem[];
+    }): Promise<boolean> => {
+      try {
+        await httpRequest('/settings/kitchen-batch-plan', {
+          method: 'PUT',
+          body: JSON.stringify({
+            dateKey: planDateKey,
+            overrides: next.overrides,
+            hiddenSkus: next.hiddenSkus,
+            addedItems: next.addedItems,
+          }),
+        });
+        setOverridesMap(next.overrides);
+        setHiddenSkus(next.hiddenSkus);
+        setAddedItems(next.addedItems);
+        return true;
+      } catch (err: any) {
+        console.error('[KitchenBatchConversionPage] Lỗi lưu kế hoạch mẻ lên MySQL:', err);
+        showNotify(
+          'error',
+          `Không lưu được kế hoạch mẻ lên cơ sở dữ liệu: ${err?.message || 'Lỗi kết nối máy chủ'}`,
+        );
+        return false;
+      }
+    },
+    [planDateKey],
+  );
+
   useEffect(() => {
-    const reload = () => {
+    // Dọn các key localStorage cũ nếu từng tồn tại trên trình duyệt
+    try {
+      localStorage.removeItem('vt_batch_hidden_skus_v1');
+      localStorage.removeItem('vt_batch_added_items_v1');
+      localStorage.removeItem('vietthang_batch_overrides_v3');
+    } catch {
+      // ignore
+    }
+    void syncOrdersFromBackend();
+  }, []);
+
+  useEffect(() => {
+    void loadBatchPlanFromDb(planDateKey);
+  }, [planDateKey, loadBatchPlanFromDb]);
+
+  useEffect(() => {
+    const reloadOrders = () => {
       setItems(getKitchenProductionList(dateRange));
       setRecipesMap(getAllBatchRecipes());
-      setOverridesMap(getBatchOverrides(activeDateStr));
-      setHiddenSkus(readBatchDateMap<string>(STORAGE_BATCH_HIDDEN_SKUS, activeDateStr));
-      setAddedItems(readBatchDateMap<KitchenProductionItem>(STORAGE_BATCH_ADDED_ITEMS, activeDateStr));
     };
-    reload();
-    window.addEventListener(KITCHEN_PRODUCTION_EVENT, reload);
-    window.addEventListener('vt-master-data-changed', reload);
-    window.addEventListener('storage', reload);
+    const handleGlobalRefresh = () => {
+      reloadOrders();
+      void loadBatchPlanFromDb(planDateKey);
+    };
+    reloadOrders();
+    window.addEventListener(KITCHEN_PRODUCTION_EVENT, reloadOrders);
+    window.addEventListener('vt-master-data-changed', reloadOrders);
+    window.addEventListener('vietthang_app_global_refresh', handleGlobalRefresh);
     return () => {
-      window.removeEventListener(KITCHEN_PRODUCTION_EVENT, reload);
-      window.removeEventListener('vt-master-data-changed', reload);
-      window.removeEventListener('storage', reload);
+      window.removeEventListener(KITCHEN_PRODUCTION_EVENT, reloadOrders);
+      window.removeEventListener('vt-master-data-changed', reloadOrders);
+      window.removeEventListener('vietthang_app_global_refresh', handleGlobalRefresh);
     };
-  }, [dateRange, activeDateStr]);
+  }, [dateRange, planDateKey, loadBatchPlanFromDb]);
 
   const mergedItems = useMemo(() => {
     const hiddenSet = new Set(hiddenSkus);
@@ -186,10 +235,10 @@ export const KitchenBatchConversionPage: React.FC = () => {
     [mergedItems],
   );
 
-  const availableProductsToAdd = useMemo(() => {
-    const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
-    return masterProds.filter((p) => p.active !== false);
-  }, []);
+  const availableProductsToAdd = useMemo(
+    () => productsMaster.list.filter((p) => p.active !== false),
+    [productsMaster.list],
+  );
 
   const filteredAddProducts = useMemo(() => {
     const kw = addProductSearch.trim().toLowerCase();
@@ -266,7 +315,7 @@ export const KitchenBatchConversionPage: React.FC = () => {
           totalIngredients,
         };
       });
-  }, [items, filterCategory, searchKeyword, recipesMap, overridesMap]);
+  }, [mergedItems, filterCategory, searchKeyword, recipesMap, overridesMap]);
 
   // Chia danh sách làm 2 cột song song khi IN RA SẢN XUẤT (Chỉ gồm Số mẻ & Số lượng)
   const { printLeftRows, printRightRows } = useMemo(() => {
@@ -340,29 +389,45 @@ export const KitchenBatchConversionPage: React.FC = () => {
     );
   }, [batchRows]);
 
-  const handleAdjustBatch = (sku: string, newBatchCount: number) => {
+  const handleAdjustBatch = async (sku: string, newBatchCount: number) => {
     const safeVal = Math.max(0, Number(newBatchCount.toFixed(2)));
-    saveBatchOverride(activeDateStr, sku, safeVal);
+    const nextOverrides = { ...overridesMap, [sku]: safeVal };
+    await persistBatchPlan({
+      overrides: nextOverrides,
+      hiddenSkus,
+      addedItems,
+    });
   };
 
-  const handleResetBatch = (sku: string) => {
-    clearBatchOverride(activeDateStr, sku);
-    showNotify('success', `Đã đặt lại số mẻ mặc định cho ${sku}`);
-  };
-
-  const handleDeleteRow = (item: KitchenProductionItem) => {
-    const nextAdded = addedItems.filter((it) => it.sku !== item.sku);
-    if (nextAdded.length !== addedItems.length) {
-      setAddedItems(nextAdded);
-      writeBatchDateMap(STORAGE_BATCH_ADDED_ITEMS, activeDateStr, nextAdded);
+  const handleResetBatch = async (sku: string) => {
+    const nextOverrides = { ...overridesMap };
+    delete nextOverrides[sku];
+    const ok = await persistBatchPlan({
+      overrides: nextOverrides,
+      hiddenSkus,
+      addedItems,
+    });
+    if (ok) {
+      showNotify('success', `Đã đặt lại số mẻ mặc định cho ${sku}`);
     }
-    const nextHidden = Array.from(new Set([...hiddenSkus, item.sku]));
-    setHiddenSkus(nextHidden);
-    writeBatchDateMap(STORAGE_BATCH_HIDDEN_SKUS, activeDateStr, nextHidden);
-    showNotify('success', `Đã xoá "${item.name}"`);
   };
 
-  const handleAddRow = () => {
+  const handleDeleteRow = async (item: KitchenProductionItem) => {
+    const nextAdded = addedItems.filter((it) => it.sku !== item.sku);
+    const nextHidden = Array.from(new Set([...hiddenSkus, item.sku]));
+    const nextOverrides = { ...overridesMap };
+    delete nextOverrides[item.sku];
+    const ok = await persistBatchPlan({
+      overrides: nextOverrides,
+      hiddenSkus: nextHidden,
+      addedItems: nextAdded,
+    });
+    if (ok) {
+      showNotify('success', `Đã xoá "${item.name}"`);
+    }
+  };
+
+  const handleAddRow = async () => {
     const prod = availableProductsToAdd.find((p) => p.id === selectedAddProductId);
     if (!prod) {
       showNotify('warning', 'Vui lòng chọn sản phẩm cần thêm!');
@@ -373,24 +438,31 @@ export const KitchenBatchConversionPage: React.FC = () => {
     if (alreadyInTable) {
       const existingRow = batchRows.find((r) => r.item.sku === prod.code);
       const currentBatches = existingRow ? existingRow.finalBatches : 0;
-      saveBatchOverride(activeDateStr, prod.code, Number((currentBatches + 1).toFixed(2)));
-      setSelectedAddProductId('');
-      setIsAddRowOpen(false);
-      showNotify('success', `Đã tăng thêm +1 mẻ cho "${prod.name}"`);
+      const nextOverrides = {
+        ...overridesMap,
+        [prod.code]: Number((currentBatches + 1).toFixed(2)),
+      };
+      const ok = await persistBatchPlan({
+        overrides: nextOverrides,
+        hiddenSkus,
+        addedItems,
+      });
+      if (ok) {
+        setSelectedAddProductId('');
+        setIsAddRowOpen(false);
+        showNotify('success', `Đã tăng thêm +1 mẻ cho "${prod.name}"`);
+      }
       return;
     }
 
-    // Nếu sản phẩm từng bị xoá khỏi danh sách hôm nay -> khôi phục lại
-    if (hiddenSkus.includes(prod.code)) {
-      const nextHidden = hiddenSkus.filter((s) => s !== prod.code);
-      setHiddenSkus(nextHidden);
-      writeBatchDateMap(STORAGE_BATCH_HIDDEN_SKUS, activeDateStr, nextHidden);
-    }
+    // Nếu sản phẩm từng bị xoá khỏi danh sách -> khôi phục lại
+    const nextHidden = hiddenSkus.filter((s) => s !== prod.code);
 
-    // Nếu sản phẩm chưa có trong danh sách đơn hôm nay -> thêm vào addedItems với 1 mẻ mặc định
-    if (!items.some((it) => it.sku === prod.code)) {
-      const cats = readMasterList<MasterCategory>(MASTER_KEYS.categories);
-      const catName = cats.find((c) => c.id === prod.categoryId)?.name || 'Sản phẩm';
+    // Nếu sản phẩm chưa có trong danh sách đơn -> thêm vào addedItems với 1 mẻ mặc định
+    let nextAdded = addedItems;
+    if (!items.some((it) => it.sku === prod.code) && !addedItems.some((it) => it.sku === prod.code)) {
+      const catName =
+        categoriesMaster.list.find((c) => c.id === prod.categoryId)?.name || 'Sản phẩm';
       const newItem: KitchenProductionItem = {
         id: `batch_manual_${prod.id}_${Date.now()}`,
         sku: prod.code,
@@ -410,15 +482,20 @@ export const KitchenBatchConversionPage: React.FC = () => {
         sourceOrders: [],
         dateStr: activeDateStr,
       };
-      const nextAdded = [...addedItems, newItem];
-      setAddedItems(nextAdded);
-      writeBatchDateMap(STORAGE_BATCH_ADDED_ITEMS, activeDateStr, nextAdded);
+      nextAdded = [...addedItems, newItem];
     }
 
-    saveBatchOverride(activeDateStr, prod.code, 1);
-    setSelectedAddProductId('');
-    setIsAddRowOpen(false);
-    showNotify('success', `Đã thêm "${prod.name}" (1 mẻ)`);
+    const nextOverrides = { ...overridesMap, [prod.code]: 1 };
+    const ok = await persistBatchPlan({
+      overrides: nextOverrides,
+      hiddenSkus: nextHidden,
+      addedItems: nextAdded,
+    });
+    if (ok) {
+      setSelectedAddProductId('');
+      setIsAddRowOpen(false);
+      showNotify('success', `Đã thêm "${prod.name}" (1 mẻ)`);
+    }
   };
 
   const hasCustomBatchChanges =
@@ -426,17 +503,24 @@ export const KitchenBatchConversionPage: React.FC = () => {
     addedItems.length > 0 ||
     Object.keys(overridesMap).length > 0;
 
-  const handleRestoreDefaultBatchList = () => {
-    setHiddenSkus([]);
-    setAddedItems([]);
-    writeBatchDateMap(STORAGE_BATCH_HIDDEN_SKUS, activeDateStr, []);
-    writeBatchDateMap(STORAGE_BATCH_ADDED_ITEMS, activeDateStr, []);
-    Object.keys(overridesMap).forEach((sku) => {
-      clearBatchOverride(activeDateStr, sku);
-    });
-    setOverridesMap({});
-    setIsAddRowOpen(false);
-    showNotify('success', `Đã khôi phục mặc định (${activeDateStr})!`);
+  const handleRestoreDefaultBatchList = async () => {
+    try {
+      await httpRequest(
+        `/settings/kitchen-batch-plan?dateKey=${encodeURIComponent(planDateKey)}`,
+        { method: 'DELETE' },
+      );
+      setHiddenSkus([]);
+      setAddedItems([]);
+      setOverridesMap({});
+      setIsAddRowOpen(false);
+      showNotify('success', `Đã khôi phục mặc định (${activeDateStr})!`);
+    } catch (err: any) {
+      console.error('[KitchenBatchConversionPage] Lỗi khôi phục mặc định trên MySQL:', err);
+      showNotify(
+        'error',
+        `Không khôi phục được trên cơ sở dữ liệu: ${err?.message || 'Lỗi kết nối máy chủ'}`,
+      );
+    }
   };
 
   const toggleExpandRow = (sku: string) => {
@@ -448,8 +532,7 @@ export const KitchenBatchConversionPage: React.FC = () => {
 
   // Mở trang sửa sản phẩm để chỉnh công thức 1 mẻ
   const handleGoToEditProductRecipe = (sku: string) => {
-    const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
-    const found = masterProds.find((p) => p.code === sku);
+    const found = productsMaster.list.find((p) => p.code === sku);
     if (found) {
       navigate(`/catalog/products?edit=${found.id}`);
     } else {
@@ -569,7 +652,7 @@ export const KitchenBatchConversionPage: React.FC = () => {
                 if (!val || val === 'all') {
                   return (
                     <span className="text-slate-600 font-normal">
-                      Tất cả phân loại món ({items.length})
+                      Tất cả phân loại món ({mergedItems.length})
                     </span>
                   );
                 }
@@ -578,7 +661,7 @@ export const KitchenBatchConversionPage: React.FC = () => {
               sx={commonSelectSx}
               MenuProps={commonMenuProps}
             >
-              <MenuItem value="all">Tất cả phân loại món ({items.length})</MenuItem>
+              <MenuItem value="all">Tất cả phân loại món ({mergedItems.length})</MenuItem>
               {availableCategories.map((cat) => (
                 <MenuItem key={cat} value={cat}>
                   {cat}
@@ -707,7 +790,12 @@ export const KitchenBatchConversionPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setIsAddRowOpen((prev) => !prev)}
+              onClick={() => {
+                if (!isAddRowOpen && productsMaster.list.length === 0) {
+                  void refreshMasterList<MasterProduct>(MASTER_KEYS.products);
+                }
+                setIsAddRowOpen((prev) => !prev);
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#0d5c46] hover:bg-[#0a4837] px-3.5 py-1.5 text-xs font-extrabold text-white shadow-2xs transition cursor-pointer"
             >
               <PlusOutlined />

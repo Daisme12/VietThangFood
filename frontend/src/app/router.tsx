@@ -34,11 +34,44 @@ import { ShipperListPage } from '../features/catalog/ShipperListPage';
 import { MaterialListPage, BomListPage } from '../features/catalog/MaterialBomPages';
 import { UserListPage } from '../features/catalog/UserListPage';
 import { ProductionRecordPage } from '../features/catalog/ProductionRecordPage';
+import { LoginPage } from '../features/auth/LoginPage';
+import { useAuthStore } from '../stores/useAuthStore';
+
+const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const user = useAuthStore((s) => s.user);
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  return <>{children}</>;
+};
+
+const GuestOnly: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const user = useAuthStore((s) => s.user);
+  if (user) {
+    return <Navigate to="/orders/list" replace />;
+  }
+  return <>{children}</>;
+};
 
 export const AppRouter: React.FC = () => {
   return (
     <Routes>
-      <Route path="/" element={<AppShell />}>
+      <Route
+        path="/login"
+        element={
+          <GuestOnly>
+            <LoginPage />
+          </GuestOnly>
+        }
+      />
+      <Route
+        path="/"
+        element={
+          <RequireAuth>
+            <AppShell />
+          </RequireAuth>
+        }
+      >
         {/* Mặc định chuyển thẳng sang Danh sách phiếu hàng */}
         <Route index element={<Navigate to="/orders/list" replace />} />
         <Route path="dashboard" element={<Navigate to="/orders/list" replace />} />

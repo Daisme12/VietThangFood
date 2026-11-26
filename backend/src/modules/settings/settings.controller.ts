@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { BulkUpdateSettingsDto } from './dto/settings.dto';
 import { SettingsService } from './settings.service';
 
@@ -72,6 +72,41 @@ export class SettingsController {
   @Delete('error-logs')
   async clearErrorLogs() {
     return this.settingsService.clearErrorLogs();
+  }
+
+  /**
+   * Lấy kế hoạch quy đổi mẻ sản xuất (số mẻ sửa, món ẩn, món thêm) từ MySQL.
+   * GET /api/v1/settings/kitchen-batch-plan?dateKey=...
+   */
+  @Get('kitchen-batch-plan')
+  async getKitchenBatchPlan(@Query('dateKey') dateKey = '') {
+    return this.settingsService.getKitchenBatchPlan(dateKey);
+  }
+
+  /**
+   * Lưu kế hoạch quy đổi mẻ sản xuất lên MySQL (đồng bộ đa thiết bị).
+   * PUT /api/v1/settings/kitchen-batch-plan
+   */
+  @Put('kitchen-batch-plan')
+  async saveKitchenBatchPlan(
+    @Body()
+    body: {
+      dateKey: string;
+      overrides?: Record<string, number>;
+      hiddenSkus?: string[];
+      addedItems?: any[];
+    },
+  ) {
+    return this.settingsService.saveKitchenBatchPlan(body);
+  }
+
+  /**
+   * Khôi phục mặc định kế hoạch quy đổi mẻ sản xuất trên MySQL.
+   * DELETE /api/v1/settings/kitchen-batch-plan?dateKey=...
+   */
+  @Delete('kitchen-batch-plan')
+  async resetKitchenBatchPlan(@Query('dateKey') dateKey = '') {
+    return this.settingsService.resetKitchenBatchPlan(dateKey);
   }
 }
 

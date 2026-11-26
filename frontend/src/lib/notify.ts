@@ -1,5 +1,4 @@
 import React from 'react';
-import { notification } from 'antd';
 import {
   CheckCircleFilled,
   ExclamationCircleFilled,
@@ -11,9 +10,17 @@ import type { NotificationInstance } from 'antd/es/notification/interface';
 export type NotifyType = 'success' | 'warning' | 'error' | 'info';
 
 let globalNotifyApi: NotificationInstance | null = null;
+// Hàng đợi thông báo phát ra khi chưa có AppShell (vd: trang Đăng nhập) -> hiển thị khi AppShell mount
+let pendingQueue: Array<Parameters<NotificationInstance['open']>[0]> = [];
 
-export function bindGlobalNotifyApi(api: NotificationInstance): void {
+export function bindGlobalNotifyApi(api: NotificationInstance | null): void {
   globalNotifyApi = api;
+  if (api && pendingQueue.length > 0) {
+    const queued = pendingQueue;
+    pendingQueue = [];
+    // Đẩy ra ngoài chu kỳ render để tránh cảnh báo "calling notice in render"
+    setTimeout(() => queued.forEach((cfg) => api.open(cfg)), 0);
+  }
 }
 
 const ICON_COMPONENTS: Record<
@@ -68,6 +75,8 @@ export function showNotify(type: NotifyType, text: string): void {
   if (globalNotifyApi) {
     globalNotifyApi.open(config);
   } else {
-    notification.open(config);
+    // Chưa có holder (AppShell chưa mount) -> xếp hàng chờ, không gọi static API để tránh cảnh báo React 18
+    pendingQueue.push(config);
+    if (pendingQueue.length > 5) pendingQueue.shift();
   }
 }

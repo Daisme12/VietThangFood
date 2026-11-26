@@ -229,7 +229,7 @@ export const DeliverySlipSingleView: React.FC<{
       <div className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 space-y-2 shadow-2xs print-no-box">
         <div className="flex items-center gap-2 text-slate-900 font-extrabold text-xs uppercase tracking-wide">
           <ShopOutlined className="text-slate-900 text-sm" />
-          <span>{activeOrder.customerName}</span>
+          <span>{activeOrder.locationName || activeOrder.customerName}</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1 text-slate-700">

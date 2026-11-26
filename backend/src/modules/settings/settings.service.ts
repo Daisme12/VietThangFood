@@ -288,4 +288,94 @@ export class SettingsService {
     await this.writeErrorLogsArray([]);
     return { cleared: true };
   }
+
+  // =========================================================================
+  // KẾ HOẠCH QUY ĐỔI MẺ SẢN XUẤT THEO NGÀY / KHOẢNG NGÀY (LƯU TRÊN MYSQL)
+  // =========================================================================
+  private getBatchPlanSettingKey(dateKey: string): string {
+    const normalized = (dateKey || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .slice(0, 60);
+    return `kitchen_batch_plan_${normalized || 'default'}`;
+  }
+
+  async getKitchenBatchPlan(dateKey: string) {
+    const cleanKey = (dateKey || '').trim() || 'default';
+    const settingKey = this.getBatchPlanSettingKey(cleanKey);
+    const row = await this.prisma.setting.findUnique({
+      where: { settingKey },
+    });
+
+    if (!row?.settingValue) {
+      return {
+        dateKey: cleanKey,
+        overrides: {} as Record<string, number>,
+        hiddenSkus: [] as string[],
+        addedItems: [] as any[],
+      };
+    }
+
+    try {
+      const parsed = JSON.parse(row.settingValue);
+      return {
+        dateKey: cleanKey,
+        overrides:
+          parsed && typeof parsed.overrides === 'object' && parsed.overrides !== null
+            ? parsed.overrides
+            : {},
+        hiddenSkus: Array.isArray(parsed?.hiddenSkus) ? parsed.hiddenSkus : [],
+        addedItems: Array.isArray(parsed?.addedItems) ? parsed.addedItems : [],
+        updatedAt: parsed?.updatedAt,
+      };
+    } catch {
+      return {
+        dateKey: cleanKey,
+        overrides: {} as Record<string, number>,
+        hiddenSkus: [] as string[],
+        addedItems: [] as any[],
+      };
+    }
+  }
+
+  async saveKitchenBatchPlan(body: {
+    dateKey: string;
+    overrides?: Record<string, number>;
+    hiddenSkus?: string[];
+    addedItems?: any[];
+  }) {
+    const cleanKey = (body.dateKey || '').trim() || 'default';
+    const settingKey = this.getBatchPlanSettingKey(cleanKey);
+    const payload = {
+      dateKey: cleanKey,
+      overrides:
+        body.overrides && typeof body.overrides === 'object' ? body.overrides : {},
+      hiddenSkus: Array.isArray(body.hiddenSkus) ? body.hiddenSkus : [],
+      addedItems: Array.isArray(body.addedItems) ? body.addedItems : [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    await this.prisma.setting.upsert({
+      where: { settingKey },
+      create: {
+        settingKey,
+        settingValue: JSON.stringify(payload),
+        description: `Kế hoạch quy đổi mẻ sản xuất (${cleanKey})`,
+      },
+      update: {
+        settingValue: JSON.stringify(payload),
+      },
+    });
+
+    return payload;
+  }
+
+  async resetKitchenBatchPlan(dateKey: string) {
+    const cleanKey = (dateKey || '').trim() || 'default';
+    const settingKey = this.getBatchPlanSettingKey(cleanKey);
+    await this.prisma.setting.deleteMany({
+      where: { settingKey },
+    });
+    return { reset: true, dateKey: cleanKey };
+  }
 }

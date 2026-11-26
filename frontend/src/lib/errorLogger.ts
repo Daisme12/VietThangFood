@@ -239,8 +239,17 @@ export async function fetchAdminErrorLogs(): Promise<AdminErrorReport[]> {
     const res = await fetch(`${getApiBaseUrl()}/settings/error-logs`);
     const json = await res.json();
     if (res.ok && json?.success && Array.isArray(json?.data)) {
-      writeLocalReports(json.data);
-      return json.data as AdminErrorReport[];
+      const serverList = json.data as AdminErrorReport[];
+      // Giữ lại các báo lỗi chỉ lưu local (gửi lúc Backend lỗi/mất mạng) để không bị ghi đè mất
+      const serverIds = new Set(serverList.map((r) => r.id));
+      const localOnly = readLocalReports().filter(
+        (r) => r.id.startsWith('err_local_') && !serverIds.has(r.id),
+      );
+      const merged = [...localOnly, ...serverList].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
+      writeLocalReports(merged);
+      return merged;
     }
   } catch {
     // fallback local

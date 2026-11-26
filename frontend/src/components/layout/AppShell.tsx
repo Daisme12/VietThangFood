@@ -163,7 +163,13 @@ const MENU_DATA: MainMenuItem[] = [
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const refreshProfile = useAuthStore((s) => s.refreshProfile);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    void refreshProfile();
+  }, [refreshProfile]);
   const location = useLocation();
   const [notifyApi, notifyContextHolder] = notification.useNotification({
     placement: 'topRight',
@@ -174,6 +180,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
   useEffect(() => {
     bindGlobalNotifyApi(notifyApi);
+    return () => bindGlobalNotifyApi(null);
   }, [notifyApi]);
 
   // Trạng thái mở menu đa cấp
@@ -562,21 +569,87 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           )}
         </div>
 
-        {/* Phía bên phải Header: Thông tin tài khoản */}
-        <div className="flex items-center gap-3">
-          <div className="hidden sm:flex items-center gap-2 text-right">
-            <div>
-              <p className="text-xs font-bold text-slate-900">
-                {user?.fullName ?? 'Nguyễn Văn Thắng'}
-              </p>
-              <p className="text-[10px] text-slate-500 font-medium">
-                Admin / Quản trị viên
-              </p>
-            </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50/80 text-amber-700 font-bold text-xs ring-1 ring-amber-200/80 overflow-hidden shrink-0">
-              <img src="/logo-leaf.png" alt="Logo" className="w-5 h-5 object-contain" />
-            </div>
-          </div>
+        {/* Phía bên phải Header: Tên Gmail, Quyền & Đăng xuất */}
+        <div className="flex items-center gap-2.5">
+          {(() => {
+            const roleMeta =
+              user?.role === 'admin'
+                ? {
+                    label: 'Admin',
+                    fullLabel: 'Admin / Quản trị viên',
+                    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                  }
+                : user?.role === 'manager'
+                  ? {
+                      label: 'Quản lý',
+                      fullLabel: 'Quản lý',
+                      badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+                    }
+                  : user?.role === 'kitchen'
+                    ? {
+                        label: 'Bếp / Kho',
+                        fullLabel: 'Bếp / Kho',
+                        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+                      }
+                    : {
+                        label: 'Nhân viên',
+                        fullLabel: 'Nhân viên',
+                        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+                      };
+
+            const displayName =
+              user?.fullName?.trim() || user?.email || user?.username || 'Người dùng';
+            const subText = user?.email || roleMeta.fullLabel;
+
+            return (
+              <Tooltip
+                title={`${displayName}${user?.email ? ` (${user.email})` : ''} — Quyền: ${roleMeta.fullLabel}`}
+              >
+                <div className="hidden sm:flex items-center gap-2.5 text-right">
+                  <div className="min-w-0">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <p className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[180px]">
+                        {displayName}
+                      </p>
+                      <span
+                        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold leading-none shrink-0 ${roleMeta.badgeClass}`}
+                      >
+                        {roleMeta.label}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 font-medium truncate max-w-[230px] mt-0.5">
+                      {subText}
+                    </p>
+                  </div>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50/80 text-amber-700 font-bold text-xs ring-1 ring-amber-200/80 overflow-hidden shrink-0">
+                    {user?.avatarUrl ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt={displayName}
+                        className="w-full h-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <img src="/logo-leaf.png" alt="Logo" className="w-5 h-5 object-contain" />
+                    )}
+                  </div>
+                </div>
+              </Tooltip>
+            );
+          })()}
+          <Tooltip title="Đăng xuất tài khoản">
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                navigate('/login', { replace: true });
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors cursor-pointer"
+              aria-label="Đăng xuất"
+            >
+              <LogoutOutlined className="text-sm" />
+            </button>
+          </Tooltip>
         </div>
       </header>
 
@@ -638,7 +711,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       <ErrorReportModal
         open={errorModalOpen}
         onClose={() => setErrorModalOpen(false)}
-        userName={user?.fullName ?? 'Nguyễn Văn Thắng'}
+        userName={user?.fullName || user?.email || user?.username || 'Người dùng'}
         currentRoute={`${location.pathname}${location.search}`}
       />
     </div>

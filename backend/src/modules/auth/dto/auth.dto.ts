@@ -10,6 +10,12 @@ export class LoginDto {
   password!: string;
 }
 
+export class GoogleLoginDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Thiếu mã xác thực Google (credential).' })
+  credential!: string;
+}
+
 export class ChangePasswordDto {
   @IsString()
   @IsNotEmpty({ message: 'Mật khẩu hiện tại không được để trống.' })

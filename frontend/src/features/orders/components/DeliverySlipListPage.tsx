@@ -34,7 +34,6 @@ import { httpRequest } from "../../../lib/httpClient";
 import {
   getUnifiedOrdersList,
   markOrderDeleted,
-  unmarkOrderDeletedByCode,
   getSharedDateFilter,
   saveSharedDateFilter,
   getEffectiveOrdersForProduction,
@@ -429,13 +428,21 @@ export const DeliverySlipListPage: React.FC = () => {
     });
   };
 
-  // 1. Thao tác XÓA đơn (có popup xác nhận)
-  const handleConfirmDelete = () => {
+  // 1. Thao tác XÓA đơn (có popup xác nhận) - Xoá trực tiếp trên MySQL, lỗi thì báo ngay
+  const handleConfirmDelete = async () => {
     if (!deletingOrder) return;
-    markOrderDeleted(deletingOrder.id, deletingOrder.code);
-    setOrders((prev) => prev.filter((o) => o.id !== deletingOrder.id));
-    showNotify("success", `Đã xóa phiếu ${deletingOrder.code} thành công!`);
-    setDeletingOrder(null);
+    const target = deletingOrder;
+    try {
+      await markOrderDeleted(target.id, target.code);
+      setOrders((prev) => prev.filter((o) => o.id !== target.id));
+      showNotify("success", `Đã xóa phiếu ${target.code} thành công!`);
+      setDeletingOrder(null);
+    } catch (err: any) {
+      showNotify(
+        "error",
+        `Không xóa được phiếu ${target.code}: ${err?.message || "Lỗi kết nối cơ sở dữ liệu"}`,
+      );
+    }
   };
 
   // 3. Thao tác COPY đơn: sang trang /orders/add để tạo phiếu có sản phẩm giống hệt
@@ -448,10 +455,11 @@ export const DeliverySlipListPage: React.FC = () => {
     });
   };
 
-  // 4. Thao tác TẠO PXK từ phiếu
-  // PXK sẽ giống nó nhưng khác background xanh lá nhạt, mã PXK, ghi nhận công nợ (PGH thì không), không có chữ E
-  // Yêu cầu: PXK tạo ngay dưới phiếu giao hàng; nếu đã có PXK thì hỏi người dùng có muốn tạo thêm.
-  const executeCreatePXK = (order: ApprovedOrderRecord) => {
+  // 4. Thao tác TẠO PXK từ phiếu - Lưu trực tiếp lên Backend MySQL, không ghi tạm localStorage
+  const executeCreatePXK = async (
+    order: ApprovedOrderRecord,
+    opts?: { silent?: boolean },
+  ): Promise<boolean> => {
     const basePxkCode = order.code.replace("PGH", "PXK");
     const usedCodes = new Set(orders.map((o) => o.code));
     let pxkCode = basePxkCode;
@@ -462,92 +470,41 @@ export const DeliverySlipListPage: React.FC = () => {
       }
       pxkCode = `${basePxkCode}-${seq}`;
     }
-    unmarkOrderDeletedByCode(pxkCode);
 
-    const newOrder: ApprovedOrderRecord = {
-      ...order,
-      id: `ord_pxk_${Date.now()}`,
-      code: pxkCode,
-      parentCode: order.code,
-      kind: "pxk",
-      hasTagE: false, // PXK không cần chữ E
-      dateStr: order.dateStr, // Luôn đảm bảo đồng bộ 100% cùng ngày với phiếu giao hàng (PGH)
-      items: order.items.map((it) => ({ ...it })),
-    };
-
-    setOrders((prev) => {
-      const targetIdx = prev.findIndex((o) => o.id === order.id);
-      if (targetIdx !== -1) {
-        // Chèn ngay dưới phiếu giao hàng (hoặc sau các PXK đã có của phiếu đó)
-        let insertIdx = targetIdx + 1;
-        while (
-          insertIdx < prev.length &&
-          (prev[insertIdx].kind === "pxk" ||
-            prev[insertIdx].code.startsWith("PXK")) &&
-          (prev[insertIdx].parentCode === order.code ||
-            prev[insertIdx].code.startsWith(order.code.replace("PGH", "PXK")))
-        ) {
-          insertIdx++;
-        }
-        const nextOrders = [...prev];
-        nextOrders.splice(insertIdx, 0, newOrder);
-        return arrangeOrdersWithPXKUnderPGH(nextOrders);
+    const numericOrderId = Number(order.id);
+    if (Number.isNaN(numericOrderId) || numericOrderId <= 0) {
+      if (!opts?.silent) {
+        showNotify(
+          "error",
+          `Phiếu ${order.code} chưa tồn tại trên cơ sở dữ liệu, không thể tạo PXK!`,
+        );
       }
-      return arrangeOrdersWithPXKUnderPGH([newOrder, ...prev]);
-    });
+      return false;
+    }
 
     try {
-      const storedApproved: any[] = JSON.parse(
-        localStorage.getItem("vietthang_approved_orders_v2") || "[]",
-      );
-      const targetIdx = storedApproved.findIndex(
-        (o) => o.code === order.code || o.id === order.id,
-      );
-      if (targetIdx !== -1) {
-        let insertIdx = targetIdx + 1;
-        while (
-          insertIdx < storedApproved.length &&
-          (storedApproved[insertIdx].kind === "pxk" ||
-            storedApproved[insertIdx].code?.startsWith("PXK")) &&
-          (storedApproved[insertIdx].parentCode === order.code ||
-            storedApproved[insertIdx].code?.startsWith(
-              order.code.replace("PGH", "PXK"),
-            ))
-        ) {
-          insertIdx++;
-        }
-        storedApproved.splice(insertIdx, 0, newOrder);
-      } else {
-        storedApproved.push(newOrder);
-      }
-      localStorage.setItem(
-        "vietthang_approved_orders_v2",
-        JSON.stringify(storedApproved),
-      );
-      window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
-    } catch (e) {
-      console.error("[DeliverySlipListPage] Lỗi lưu PXK mới vào cache localStorage:", e);
-    }
-
-    // Lưu trực tiếp Phiếu xuất kho (PXK) lên Backend MySQL để không bị mất khi F5/load lại web
-    const numericOrderId = Number(order.id);
-    if (!Number.isNaN(numericOrderId) && numericOrderId > 0) {
-      void httpRequest(`/orders/${numericOrderId}/create-pxk`, {
+      await httpRequest(`/orders/${numericOrderId}/create-pxk`, {
         method: "POST",
         body: JSON.stringify({ code: pxkCode }),
-      })
-        .then(() => {
-          void syncOrdersFromBackend();
-        })
-        .catch((err) => {
-          console.error(
-            `[DeliverySlipListPage] Lỗi lưu PXK ${pxkCode} lên Backend POST /orders/${numericOrderId}/create-pxk:`,
-            err,
-          );
-        });
+      });
+      if (!opts?.silent) {
+        await syncOrdersFromBackend(true);
+        showNotify("success", `Đã tạo Phiếu xuất kho ${pxkCode} thành công!`);
+      }
+      return true;
+    } catch (err: any) {
+      console.error(
+        `[DeliverySlipListPage] Lỗi lưu PXK ${pxkCode} lên Backend POST /orders/${numericOrderId}/create-pxk:`,
+        err,
+      );
+      if (!opts?.silent) {
+        showNotify(
+          "error",
+          `Không tạo được Phiếu xuất kho ${pxkCode}: ${err?.message || "Lỗi kết nối cơ sở dữ liệu"}`,
+        );
+      }
+      return false;
     }
-
-    showNotify("success", `Đã tạo Phiếu xuất kho ${pxkCode} thành công!`);
   };
 
   const handleRequestCreatePXK = (order: ApprovedOrderRecord) => {
@@ -564,7 +521,7 @@ export const DeliverySlipListPage: React.FC = () => {
         existingCodes: existingPXKs.map((p) => p.code).join(", "),
       });
     } else {
-      executeCreatePXK(order);
+      void executeCreatePXK(order);
     }
   };
 
@@ -857,7 +814,7 @@ export const DeliverySlipListPage: React.FC = () => {
   };
 
   // Nút 2: Tạo phiếu xuất kho PXK hàng loạt cho các đơn đã chọn
-  const handleBulkCreatePXK = () => {
+  const handleBulkCreatePXK = async () => {
     const eligiblePGHs = selectedOrders.filter(
       (o) => o.kind !== "pxk" && !o.code.startsWith("PXK"),
     );
@@ -866,15 +823,28 @@ export const DeliverySlipListPage: React.FC = () => {
       return;
     }
 
-    eligiblePGHs.forEach((pgh) => {
-      executeCreatePXK(pgh);
-    });
+    let okCount = 0;
+    let failCount = 0;
+    for (const pgh of eligiblePGHs) {
+      const ok = await executeCreatePXK(pgh, { silent: true });
+      if (ok) okCount += 1;
+      else failCount += 1;
+    }
 
-    showNotify(
-      "success",
-      `Đã tạo ${eligiblePGHs.length} Phiếu xuất kho (PXK) thành công!`,
-    );
-    setSelectedOrderIds([]);
+    if (okCount > 0) {
+      await syncOrdersFromBackend(true);
+      showNotify(
+        "success",
+        `Đã tạo ${okCount} Phiếu xuất kho (PXK) thành công!`,
+      );
+      setSelectedOrderIds([]);
+    }
+    if (failCount > 0) {
+      showNotify(
+        "error",
+        `Có ${failCount} phiếu không tạo được PXK trên cơ sở dữ liệu!`,
+      );
+    }
   };
 
   // Nút 3: In các đơn đã chọn (CHỈ IN PHIẾU GIAO HÀNG PGH, BỎ QUA PXK)
@@ -2118,7 +2088,7 @@ export const DeliverySlipListPage: React.FC = () => {
                 onClick={() => {
                   const target = confirmingPXK.order;
                   setConfirmingPXK(null);
-                  executeCreatePXK(target);
+                  void executeCreatePXK(target);
                 }}
                 className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
               >

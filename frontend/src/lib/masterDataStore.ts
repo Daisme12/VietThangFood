@@ -117,8 +117,13 @@ export interface MasterUser {
   id: string;
   username: string;
   fullName: string;
+  email?: string;
+  googleId?: string;
+  avatarUrl?: string;
   role: string;
+  status?: 'pending' | 'active' | 'rejected';
   phone: string;
+  createdAt?: string;
   active: boolean;
 }
 
@@ -352,9 +357,14 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         id: String(u.id),
         username: u.username,
         fullName: u.fullName,
+        email: u.email ?? '',
+        googleId: u.googleId ?? '',
+        avatarUrl: u.avatarUrl ?? '',
         role: u.role,
+        status: (u.status as 'pending' | 'active' | 'rejected') ?? 'active',
         phone: u.phone ?? '',
-        active: !u.isHidden,
+        createdAt: u.createdAt ?? '',
+        active: !u.isHidden && u.status !== 'rejected',
       }));
       writeList(key, mapped);
       return mapped as unknown as T[];
@@ -587,11 +597,23 @@ async function pushUpsertToBackend(
         });
       }
     } else if (key === MASTER_KEYS.users) {
+      const roleMap: Record<string, string> = {
+        Admin: 'admin',
+        'Quản lý': 'manager',
+        'Bếp / Kho': 'kitchen',
+        'Nhân viên': 'staff',
+        admin: 'admin',
+        manager: 'manager',
+        kitchen: 'kitchen',
+        staff: 'staff',
+      };
+      const normalizedRole = roleMap[String(item.role || '')] || 'staff';
       const payload = {
         username: item.username,
         fullName: item.fullName,
         phone: item.phone ?? '',
-        role: item.role || 'staff',
+        role: normalizedRole,
+        ...(item.status ? { status: item.status } : {}),
         ...hiddenPatch,
       };
       if (hasValidNumId) {
@@ -615,9 +637,14 @@ async function pushUpsertToBackend(
   } catch (err: any) {
     console.error(`[masterDataStore] Lỗi đẩy dữ liệu lên Backend pushUpsertToBackend("${key}"):`, err, item);
     if (!skipSync) {
-      showNotify('error', err?.message || 'Không lưu được dữ liệu lên máy chủ!');
+      showNotify('error', err?.message || 'Không lưu được dữ liệu lên cơ sở dữ liệu!');
+      void syncFromBackend(key, true);
     }
   }
+}
+
+export async function refreshMasterList<T>(key: string): Promise<T[] | null> {
+  return syncFromBackend<T>(key, true);
 }
 
 export function useMasterList<T extends { id: string }>(key: string) {

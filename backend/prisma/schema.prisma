@@ -9,11 +9,15 @@ datasource db {
 
 model User {
   id             Int             @id @default(autoincrement())
-  username       String          @unique @db.VarChar(50)
+  username       String          @unique @db.VarChar(100)
   passwordHash   String          @map("password_hash") @db.VarChar(255)
   fullName       String          @map("full_name") @db.VarChar(100)
+  email          String?         @unique @db.VarChar(150)
+  googleId       String?         @unique @map("google_id") @db.VarChar(100)
+  avatarUrl      String?         @map("avatar_url") @db.VarChar(500)
   phone          String?         @db.VarChar(30)
   role           UserRole        @default(staff)
+  status         String          @default("active") @db.VarChar(20)
   isHidden       Boolean         @default(false) @map("is_hidden")
   createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(0)
   orders         Order[]
@@ -21,6 +25,7 @@ model User {
   stockMovements StockMovement[]
 
   @@index([role, isHidden], map: "idx_users_role_hidden")
+  @@index([status], map: "idx_users_status")
   @@map("users")
 }
 
@@ -349,7 +354,7 @@ model StockMovement {
 model Setting {
   id           Int     @id @default(autoincrement())
   settingKey   String  @unique @map("setting_key") @db.VarChar(100)
-  settingValue String  @map("setting_value") @db.VarChar(255)
+  settingValue String  @map("setting_value") @db.LongText
   description  String? @db.VarChar(255)
 
   @@map("settings")

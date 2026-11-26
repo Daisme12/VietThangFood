@@ -782,10 +782,17 @@ export const RevenueReportPage: React.FC = () => {
     });
   };
 
-  const handleDeletePxkOrder = (ord: SharedApprovedOrderRecord) => {
+  const handleDeletePxkOrder = async (ord: SharedApprovedOrderRecord) => {
     if (!window.confirm(`Bạn có chắc chắn muốn xoá phiếu ${ord.code}?`)) return;
-    markOrderDeleted(ord.id, ord.code);
-    showNotify('success', `Đã xoá phiếu ${ord.code} thành công!`);
+    try {
+      await markOrderDeleted(ord.id, ord.code);
+      showNotify('success', `Đã xoá phiếu ${ord.code} thành công!`);
+    } catch (err: any) {
+      showNotify(
+        'error',
+        `Không xoá được phiếu ${ord.code}: ${err?.message || 'Lỗi kết nối cơ sở dữ liệu'}`,
+      );
+    }
   };
 
   // Nhãn hiển thị kỳ báo cáo trên banner đen

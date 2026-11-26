@@ -175,15 +175,32 @@ export async function httpRequest<T>(
 
     return payload.data;
   } catch (err: any) {
-    console.error(`[httpClient] Lỗi gọi API ${options?.method ?? 'GET'} ${API_BASE_URL}${endpoint}:`, err);
+    const method = (options?.method ?? 'GET').toUpperCase();
+    console.error(`[httpClient] Lỗi gọi API ${method} ${API_BASE_URL}${endpoint}:`, err);
     if (!endpoint.includes('/settings/error-logs')) {
       captureErrorLog(
         'api',
-        `${options?.method ?? 'GET'} ${endpoint}: ${err?.message || 'Lỗi kết nối'}`,
+        `${method} ${endpoint}: ${err?.message || 'Lỗi kết nối'}`,
       );
     }
     // Nếu máy chủ trả về lỗi nghiệp vụ / dữ liệu (400, 401, 403, 409, 422) thì trả thẳng thông báo lỗi từ Backend, không gọi mockFallback
     if (err?.status && err.status >= 400 && err.status < 500 && err.status !== 404) {
+      throw err;
+    }
+    // API xác thực không có dữ liệu giả lập -> trả thẳng lỗi thật để người dùng biết
+    if (endpoint.startsWith('/auth/')) {
+      if (!err?.status) {
+        throw new Error('Không kết nối được máy chủ Backend');
+      }
+      throw err;
+    }
+    // Mọi thao tác ghi dữ liệu (POST/PUT/PATCH/DELETE) bắt buộc báo lỗi khi không đẩy được lên DB, không lưu tạm giả lập
+    if (method !== 'GET') {
+      if (!err?.status) {
+        throw new Error(
+          'Không kết nối được máy chủ cơ sở dữ liệu. Dữ liệu CHƯA được lưu!',
+        );
+      }
       throw err;
     }
     return resolveMockFallback<T>(endpoint, options);

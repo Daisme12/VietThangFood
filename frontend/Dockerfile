@@ -13,6 +13,8 @@ COPY . .
 # Nhận đường dẫn API tương đối (/api/v1) để Nginx reverse-proxy nội bộ sang container backend
 ARG VITE_API_BASE_URL=/api/v1
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ARG VITE_GOOGLE_CLIENT_ID=""
+ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 
 RUN npm run build
 

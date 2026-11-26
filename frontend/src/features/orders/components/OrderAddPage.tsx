@@ -23,9 +23,7 @@ import {
   getTomorrowDateStr,
 } from '../../../lib/formatters';
 import {
-  addOrderToKitchenProduction,
   getUnifiedOrdersList,
-  KITCHEN_PRODUCTION_EVENT,
   syncOrdersFromBackend,
 } from '../../../lib/kitchenProductionStore';
 import { showNotify } from '../../../lib/notify';
@@ -576,138 +574,79 @@ export const OrderAddPage: React.FC = () => {
     }
 
     if (isEditMode && editOrder) {
-      const customerObj = customersList.find(
-        (c) => c.id === customer || c.name === customer,
-      );
-      const locationObj = locationsList.find(
-        (l) => l.id === location || l.name === location,
-      );
       const shipperObj = shippingList.find(
         (s) => s.id === shipper || s.label === shipper,
       );
-
-      const nextCustomerName =
-        customerObj?.name ||
-        locationObj?.customerName ||
-        editOrder.customerName;
-      const nextLocationName = locationObj?.name || editOrder.locationName;
-      const nextLocationAddress =
-        locationObj?.note ||
-        locationObj?.address ||
-        editOrder.locationAddress;
-      const nextContactPerson = locationObj?.note
-        ? `Liên hệ: ${locationObj.name}`
-        : editOrder.contactPerson;
       const nextShipperName = shipperObj?.label || editOrder.shipperName;
 
-      // Cập nhật đơn hàng đã sửa vào localStorage để đồng bộ với các trang danh sách
-      const updatedOrder = {
-        ...editOrder,
-        dateStr: selectedDateStr,
-        orderDate: selectedDateStr,
-        customerName: nextCustomerName,
-        locationName: nextLocationName,
-        locationAddress: nextLocationAddress,
-        contactPerson: nextContactPerson,
-        shipperName: nextShipperName,
-        note,
-        hasTagE: !isPXK, // Khi sửa đơn xong thì PGH đấy có chữ E màu đỏ còn PXK thì không cần!
-        totalAmount: grandTotal,
-        totalBeforeVat: String(subtotalPrice),
-        totalVat: String(totalVat),
-        items: selectedList.map((it, idx) => ({
-          id: it.id || String(idx),
-          sku: it.sku,
-          productCode: it.sku,
-          name: it.name,
-          productName: it.name,
-          category: it.category,
-          unit: it.unit,
-          quantity: it.quantity,
-          returnedQty: it.returnedQty || 0,
-          qtyOrdered: String(it.quantity),
-          price: it.price,
-          unitPrice: String(it.price),
-          vatRate: it.vatRate,
-        })),
-      };
-
-      try {
-        const stored = JSON.parse(localStorage.getItem('vietthang_edited_orders_v2') || '{}');
-        stored[editOrder.id] = updatedOrder;
-        if (editOrder.code) {
-          stored[editOrder.code] = updatedOrder;
-        }
-        localStorage.setItem('vietthang_edited_orders_v2', JSON.stringify(stored));
-
-        const storedApproved = JSON.parse(
-          localStorage.getItem('vietthang_approved_orders_v2') || '[]',
-        );
-        if (Array.isArray(storedApproved)) {
-          const nextApproved = storedApproved.map((item: any) =>
-            item.id === editOrder.id || (editOrder.code && item.code === editOrder.code)
-              ? { ...item, ...updatedOrder }
-              : item,
-          );
-          localStorage.setItem(
-            'vietthang_approved_orders_v2',
-            JSON.stringify(nextApproved),
-          );
-        }
-
-        window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
-
-        // Đẩy đơn đã chỉnh sửa lên Backend MySQL (PATCH /orders/:orderId)
-        const numEditOrderId = Number(editOrder.id);
-        if (!Number.isNaN(numEditOrderId) && numEditOrderId > 0) {
-          const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
-          const [dd, mm, yyyy] = selectedDateStr.split('/');
-          const isoDate =
-            dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
-          const mappedItems = selectedList
-            .map((it) => {
-              const matched = masterProds.find(
-                (p) => p.code === it.sku || p.name === it.name,
-              );
-              const numProdId = matched ? Number(matched.id) : Number(it.id);
-              if (!Number.isNaN(numProdId) && numProdId > 0) {
-                return {
-                  productId: numProdId,
-                  qtyOrdered: String(it.quantity),
-                  qtyReturned: String(it.returnedQty || 0),
-                  unitPrice: String(it.price ?? 0),
-                  vatRate: String(it.vatRate ?? 0),
-                };
-              }
-              return null;
-            })
-            .filter(Boolean);
-
-          const numCustomerId = Number(customer) || undefined;
-          const numLocationId = Number(location) || undefined;
-          const numShipperId =
-            shipper && !Number.isNaN(Number(shipper)) && Number(shipper) > 0
-              ? Number(shipper)
-              : undefined;
-
-          await httpRequest(`/orders/${numEditOrderId}`, {
-            method: 'PATCH',
-            body: JSON.stringify({
-              ...(numCustomerId ? { customerId: numCustomerId } : {}),
-              ...(numLocationId ? { locationId: numLocationId } : {}),
-              ...(numShipperId ? { shipperId: numShipperId } : {}),
-              ...(nextShipperName ? { shipperName: nextShipperName } : {}),
-              orderDate: isoDate,
-              deliveryAt: `${isoDate}T07:30:00.000Z`,
-              note: note || '',
-              ...(mappedItems.length > 0 ? { items: mappedItems } : {}),
-            }),
-          });
-          await syncOrdersFromBackend(true);
-        }
-      } catch (err) {
-        console.error(err);
+      const numEditOrderId = Number(editOrder.id);
+      if (Number.isNaN(numEditOrderId) || numEditOrderId <= 0) {
+        showNotify('error', 'Phiếu không tồn tại trên cơ sở dữ liệu, không thể cập nhật!');
+        return;
       }
+
+      const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
+      const [dd, mm, yyyy] = selectedDateStr.split('/');
+      const isoDate =
+        dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
+      const mappedItems = selectedList
+        .map((it) => {
+          const matched = masterProds.find(
+            (p) => p.code === it.sku || p.name === it.name,
+          );
+          const numProdId = matched ? Number(matched.id) : Number(it.id);
+          if (!Number.isNaN(numProdId) && numProdId > 0) {
+            return {
+              productId: numProdId,
+              qtyOrdered: String(it.quantity),
+              qtyReturned: String(it.returnedQty || 0),
+              unitPrice: String(it.price ?? 0),
+              vatRate: String(it.vatRate ?? 0),
+            };
+          }
+          return null;
+        })
+        .filter(Boolean);
+
+      if (mappedItems.length === 0) {
+        showNotify('error', 'Không khớp được sản phẩm với cơ sở dữ liệu. Vui lòng tải lại trang!');
+        return;
+      }
+
+      const numCustomerId = Number(customer) || undefined;
+      const numLocationId = Number(location) || undefined;
+      const numShipperId =
+        shipper && !Number.isNaN(Number(shipper)) && Number(shipper) > 0
+          ? Number(shipper)
+          : undefined;
+
+      setIsSubmitting(true);
+      try {
+        await httpRequest(`/orders/${numEditOrderId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            ...(numCustomerId ? { customerId: numCustomerId } : {}),
+            ...(numLocationId ? { locationId: numLocationId } : {}),
+            ...(numShipperId ? { shipperId: numShipperId } : {}),
+            ...(nextShipperName ? { shipperName: nextShipperName } : {}),
+            orderDate: isoDate,
+            deliveryAt: `${isoDate}T07:30:00.000Z`,
+            note: note || '',
+            items: mappedItems,
+          }),
+        });
+        await syncOrdersFromBackend(true);
+      } catch (err: any) {
+        console.error(`[OrderAddPage] Lỗi lưu thay đổi phiếu ${editOrder.code} (PATCH /orders):`, err);
+        showNotify(
+          'error',
+          `Không lưu được phiếu ${editOrder.code}: ${err?.message || 'Lỗi kết nối cơ sở dữ liệu'}`,
+        );
+        return;
+      } finally {
+        setIsSubmitting(false);
+      }
+
       showNotify('success', `Đã lưu thay đổi phiếu ${editOrder.code} thành công!`);
       navigate('/orders/list');
     } else {
@@ -721,62 +660,66 @@ export const OrderAddPage: React.FC = () => {
         return;
       }
 
-      setIsSubmitting(true);
-      const customerObj = customersList.find((c) => c.id === customer);
-      const locationObj = locationsList.find((l) => l.id === location);
-      const shipperObj = shippingList.find((s) => s.id === shipper);
+      const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
+      const [dd, mm, yyyy] = selectedDateStr.split('/');
+      const isoDate =
+        dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
+      const mappedItems = selectedList
+        .map((it) => {
+          const matched = masterProds.find(
+            (p) => p.code === it.sku || p.name === it.name,
+          );
+          const numProdId = matched ? Number(matched.id) : Number(it.id);
+          if (!Number.isNaN(numProdId) && numProdId > 0) {
+            return {
+              productId: numProdId,
+              qtyOrdered: String(it.quantity),
+              unitPrice: String(it.price ?? 0),
+            };
+          }
+          return null;
+        })
+        .filter(Boolean);
 
-      // 1. Đẩy đơn mới lên Backend MySQL trước để lấy đúng 1 mã đơn duy nhất (tránh nhân đôi phiếu local + server)
-      let createdServerOrder: any = null;
-      try {
-        const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
-        const [dd, mm, yyyy] = selectedDateStr.split('/');
-        const isoDate =
-          dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
-        const mappedItems = selectedList
-          .map((it) => {
-            const matched = masterProds.find(
-              (p) => p.code === it.sku || p.name === it.name,
-            );
-            const numProdId = matched ? Number(matched.id) : Number(it.id);
-            if (!Number.isNaN(numProdId) && numProdId > 0) {
-              return {
-                productId: numProdId,
-                qtyOrdered: String(it.quantity),
-                unitPrice: String(it.price ?? 0),
-              };
-            }
-            return null;
-          })
-          .filter(Boolean);
-
-        const numCustomerId = Number(customer) || 1;
-        const numLocationId = Number(location) || 1;
-        const numShipperId = shipper && !Number.isNaN(Number(shipper)) && Number(shipper) > 0
-          ? Number(shipper)
-          : undefined;
-        if (mappedItems.length > 0) {
-          createdServerOrder = await httpRequest<any>('/orders', {
-            method: 'POST',
-            body: JSON.stringify({
-              customerId: numCustomerId,
-              locationId: numLocationId,
-              ...(numShipperId ? { shipperId: numShipperId } : {}),
-              ...(shipperObj?.label ? { shipperName: shipperObj.label } : {}),
-              orderDate: isoDate,
-              deliveryAt: `${isoDate}T07:30:00.000Z`,
-              note: note || undefined,
-              items: mappedItems,
-            }),
-          });
-        }
-      } catch (err) {
-        console.error('[OrderAddPage] Lỗi đẩy đơn mới lên Backend POST /orders:', err);
+      if (mappedItems.length === 0) {
+        console.error(
+          '[OrderAddPage] Không khớp được sản phẩm nào với danh mục máy chủ -> không gửi POST /orders',
+          selectedList.map((it) => ({ sku: it.sku, name: it.name, id: it.id })),
+        );
+        showNotify('error', 'Không khớp được sản phẩm với cơ sở dữ liệu. Vui lòng tải lại trang và thử lại!');
+        return;
       }
 
-      if (createdServerOrder?.code) {
+      const shipperObj = shippingList.find((s) => s.id === shipper);
+      const numCustomerId = Number(customer) || 1;
+      const numLocationId = Number(location) || 1;
+      const numShipperId =
+        shipper && !Number.isNaN(Number(shipper)) && Number(shipper) > 0
+          ? Number(shipper)
+          : undefined;
+
+      setIsSubmitting(true);
+      try {
+        const createdServerOrder = await httpRequest<any>('/orders', {
+          method: 'POST',
+          body: JSON.stringify({
+            customerId: numCustomerId,
+            locationId: numLocationId,
+            ...(numShipperId ? { shipperId: numShipperId } : {}),
+            ...(shipperObj?.label ? { shipperName: shipperObj.label } : {}),
+            orderDate: isoDate,
+            deliveryAt: `${isoDate}T07:30:00.000Z`,
+            note: note || undefined,
+            items: mappedItems,
+          }),
+        });
+
+        if (!createdServerOrder?.code) {
+          showNotify('error', 'Máy chủ không trả về mã phiếu hợp lệ. Dữ liệu CHƯA được lưu!');
+          return;
+        }
+
         await syncOrdersFromBackend(true);
-        setIsSubmitting(false);
         showNotify('success', `Đã tạo phiếu ${createdServerOrder.code} thành công!`);
         navigate('/orders/list', {
           state: {
@@ -784,95 +727,15 @@ export const OrderAddPage: React.FC = () => {
             createdDateStr: selectedDateStr,
           },
         });
-        return;
+      } catch (err: any) {
+        console.error('[OrderAddPage] Lỗi đẩy đơn mới lên Backend POST /orders:', err);
+        showNotify(
+          'error',
+          `Không lưu được phiếu lên cơ sở dữ liệu: ${err?.message || 'Lỗi kết nối máy chủ'}`,
+        );
+      } finally {
+        setIsSubmitting(false);
       }
-
-      // Fallback lưu local chỉ khi chưa kết nối được Backend
-      const randSeq = Math.floor(100 + Math.random() * 900);
-      const newCode = `PGH-${randSeq}`;
-
-      const newApprovedOrder = {
-        id: `ord_${Date.now()}`,
-        code: newCode,
-        kind: 'pgh' as const,
-        dateStr: selectedDateStr,
-        customerName: customerObj?.name || 'KHÁCH HÀNG MỚI',
-        locationName: locationObj?.name || customerObj?.location || 'Cơ sở khách hàng',
-        locationAddress: locationObj?.note || customerObj?.location || 'Số 10 Thụy Khuê, Tây Hồ, Hà Nội',
-        contactPerson: locationObj?.note ? `Liên hệ: ${locationObj.name}` : 'Dung - 097.484.6310',
-        salesPerson: '',
-        shipperName: shipperObj?.label || 'A Lương',
-        note,
-        subtotal: subtotalPrice,
-        vatAmount: totalVat,
-        totalAmount: grandTotal,
-        items: selectedList.map((it, idx) => ({
-          id: String(Date.now() + idx),
-          sku: it.sku,
-          name: it.name,
-          category: it.category || 'TRÀ SỮA 330ML',
-          unit: it.unit,
-          quantity: it.quantity,
-          returnedQty: it.returnedQty || 0,
-          price: it.price,
-          vatRate: it.vatRate,
-        })),
-      };
-
-      try {
-        const storedApproved = JSON.parse(localStorage.getItem('vietthang_approved_orders_v2') || '[]');
-        storedApproved.unshift(newApprovedOrder);
-        localStorage.setItem('vietthang_approved_orders_v2', JSON.stringify(storedApproved));
-      } catch (err) {
-        console.error(err);
-      }
-
-      try {
-        addOrderToKitchenProduction({
-          id: newApprovedOrder.id,
-          code: newCode,
-          orderType: 'standard',
-          parentOrderCode: null,
-          customerId: Number(customer) || 1,
-          customerCode: customerObj?.id?.toUpperCase() || 'KH-VT',
-          customerName: newApprovedOrder.customerName,
-          locationId: Number(location) || 1,
-          locationName: newApprovedOrder.locationName,
-          locationAddress: newApprovedOrder.locationAddress,
-          orderDate: selectedDateStr,
-          deliveryAt: `${selectedDateStr} 07:30:00`,
-          status: 'approved',
-          checkLevel: 'yellow',
-          totalBeforeVat: String(subtotalPrice),
-          totalVat: String(totalVat),
-          totalAmount: String(grandTotal),
-          note,
-          items: selectedList.map((it, idx) => ({
-            id: String(Date.now() + idx),
-            productId: 101 + idx,
-            productCode: it.sku,
-            productName: it.name,
-            packageSpec: it.unit,
-            unit: it.unit,
-            qtyOrdered: String(it.quantity),
-            unitPrice: String(it.price),
-            vatRate: String(it.vatRate),
-            qtyFromStock: '0.000',
-            qtyToProduce: String(it.quantity),
-          })),
-          materialShortages: [],
-        });
-      } catch (err) {
-        console.error(err);
-      }
-
-      setIsSubmitting(false);
-      navigate('/orders/list', {
-        state: {
-          newlyCreatedOrderCode: newCode,
-          createdDateStr: selectedDateStr,
-        },
-      });
     }
   };
 

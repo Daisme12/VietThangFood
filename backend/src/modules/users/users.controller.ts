@@ -9,6 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  ApproveUserDto,
   CreateUserDto,
   QueryUsersDto,
   UpdateUserDto,
@@ -35,6 +36,19 @@ export class UsersController {
     @Body() dto: UpdateUserDto,
   ) {
     return this.usersService.updateUser(id, dto);
+  }
+
+  @Patch(':id/approve')
+  async approveUser(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ApproveUserDto,
+  ) {
+    return this.usersService.approveUser(id, dto);
+  }
+
+  @Patch(':id/reject')
+  async rejectUser(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.rejectUser(id);
   }
 }
 

@@ -236,7 +236,6 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
         note: it.note ?? '',
       })),
     }));
-    const serverCodes = new Set(mapped.map((m) => m.code));
     // Đồng bộ trạng thái đã thu công nợ (isPaid) từ MySQL xuống cache
     try {
       const paidRaw = localStorage.getItem('vietthang_debt_paid_map_v1');
@@ -251,21 +250,9 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
     } catch {
       // ignore
     }
-    let localOnly: SharedApprovedOrderRecord[] = [];
-    try {
-      const existingRaw = localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS);
-      if (existingRaw) {
-        const existingList: SharedApprovedOrderRecord[] = JSON.parse(existingRaw);
-        localOnly = existingList.filter(
-          (item) =>
-            (String(item.id).startsWith('ord_') || String(item.id).startsWith('ord_pxk_')) &&
-            !serverCodes.has(item.code),
-        );
-      }
-    } catch (err) {
-      console.error('[kitchenProductionStore] Lỗi đọc đơn local-only khi đồng bộ:', err);
-    }
-      localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify([...localOnly, ...mapped]));
+      localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify(mapped));
+      localStorage.removeItem(STORAGE_KEY_EDITED_ORDERS);
+      localStorage.removeItem(STORAGE_KEY_DELETED_ORDERS);
       lastOrdersSyncAt = Date.now();
       window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
     } catch (err) {
@@ -353,16 +340,16 @@ export function unmarkOrderDeletedByCode(orderCode?: string): void {
   }
 }
 
-export function markOrderDeleted(orderId: string, orderCode?: string): void {
-  try {
-    const deletedIds: string[] = JSON.parse(
-      localStorage.getItem(STORAGE_KEY_DELETED_ORDERS) || '[]'
-    );
-    if (!deletedIds.includes(orderId)) deletedIds.push(orderId);
-    if (orderCode && !deletedIds.includes(orderCode)) deletedIds.push(orderCode);
-    localStorage.setItem(STORAGE_KEY_DELETED_ORDERS, JSON.stringify(deletedIds));
+export async function markOrderDeleted(orderId: string, orderCode?: string): Promise<void> {
+  // Đẩy lệnh ẩn phiếu (is_hidden = 1) lên MySQL DB trước; lỗi thì ném ra ngoài, không xoá giả ở local
+  const numId = Number(orderId);
+  if (!Number.isNaN(numId) && numId > 0) {
+    await httpRequest(`/orders/${numId}/hide`, {
+      method: 'PATCH',
+    });
+  }
 
-    // Đồng thời lọc khỏi STORAGE_KEY_APPROVED_ORDERS
+  try {
     const newlyApproved: SharedApprovedOrderRecord[] = JSON.parse(
       localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS) || '[]'
     );
@@ -371,18 +358,12 @@ export function markOrderDeleted(orderId: string, orderCode?: string): void {
     );
     localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify(nextApproved));
     window.dispatchEvent(new CustomEvent(KITCHEN_PRODUCTION_EVENT));
-
-    // Đồng bộ ẩn phiếu (is_hidden = 1) xuống MySQL DB để không mất dữ liệu & đồng bộ đa thiết bị
-    const numId = Number(orderId);
-    if (!Number.isNaN(numId) && numId > 0) {
-      void httpRequest(`/orders/${numId}/hide`, {
-        method: 'PATCH',
-      }).catch((err) => {
-        console.error('[kitchenProductionStore] Lỗi ẩn phiếu trên Backend PATCH /orders/:id/hide:', err);
-      });
-    }
   } catch (e) {
-    console.error(e);
+    console.error('[kitchenProductionStore] Lỗi cập nhật cache sau khi ẩn phiếu:', e);
+  }
+
+  if (!Number.isNaN(numId) && numId > 0) {
+    await syncOrdersFromBackend(true);
   }
 }
 
