@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Post, Put, Query } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { resolveActorUserId } from '../../common/utils/resolve-actor.util';
 import {
   CreatePurchaseReceiptDto,
   InventoryReportQueryDto,
@@ -10,7 +12,10 @@ import { InventoryService } from './inventory.service';
 
 @Controller('inventory')
 export class InventoryController {
-  constructor(private readonly inventoryService: InventoryService) {}
+  constructor(
+    private readonly inventoryService: InventoryService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /**
    * Danh mục Nhà cung cấp, Nguyên vật liệu, Thành phẩm dùng cho các bộ lọc & popup Kho
@@ -38,18 +43,22 @@ export class InventoryController {
   }
 
   @Post('purchases')
-  async createPurchaseReceipt(@Body() dto: CreatePurchaseReceiptDto) {
-    const defaultUserId = 1;
-    return this.inventoryService.createPurchaseReceipt(dto, defaultUserId);
+  async createPurchaseReceipt(
+    @Body() dto: CreatePurchaseReceiptDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.createPurchaseReceipt(dto, userId);
   }
 
   @Put('purchases')
   async updatePurchaseReceipt(
     @Query('code') code: string,
     @Body() dto: CreatePurchaseReceiptDto,
+    @Headers('authorization') authHeader?: string,
   ) {
-    const defaultUserId = 1;
-    return this.inventoryService.updatePurchaseReceipt(code, dto, defaultUserId);
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.updatePurchaseReceipt(code, dto, userId);
   }
 
   @Delete('purchases')
@@ -67,9 +76,12 @@ export class InventoryController {
   }
 
   @Post('stocktake')
-  async submitDailyStocktake(@Body() dto: SubmitDailyStocktakeDto) {
-    const defaultUserId = 1;
-    return this.inventoryService.submitDailyStocktake(dto, defaultUserId);
+  async submitDailyStocktake(
+    @Body() dto: SubmitDailyStocktakeDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.submitDailyStocktake(dto, userId);
   }
 
   @Post('daily-production')
@@ -80,9 +92,10 @@ export class InventoryController {
       note?: string;
       items: Array<{ productId: number; qty: string | number; note?: string }>;
     },
+    @Headers('authorization') authHeader?: string,
   ) {
-    const defaultUserId = 1;
-    return this.inventoryService.submitDailyProduction(body, defaultUserId);
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.submitDailyProduction(body, userId);
   }
 
   // ==========================================================================
@@ -98,9 +111,12 @@ export class InventoryController {
   }
 
   @Post('waste-loss')
-  async recordWasteLoss(@Body() dto: RecordWasteLossDto) {
-    const defaultUserId = 1;
-    return this.inventoryService.recordWasteLoss(dto, defaultUserId);
+  async recordWasteLoss(
+    @Body() dto: RecordWasteLossDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.recordWasteLoss(dto, userId);
   }
 
   // ==========================================================================

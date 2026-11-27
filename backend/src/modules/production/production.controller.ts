@@ -2,17 +2,23 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   ParseIntPipe,
   Post,
   Query,
 } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { resolveActorUserId } from '../../common/utils/resolve-actor.util';
 import { RecordActualProductionDto } from './dto/production.dto';
 import { ProductionService } from './production.service';
 
 @Controller('production')
 export class ProductionController {
-  constructor(private readonly productionService: ProductionService) {}
+  constructor(
+    private readonly productionService: ProductionService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /**
    * Trang 7: Kế hoạch Tổng sản xuất ngày của Bếp + Danh sách nguyên liệu cần chuẩn bị.
@@ -28,9 +34,12 @@ export class ProductionController {
    * POST /api/v1/production/record
    */
   @Post('record')
-  async recordActualProduction(@Body() dto: RecordActualProductionDto) {
-    const defaultUserId = 1;
-    return this.productionService.recordActualProduction(dto, defaultUserId);
+  async recordActualProduction(
+    @Body() dto: RecordActualProductionDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.productionService.recordActualProduction(dto, userId);
   }
 
   @Post('orders/:orderId/start')
@@ -39,11 +48,11 @@ export class ProductionController {
   }
 
   @Post('orders/:orderId/complete')
-  async completeProduction(@Param('orderId', ParseIntPipe) orderId: number) {
-    const defaultUserId = 1;
-    return this.productionService.completeOrderProduction(
-      orderId,
-      defaultUserId,
-    );
+  async completeProduction(
+    @Param('orderId', ParseIntPipe) orderId: number,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.productionService.completeOrderProduction(orderId, userId);
   }
 }

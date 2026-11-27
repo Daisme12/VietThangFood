@@ -2,11 +2,14 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
   Query,
 } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { resolveActorUserId } from '../../common/utils/resolve-actor.util';
 import {
   ApproveOrderParamDto,
   ApproveOrderResultDto,
@@ -27,6 +30,7 @@ export class OrdersController {
   constructor(
     private readonly orderApprovalService: OrderApprovalService,
     private readonly ordersService: OrdersService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /**
@@ -70,9 +74,12 @@ export class OrdersController {
    * POST /api/v1/orders
    */
   @Post()
-  async createOrder(@Body() dto: CreateOrderDto) {
-    const defaultUserId = 1;
-    return this.ordersService.createOrder(dto, defaultUserId);
+  async createOrder(
+    @Body() dto: CreateOrderDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.ordersService.createOrder(dto, userId);
   }
 
   /**
@@ -83,11 +90,12 @@ export class OrdersController {
   async createPxkFromOrder(
     @Param() params: ApproveOrderParamDto,
     @Body() body?: { code?: string },
+    @Headers('authorization') authHeader?: string,
   ) {
-    const defaultUserId = 1;
+    const userId = await resolveActorUserId(this.prisma, authHeader);
     return this.ordersService.createPxkFromOrder(
       params.orderId,
-      defaultUserId,
+      userId,
       body?.code,
     );
   }
@@ -156,12 +164,10 @@ export class OrdersController {
   @Post(':orderId/approve')
   async approveOrder(
     @Param() params: ApproveOrderParamDto,
+    @Headers('authorization') authHeader?: string,
   ): Promise<ApproveOrderResultDto> {
-    const defaultUserId = 1;
-    return this.orderApprovalService.approveOrder(
-      params.orderId,
-      defaultUserId,
-    );
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.orderApprovalService.approveOrder(params.orderId, userId);
   }
 
   /**
@@ -169,10 +175,13 @@ export class OrdersController {
    * POST /api/v1/orders/approve-bulk-green-yellow
    */
   @Post('approve-bulk-green-yellow')
-  async approveBulkGreenAndYellow(@Body() body: BulkApproveGreenYellowDto) {
-    const defaultUserId = 1;
+  async approveBulkGreenAndYellow(
+    @Body() body: BulkApproveGreenYellowDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
     return this.orderApprovalService.approveAllGreenAndYellowOrders(
-      defaultUserId,
+      userId,
       body.orderIds,
     );
   }
@@ -185,12 +194,9 @@ export class OrdersController {
   async deliverOrder(
     @Param() params: ApproveOrderParamDto,
     @Body() dto: DeliverOrderDto,
+    @Headers('authorization') authHeader?: string,
   ) {
-    const defaultUserId = 1;
-    return this.ordersService.deliverOrder(
-      params.orderId,
-      dto,
-      defaultUserId,
-    );
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.ordersService.deliverOrder(params.orderId, dto, userId);
   }
 }
