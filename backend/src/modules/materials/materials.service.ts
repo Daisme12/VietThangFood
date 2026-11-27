@@ -44,6 +44,7 @@ export class MaterialsService {
       unit: m.unit,
       unitPrice: m.unitPrice.toFixed(2),
       minStock: m.minStock.toFixed(3),
+      currentStock: m.currentStock.toFixed(3),
       note: m.note,
       supplierId: m.supplierId,
       supplierName: m.supplier?.name ?? null,
@@ -71,6 +72,7 @@ export class MaterialsService {
         unit: dto.unit.trim(),
         unitPrice: new Prisma.Decimal(dto.unitPrice ?? 0).toDecimalPlaces(2),
         minStock: new Prisma.Decimal(dto.minStock).toDecimalPlaces(3),
+        currentStock: new Prisma.Decimal(dto.currentStock ?? 0).toDecimalPlaces(3),
         note: dto.note?.trim() ?? null,
         supplierId: dto.supplierId ?? null,
         isHidden: false,
@@ -84,6 +86,7 @@ export class MaterialsService {
       ...created,
       unitPrice: created.unitPrice.toFixed(2),
       minStock: created.minStock.toFixed(3),
+      currentStock: created.currentStock.toFixed(3),
     };
   }
 
@@ -108,6 +111,9 @@ export class MaterialsService {
         ...(dto.minStock !== undefined
           ? { minStock: new Prisma.Decimal(dto.minStock).toDecimalPlaces(3) }
           : {}),
+        ...(dto.currentStock !== undefined
+          ? { currentStock: new Prisma.Decimal(dto.currentStock).toDecimalPlaces(3) }
+          : {}),
         ...(dto.note !== undefined ? { note: dto.note } : {}),
         ...(dto.supplierId !== undefined ? { supplierId: dto.supplierId } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
@@ -121,6 +127,19 @@ export class MaterialsService {
       ...updated,
       unitPrice: updated.unitPrice.toFixed(2),
       minStock: updated.minStock.toFixed(3),
+      currentStock: updated.currentStock.toFixed(3),
     };
+  }
+
+  /**
+   * Reset tồn kho của toàn bộ nguyên vật liệu về 0.
+   */
+  async resetAllStock() {
+    const result = await this.prisma.material.updateMany({
+      data: {
+        currentStock: new Prisma.Decimal(0).toDecimalPlaces(3),
+      },
+    });
+    return { updatedCount: result.count };
   }
 }

@@ -82,6 +82,7 @@ model Material {
   unit           String          @db.VarChar(30)
   unitPrice      Decimal         @default(0.00) @map("unit_price") @db.Decimal(15, 2)
   minStock       Decimal         @default(0.000) @map("min_stock") @db.Decimal(15, 3)
+  currentStock   Decimal         @default(0.000) @map("current_stock") @db.Decimal(15, 3)
   note           String?         @db.VarChar(255)
   isHidden       Boolean         @default(false) @map("is_hidden")
   supplier       Supplier?       @relation(fields: [supplierId], references: [id])

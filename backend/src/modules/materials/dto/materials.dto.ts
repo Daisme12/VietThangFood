@@ -42,6 +42,12 @@ export class CreateMaterialDto {
   @Type(() => Number)
   @IsNumber()
   @Min(0)
+  currentStock?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
   unitPrice?: number;
 
   @IsOptional()
@@ -78,6 +84,12 @@ export class UpdateMaterialDto {
   @IsNumber()
   @Min(0)
   minStock?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  currentStock?: number;
 
   @IsOptional()
   @IsString()

@@ -102,6 +102,7 @@ export interface MasterMaterial {
   unit: string;
   price: number;
   minStock: number;
+  currentStock: number;
   supplierId: string;
   note: string;
   active: boolean;
@@ -269,6 +270,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         unit: m.unit,
         price: Number(m.unitPrice ?? 0),
         minStock: Number(m.minStock ?? 0),
+        currentStock: Number(m.currentStock ?? 0),
         supplierId: m.supplierId ? String(m.supplierId) : '',
         note: m.note ?? '',
         active: !m.isHidden,
@@ -477,6 +479,7 @@ async function pushUpsertToBackend(
         unit: item.unit,
         unitPrice: Number(item.price ?? 0),
         minStock: Number(item.minStock ?? 0),
+        currentStock: Number(item.currentStock ?? 0),
         supplierId: item.supplierId ? Number(item.supplierId) || undefined : undefined,
         note: item.note,
         ...hiddenPatch,

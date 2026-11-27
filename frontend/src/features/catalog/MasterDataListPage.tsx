@@ -56,6 +56,13 @@ interface Props<T extends { id: string; active: boolean }> {
   onSave: (row: T) => void;
   onDelete: (row: T) => string | null; // trả về thông báo lỗi nếu không xóa được
   extraBadges?: string[];
+  extraHeaderActions?: React.ReactNode;
+  sortOptions?: Array<{
+    value: string;
+    label: string;
+    compare: (a: T, b: T) => number;
+  }>;
+  rowClassName?: (row: T) => string;
   onOpenForm?: (row: T | null) => void;
   renderExtraFormSection?: (
     form: Record<string, string>,
@@ -93,6 +100,7 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [filterVals, setFilterVals] = useState<string[]>(() => (p.filters ?? []).map(() => 'all'));
+  const [sortVal, setSortVal] = useState<string>('default');
   const [pageSize, setPageSize] = useState<50 | 100 | 200>(50);
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<T | null>(null);
@@ -123,7 +131,7 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    return p.rows.filter((r) => {
+    const list = p.rows.filter((r) => {
       if (statusFilter === 'active' && !r.active) return false;
       if (statusFilter === 'inactive' && r.active) return false;
       for (let i = 0; i < (p.filters ?? []).length; i++) {
@@ -131,10 +139,17 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
       }
       return !kw || p.searchText(r).toLowerCase().includes(kw);
     });
+    if (sortVal !== 'default' && p.sortOptions) {
+      const opt = p.sortOptions.find((s) => s.value === sortVal);
+      if (opt) {
+        return [...list].sort(opt.compare);
+      }
+    }
+    return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.rows, keyword, statusFilter, filterVals]);
+  }, [p.rows, keyword, statusFilter, filterVals, sortVal]);
 
-  useEffect(() => setPage(1), [keyword, statusFilter, filterVals, pageSize]);
+  useEffect(() => setPage(1), [keyword, statusFilter, filterVals, sortVal, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -656,6 +671,7 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {p.extraHeaderActions}
           {p.onImportMany && (
             <>
               <input
@@ -750,6 +766,32 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
               <MenuItem value="inactive">Ngừng sử dụng</MenuItem>
             </Select>
           </FormControl>
+          {p.sortOptions && p.sortOptions.length > 0 && (
+            <FormControl fullWidth size="small">
+              <Select
+                value={sortVal}
+                onChange={(e) => setSortVal(String(e.target.value))}
+                renderValue={(val) =>
+                  val === 'default' ? (
+                    <span className="text-slate-600 font-normal">Sắp xếp (Mặc định)</span>
+                  ) : (
+                    <span className="font-normal text-slate-800">
+                      {p.sortOptions?.find((s) => s.value === val)?.label ?? val}
+                    </span>
+                  )
+                }
+                sx={commonSelectSx}
+                MenuProps={commonMenuProps}
+              >
+                <MenuItem value="default">Sắp xếp (Mặc định)</MenuItem>
+                {p.sortOptions.map((s) => (
+                  <MenuItem key={s.value} value={s.value}>
+                    {s.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
         </div>
         <div className="relative">
           <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
@@ -798,7 +840,12 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {pageRows.map((row, idx) => (
-                  <tr key={row.id} className={`hover:bg-slate-50/80 transition ${row.active ? '' : 'opacity-60'}`}>
+                  <tr
+                    key={row.id}
+                    className={`transition ${
+                      p.rowClassName?.(row) || 'hover:bg-slate-50/80'
+                    } ${row.active ? '' : 'opacity-60'}`}
+                  >
                     <td className="px-3 py-3 text-center whitespace-nowrap">
                       <div className="inline-flex items-center justify-center gap-1">
                         <Tooltip title={`Sửa ${p.entityLabel}`}>

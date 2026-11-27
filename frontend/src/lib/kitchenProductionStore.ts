@@ -117,26 +117,33 @@ export function arrangeOrdersWithPXKUnderPGH<
 
   const isPXK = (o: T) => o.kind === 'pxk' || o.code.startsWith('PXK');
 
-  // Tập hợp tất cả các mã đơn có trong danh sách
-  const allCodes = new Set(orderList.map((o) => o.code));
+  // Tập hợp tất cả các mã PGH cha có trong danh sách
+  const pghCodes = new Set(
+    orderList.filter((o) => !isPXK(o)).map((o) => o.code),
+  );
 
   // Hàm xác định mã PGH cha của 1 PXK (nếu có trong danh sách)
   const findParentCode = (pxk: T): string | null => {
     // 1. Khớp chính xác parentCode
-    if (pxk.parentCode && allCodes.has(pxk.parentCode)) {
+    if (pxk.parentCode && pghCodes.has(pxk.parentCode)) {
       return pxk.parentCode;
     }
 
-    // 2. Chuyển PXK-xxx thành PGH-xxx (ví dụ: PXK-09617 -> PGH-09617, PXK-901-2 -> PGH-901)
+    // 2. PXK trùng mã trực tiếp với PGH cha (VD: cả PGH và PXK đều là 0001)
+    if (pghCodes.has(pxk.code)) {
+      return pxk.code;
+    }
+
+    // 3. Chuyển PXK-xxx thành PGH-xxx (ví dụ: PXK-09617 -> PGH-09617, PXK-901-2 -> PGH-901)
     const baseCode = pxk.code.replace(/^PXK/, 'PGH').replace(/-\d+$/, '');
-    if (allCodes.has(baseCode)) {
+    if (pghCodes.has(baseCode)) {
       return baseCode;
     }
 
-    // 3. Khớp theo phần số (ví dụ PXK-901 và PGH-901)
+    // 4. Khớp theo phần số (ví dụ PXK-901 và PGH-901)
     const numPart = pxk.code.replace(/^PXK-?/, '').split('-')[0];
     if (numPart) {
-      for (const code of allCodes) {
+      for (const code of pghCodes) {
         if ((code.startsWith('PGH-') || code.startsWith('PGH')) && code.endsWith(numPart)) {
           return code;
         }
@@ -152,7 +159,7 @@ export function arrangeOrdersWithPXKUnderPGH<
   for (const o of orderList) {
     if (isPXK(o)) {
       const parentCode = findParentCode(o);
-      if (parentCode && parentCode !== o.code) {
+      if (parentCode) {
         if (!childrenMap.has(parentCode)) {
           childrenMap.set(parentCode, []);
         }
@@ -170,7 +177,7 @@ export function arrangeOrdersWithPXKUnderPGH<
       continue;
     }
     result.push(o);
-    const children = childrenMap.get(o.code);
+    const children = !isPXK(o) ? childrenMap.get(o.code) : undefined;
     if (children && children.length > 0) {
       // ĐỒNG BỘ 100% NGÀY CỦA PHIẾU XUẤT KHO THEO PHIẾU GIAO HÀNG (PGH) CHA
       const parentDate = (o as any).dateStr || (o as any).orderDate;

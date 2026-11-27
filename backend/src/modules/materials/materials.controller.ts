@@ -36,5 +36,10 @@ export class MaterialsController {
   ) {
     return this.materialsService.updateMaterial(id, dto);
   }
+
+  @Post('reset-stock')
+  async resetAllStock() {
+    return this.materialsService.resetAllStock();
+  }
 }
 
