@@ -86,6 +86,11 @@ export class CreateProductDto {
   @IsNumber()
   @Min(0)
   productionQuota?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  currentStock?: number;
 }
 
 export class UpdateProductDto {
@@ -149,6 +154,11 @@ export class UpdateProductDto {
   @IsNumber()
   @Min(0)
   productionQuota?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  currentStock?: number;
 
   @IsOptional()
   @IsBoolean()

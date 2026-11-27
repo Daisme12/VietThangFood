@@ -49,9 +49,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return (process.env.TELEGRAM_CHAT_ID ?? '').trim();
   }
 
+  private get isPollingEnabled(): boolean {
+    const raw = (process.env.TELEGRAM_POLLING_ENABLED ?? '').trim().toLowerCase();
+    if (raw === 'true' || raw === '1') return true;
+    if (raw === 'false' || raw === '0') return false;
+    return (process.env.NODE_ENV ?? '').trim().toLowerCase() === 'production';
+  }
+
   onModuleInit(): void {
     if (!this.botToken) {
       this.logger.log('Chưa cấu hình TELEGRAM_BOT_TOKEN — bỏ qua khởi chạy Telegram Bot.');
+      return;
+    }
+    if (!this.isPollingEnabled) {
+      this.logger.log(
+        'Đã tắt Telegram getUpdates polling ở môi trường dev để tránh xung đột với VPS (đặt TELEGRAM_POLLING_ENABLED=true nếu muốn bật).',
+      );
       return;
     }
     this.pollingActive = true;
@@ -584,7 +597,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     const totalQty = productionItems.reduce((s, p) => s + p.qty, 0);
     const lines: string[] = [
-      `. <b>TỔNG LƯỢNG SẢN XUẤT ${target.label} (${target.displayDate})</b>`,
+      `<b>TỔNG LƯỢNG SẢN XUẤT ${target.label} (${target.displayDate})</b>`,
       `• Tổng số món: <b>${productionItems.length} món</b>`,
       `• Tổng số lượng đơn cần giao: <b>${totalQty.toLocaleString('vi-VN')} SP</b>`,
       '',
@@ -857,27 +870,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   async buildInventoryAlertReport(): Promise<string> {
     const materials = await this.prisma.material.findMany({
       where: { isHidden: false },
-      include: {
-        stockMovements: {
-          select: { movementType: true, qty: true },
-        },
-      },
       orderBy: { name: 'asc' },
     });
 
-    const IN_TYPES = new Set(['import', 'production_in', 'adjustment']);
     const lowStock: Array<{ name: string; unit: string; stock: number; minStock: number }> = [];
 
     for (const m of materials) {
-      let stock = 0;
-      for (const mv of m.stockMovements) {
-        const q = Number(mv.qty ?? 0);
-        if (IN_TYPES.has(mv.movementType)) stock += q;
-        else stock -= q;
-      }
+      const stock = Number(Number(m.currentStock ?? 0).toFixed(2));
       const minStock = Number(m.minStock ?? 0);
       if (minStock > 0 && stock <= minStock) {
-        lowStock.push({ name: m.name, unit: m.unit, stock: Number(stock.toFixed(2)), minStock });
+        lowStock.push({ name: m.name, unit: m.unit, stock, minStock });
       }
     }
 

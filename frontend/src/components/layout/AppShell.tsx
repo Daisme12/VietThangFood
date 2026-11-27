@@ -23,7 +23,6 @@ import {
   FileExcelOutlined,
   InboxOutlined,
   AuditOutlined,
-  DeleteOutlined,
   BarChartOutlined,
   SearchOutlined,
   CalendarOutlined,
@@ -105,8 +104,8 @@ const MENU_DATA: MainMenuItem[] = [
     icon: <InboxOutlined />,
     items: [
       { label: 'NHẬP HÀNG', to: '/inventory/purchases', icon: <ShoppingOutlined /> },
-      { label: 'KIỂM KÊ CUỐI NGÀY', to: '/inventory/stocktake', icon: <AuditOutlined /> },
-      { label: 'HỦY / HAO HỤT', to: '/inventory/waste-loss', icon: <DeleteOutlined /> },
+      { label: 'PHIẾU SẢN XUẤT', to: '/inventory/production-receipts', icon: <FireOutlined /> },
+      { label: 'SẢN XUẤT & KIỂM KÊ', to: '/inventory/stocktake', icon: <AuditOutlined /> },
       { label: 'BÁO CÁO TỒN KHO', to: '/inventory/report', icon: <BarChartOutlined /> },
       { label: 'TỒN KHO TỨC THỜI', to: '/inventory/overview', icon: <SearchOutlined /> },
     ],

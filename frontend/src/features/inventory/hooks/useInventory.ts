@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { inventoryApi } from '../services/inventory.api';
+import { MASTER_KEYS, refreshMasterList } from '../../../lib/masterDataStore';
 import {
   CreatePurchaseReceiptPayload,
   InventoryReportFilterParams,
@@ -54,9 +55,12 @@ export function useCreatePurchaseReceiptMutation() {
     mutationFn: (payload: CreatePurchaseReceiptPayload) =>
       inventoryApi.createPurchaseReceipt(payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: INVENTORY_QUERY_KEYS.all,
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: INVENTORY_QUERY_KEYS.all,
+        }),
+        refreshMasterList(MASTER_KEYS.materials),
+      ]);
     },
   });
 }
@@ -73,9 +77,12 @@ export function useUpdatePurchaseReceiptMutation() {
       payload: CreatePurchaseReceiptPayload;
     }) => inventoryApi.updatePurchaseReceipt(receiptCode, payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: INVENTORY_QUERY_KEYS.all,
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: INVENTORY_QUERY_KEYS.all,
+        }),
+        refreshMasterList(MASTER_KEYS.materials),
+      ]);
     },
   });
 }
@@ -87,9 +94,12 @@ export function useDeletePurchaseReceiptMutation() {
     mutationFn: (receiptCode: string) =>
       inventoryApi.deletePurchaseReceipt(receiptCode),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: INVENTORY_QUERY_KEYS.all,
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: INVENTORY_QUERY_KEYS.all,
+        }),
+        refreshMasterList(MASTER_KEYS.materials),
+      ]);
     },
   });
 }
@@ -150,9 +160,13 @@ export function useRecordWasteLossMutation() {
     mutationFn: (payload: RecordWasteLossPayload) =>
       inventoryApi.recordWasteLoss(payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: INVENTORY_QUERY_KEYS.all,
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: INVENTORY_QUERY_KEYS.all,
+        }),
+        refreshMasterList(MASTER_KEYS.products),
+        refreshMasterList(MASTER_KEYS.materials),
+      ]);
     },
   });
 }

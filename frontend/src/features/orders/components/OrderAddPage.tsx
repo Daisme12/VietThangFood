@@ -233,7 +233,7 @@ export const OrderAddPage: React.FC = () => {
         sku: p.code,
         category: catMap.get(p.categoryId) || 'Sản phẩm',
         unit: p.unit || 'Chai',
-        stock: Number(p.safetyStock || 0),
+        stock: Number(p.currentStock ?? 0),
         price: Number(p.price || 0),
         vatRate: Number(p.vatRate ?? 0),
       }));

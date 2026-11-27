@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   OrderStatus,
@@ -11,6 +12,7 @@ import {
   StockMovementType,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { InventoryService } from '../inventory/inventory.service';
 import {
   CancelOrderDto,
   CreateOrderDto,
@@ -24,7 +26,10 @@ const HUNDRED_DEC = new Prisma.Decimal(100);
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly inventoryService?: InventoryService,
+  ) {}
 
   /**
    * Trang 2: Danh sách đơn hàng toàn hệ thống với bộ lọc nâng cao.
@@ -264,6 +269,15 @@ export class OrdersService {
           makeUpOrderId: i.makeUpOrderId?.toString() ?? null,
         })),
       };
+    }).then(async (res) => {
+      // Chỉ tự động tạo / cập nhật Phiếu Sản Xuất khi là PXK
+      if (res.kind === 'pxk') {
+        await this.inventoryService?.syncAutoProductionReceiptForDate(
+          new Date(res.orderDate),
+          userId,
+        );
+      }
+      return res;
     });
   }
 
@@ -325,6 +339,20 @@ export class OrdersService {
         include: { items: true },
       });
 
+      // Tự động trừ tồn kho thành phẩm theo số lượng PXK thực xuất
+      for (const it of created.items) {
+        const netQty = Prisma.Decimal.max(
+          ZERO_DEC,
+          it.qtyOrdered.sub(it.qtyReturned),
+        );
+        if (netQty.gt(ZERO_DEC)) {
+          await tx.product.update({
+            where: { id: it.productId },
+            data: { currentStock: { decrement: netQty } },
+          });
+        }
+      }
+
       return {
         ...created,
         id: created.id.toString(),
@@ -336,6 +364,15 @@ export class OrdersService {
           makeUpOrderId: i.makeUpOrderId?.toString() ?? null,
         })),
       };
+    }).then(async (res) => {
+      // Chỉ tự động tạo / cập nhật Phiếu Sản Xuất khi là PXK
+      if (res.kind === 'pxk') {
+        await this.inventoryService?.syncAutoProductionReceiptForDate(
+          new Date(res.orderDate),
+          userId,
+        );
+      }
+      return res;
     });
   }
 
@@ -378,6 +415,22 @@ export class OrdersService {
         const existingPriceMap = new Map(
           existingItems.map((ei) => [ei.productId, ei.unitPrice]),
         );
+
+        // Nếu đang sửa PXK -> hoàn trả tồn thành phẩm của các dòng cũ trước khi trừ dòng mới
+        if (order.kind === 'pxk') {
+          for (const ei of existingItems) {
+            const oldNetQty = Prisma.Decimal.max(
+              ZERO_DEC,
+              ei.qtyOrdered.sub(ei.qtyReturned),
+            );
+            if (oldNetQty.gt(ZERO_DEC)) {
+              await tx.product.update({
+                where: { id: ei.productId },
+                data: { currentStock: { increment: oldNetQty } },
+              });
+            }
+          }
+        }
 
         await tx.orderItem.deleteMany({
           where: { orderId: orderBigIntId },
@@ -428,6 +481,14 @@ export class OrdersService {
               note: item.note ?? null,
             },
           });
+
+          // Nếu đang sửa PXK -> trừ tồn thành phẩm theo số lượng mới
+          if (order.kind === 'pxk' && netQty.gt(ZERO_DEC)) {
+            await tx.product.update({
+              where: { id: product.id },
+              data: { currentStock: { decrement: netQty } },
+            });
+          }
         }
 
         totalBeforeVat = totalBeforeVat.toDecimalPlaces(
@@ -482,6 +543,33 @@ export class OrdersService {
         status: updated.status,
         totalAmount: updated.totalAmount.toFixed(2),
         message: `Đã cập nhật đơn hàng ${updated.code}.`,
+        _syncPxkKind: updated.kind,
+        _syncOldDate: order.orderDate,
+        _syncNewDate: updated.orderDate,
+        _syncUserId: updated.createdBy,
+      };
+    }).then(async (res) => {
+      if (res._syncPxkKind === 'pxk') {
+        await this.inventoryService?.syncAutoProductionReceiptForDate(
+          res._syncNewDate,
+          res._syncUserId,
+        );
+        if (
+          res._syncOldDate.toISOString().slice(0, 10) !==
+          res._syncNewDate.toISOString().slice(0, 10)
+        ) {
+          await this.inventoryService?.syncAutoProductionReceiptForDate(
+            res._syncOldDate,
+            res._syncUserId,
+          );
+        }
+      }
+      return {
+        orderId: res.orderId,
+        code: res.code,
+        status: res.status,
+        totalAmount: res.totalAmount,
+        message: res.message,
       };
     });
   }
@@ -630,23 +718,61 @@ export class OrdersService {
    */
   async setOrderHidden(orderId: number, isHidden = true) {
     const orderBigIntId = BigInt(orderId);
-    const existing = await this.prisma.order.findUnique({
-      where: { id: orderBigIntId },
-    });
-    if (!existing) {
-      throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findUnique({
+        where: { id: orderBigIntId },
+        include: { items: true },
+      });
+      if (!existing) {
+        throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
+      }
 
-    const updated = await this.prisma.order.update({
-      where: { id: orderBigIntId },
-      data: { isHidden },
-    });
+      const updated = await tx.order.update({
+        where: { id: orderBigIntId },
+        data: { isHidden },
+      });
 
-    return {
-      orderId: updated.id.toString(),
-      orderCode: updated.code,
-      isHidden: updated.isHidden,
-    };
+      // Nếu ẩn/khôi phục PXK -> hoàn trả hoặc trừ lại tồn thành phẩm tương ứng
+      if (existing.kind === 'pxk' && existing.isHidden !== isHidden) {
+        for (const it of existing.items) {
+          const netQty = Prisma.Decimal.max(
+            ZERO_DEC,
+            it.qtyOrdered.sub(it.qtyReturned),
+          );
+          if (netQty.gt(ZERO_DEC)) {
+            await tx.product.update({
+              where: { id: it.productId },
+              data: {
+                currentStock: isHidden
+                  ? { increment: netQty }
+                  : { decrement: netQty },
+              },
+            });
+          }
+        }
+      }
+
+      return {
+        orderId: updated.id.toString(),
+        orderCode: updated.code,
+        isHidden: updated.isHidden,
+        _syncPxkKind: existing.kind,
+        _syncDate: existing.orderDate,
+        _syncUserId: existing.createdBy,
+      };
+    }).then(async (res) => {
+      if (res._syncPxkKind === 'pxk') {
+        await this.inventoryService?.syncAutoProductionReceiptForDate(
+          res._syncDate,
+          res._syncUserId,
+        );
+      }
+      return {
+        orderId: res.orderId,
+        orderCode: res.orderCode,
+        isHidden: res.isHidden,
+      };
+    });
   }
 
   /**

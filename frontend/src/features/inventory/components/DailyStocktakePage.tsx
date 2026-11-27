@@ -8,6 +8,10 @@ import {
   ThunderboltOutlined,
   FireOutlined,
   CheckOutlined,
+  DeleteOutlined,
+  PlusOutlined,
+  DownOutlined,
+  RightOutlined,
 } from '@ant-design/icons';
 import { format } from 'date-fns';
 import {
@@ -19,8 +23,20 @@ import {
   InventoryTargetType,
   StocktakeSheetRow,
 } from '../types/inventory.types';
-import { formatQuantity, getSystemToday } from '../../../lib/formatters';
+import { formatQuantity, getSystemToday, parseOrderDate } from '../../../lib/formatters';
+import {
+  DateRangePicker,
+  DateRangePickerValue,
+} from '../../../components/ui/DateRangePicker';
+import { getKitchenProductionList } from '../../../lib/kitchenProductionStore';
+import { httpRequest } from '../../../lib/httpClient';
 import { showNotify } from '../../../lib/notify';
+import {
+  MASTER_KEYS,
+  MasterMaterial,
+  MasterProduct,
+  refreshMasterList,
+} from '../../../lib/masterDataStore';
 import { commonSelectSx, commonMenuProps } from './inventoryUiShared';
 
 export const DailyStocktakePage: React.FC = () => {
@@ -46,17 +62,69 @@ export const DailyStocktakePage: React.FC = () => {
   // Map lưu số lượng sản xuất hôm nay theo productId:
   const [productionQuantities, setProductionQuantities] = useState<Record<number, string>>({});
   const [productionNotes, setProductionNotes] = useState<Record<number, string>>({});
+  // Danh sách ID thành phẩm đã xóa khỏi bảng nhập cuối ngày / đã thêm thủ công
+  const [removedProductIds, setRemovedProductIds] = useState<number[]>([]);
+  const [addedProductIds, setAddedProductIds] = useState<number[]>([]);
+  const [selectedAddProductId, setSelectedAddProductId] = useState<string>('');
+
+  // Danh sách Phiếu Sản Xuất đã tạo trong ngày đang chọn (hiển thị ngay phía dưới bảng nhập)
+  interface DayProductionReceipt {
+    id: string;
+    receiptCode: string;
+    productionDate: string;
+    note: string | null;
+    createdByName: string;
+    totalQty: string;
+    lines: Array<{
+      id: string;
+      productId: number;
+      productCode: string;
+      productName: string;
+      unit: string;
+      qty: string;
+      note: string | null;
+    }>;
+    materialDeductions: Array<{
+      materialId: number;
+      materialCode: string;
+      materialName: string;
+      unit: string;
+      qty: string;
+    }>;
+  }
+  const [dayReceipts, setDayReceipts] = useState<DayProductionReceipt[]>([]);
+  const [expandedDayReceipts, setExpandedDayReceipts] = useState<Record<string, boolean>>({});
+
+  const loadDayReceipts = useCallback(async (targetDate: string) => {
+    try {
+      const data = await httpRequest<DayProductionReceipt[]>(
+        `/inventory/production-receipts?fromDate=${encodeURIComponent(targetDate)}&toDate=${encodeURIComponent(targetDate)}`,
+      );
+      setDayReceipts(Array.isArray(data) ? data : []);
+    } catch {
+      setDayReceipts([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDayReceipts(productionDate);
+    setRemovedProductIds([]);
+    setAddedProductIds([]);
+  }, [productionDate, loadDayReceipts]);
 
   // Phân trang 50 / 100 / 200
   const [pageSize, setPageSize] = useState<50 | 100 | 200>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
+
+  const activeSheetDate =
+    activeMode === 'daily_production' ? productionDate : stocktakeDate;
 
   const {
     data: sheetData,
     isLoading,
     isError,
     error,
-  } = useDailyStocktakeSheet(stocktakeDate);
+  } = useDailyStocktakeSheet(activeSheetDate);
 
   const submitStocktakeMutation = useSubmitDailyStocktakeMutation();
   const submitProductionMutation = useSubmitDailyProductionMutation();
@@ -92,19 +160,92 @@ export const DailyStocktakePage: React.FC = () => {
     );
   }, [sheetData, stocktakeCategoryTab, stocktakeSearchKeyword]);
 
-  // Danh sách dòng cho NHẬP TỔNG SẢN XUẤT CUỐI NGÀY (chỉ gồm Thành phẩm)
+  // Danh sách dòng cho NHẬP TỔNG SẢN XUẤT CUỐI NGÀY:
+  // Mặc định chỉ lấy các sản phẩm có trong Đơn bếp hôm nay (hoặc đã có PXK / đã SX hôm nay) + các sản phẩm người dùng bấm "+ Thêm sản phẩm", trừ các dòng đã bấm Xóa
+  const kitchenTodaySkuSet = useMemo(() => {
+    const d = parseOrderDate(productionDate) || getSystemToday();
+    const list = getKitchenProductionList({
+      from: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0),
+      to: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59),
+    });
+    return new Set(list.map((it) => (it.sku || '').trim().toLowerCase()));
+  }, [productionDate]);
+
   const displayedProductionRows = useMemo<StocktakeSheetRow[]>(() => {
     if (!sheetData) return [];
-    const products = sheetData.products;
+    const removedSet = new Set(removedProductIds);
+    const addedSet = new Set(addedProductIds);
+
+    const base = sheetData.products.filter((p) => {
+      if (removedSet.has(p.targetId)) return false;
+      const inKitchen = kitchenTodaySkuSet.has((p.code || '').trim().toLowerCase());
+      const hasPxk = (Number(p.todayPxkQty) || 0) > 0;
+      const hasProd = (Number(p.todayProducedQty) || 0) > 0;
+      const hasInput = (Number(productionQuantities[p.targetId]) || 0) > 0;
+      return inKitchen || hasPxk || hasProd || addedSet.has(p.targetId) || hasInput;
+    });
+
     const kw = productionSearchKeyword.trim().toLowerCase();
-    if (!kw) return products;
-    return products.filter(
+    if (!kw) return base;
+    return base.filter(
       (r) =>
         r.name.toLowerCase().includes(kw) ||
         r.code.toLowerCase().includes(kw) ||
         (r.categoryOrSupplierName || '').toLowerCase().includes(kw),
     );
-  }, [sheetData, productionSearchKeyword]);
+  }, [
+    sheetData,
+    removedProductIds,
+    addedProductIds,
+    kitchenTodaySkuSet,
+    productionQuantities,
+    productionSearchKeyword,
+  ]);
+
+  // Các sản phẩm chưa có trong bảng nhập cuối ngày (dùng cho nút "+ Thêm sản phẩm")
+  const addableProducts = useMemo(() => {
+    if (!sheetData) return [];
+    const activeIds = new Set(displayedProductionRows.map((r) => r.targetId));
+    return sheetData.products.filter((p) => !activeIds.has(p.targetId));
+  }, [sheetData, displayedProductionRows]);
+
+  const handleAddProductRow = () => {
+    const idNum = Number(selectedAddProductId);
+    if (!idNum) return;
+    setRemovedProductIds((prev) => prev.filter((id) => id !== idNum));
+    setAddedProductIds((prev) => (prev.includes(idNum) ? prev : [...prev, idNum]));
+    setSelectedAddProductId('');
+  };
+
+  const handleRemoveProductRow = (productId: number) => {
+    setRemovedProductIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
+    setAddedProductIds((prev) => prev.filter((id) => id !== productId));
+    setProductionQuantities((prev) => {
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+  };
+
+  const handleDeleteDayReceipt = async (receiptCode: string) => {
+    if (!window.confirm(`Bạn có chắc muốn xóa Phiếu sản xuất ${receiptCode} và hoàn trả tồn kho?`)) {
+      return;
+    }
+    try {
+      await httpRequest(
+        `/inventory/production-receipts?code=${encodeURIComponent(receiptCode)}`,
+        { method: 'DELETE' },
+      );
+      await Promise.all([
+        loadDayReceipts(productionDate),
+        refreshMasterList<MasterProduct>(MASTER_KEYS.products),
+        refreshMasterList<MasterMaterial>(MASTER_KEYS.materials),
+      ]);
+      showNotify('success', `Đã xóa Phiếu sản xuất ${receiptCode}!`);
+    } catch (err: any) {
+      showNotify('error', err?.message || `Không thể xóa phiếu ${receiptCode}.`);
+    }
+  };
 
   // Thống kê tổng sản xuất hôm nay
   const productionSummary = useMemo(() => {
@@ -276,6 +417,12 @@ export const DailyStocktakePage: React.FC = () => {
         items: itemsPayload,
       });
 
+      await Promise.all([
+        loadDayReceipts(productionDate),
+        refreshMasterList<MasterProduct>(MASTER_KEYS.products),
+        refreshMasterList<MasterMaterial>(MASTER_KEYS.materials),
+      ]);
+
       showNotify(
         'success',
         result.message ||
@@ -337,10 +484,16 @@ export const DailyStocktakePage: React.FC = () => {
         items: itemsPayload,
       });
 
+      await Promise.all([
+        loadDayReceipts(productionDate),
+        refreshMasterList<MasterProduct>(MASTER_KEYS.products),
+        refreshMasterList<MasterMaterial>(MASTER_KEYS.materials),
+      ]);
+
       showNotify(
         'success',
         res.message ||
-          `Đã lưu sản xuất (+${productionSummary.totalProducedQty} SP vào kho)`,
+          `Đã tạo Phiếu sản xuất (+${productionSummary.totalProducedQty} SP vào kho, tự động trừ nguyên liệu)`,
       );
 
       // Reset các ô nhập sau khi lưu thành công
@@ -477,17 +630,18 @@ export const DailyStocktakePage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
               {/* Chọn ngày sản xuất */}
               <div className="w-full">
-                <div className="flex items-center h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-xs">
-                  <span className="text-slate-500 font-semibold mr-2 whitespace-nowrap">
-                    Ngày sản xuất:
-                  </span>
-                  <input
-                    type="date"
-                    value={productionDate}
-                    onChange={(e) => setProductionDate(e.target.value)}
-                    className="w-full bg-transparent text-slate-800 font-semibold focus:outline-none text-[13.5px]"
-                  />
-                </div>
+                <DateRangePicker
+                  value={(() => {
+                    const d = parseOrderDate(productionDate) || getSystemToday();
+                    return { from: d, to: d };
+                  })()}
+                  onChange={(val: DateRangePickerValue) => {
+                    if (val.from) {
+                      setProductionDate(format(val.from, 'yyyy-MM-dd'));
+                    }
+                  }}
+                  className="w-full"
+                />
               </div>
 
               {/* Ghi chú ca sản xuất */}
@@ -502,25 +656,75 @@ export const DailyStocktakePage: React.FC = () => {
               </div>
             </div>
 
-            {/* Tìm kiếm thành phẩm */}
-            <div className="relative">
-              <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
-              <input
-                type="text"
-                value={productionSearchKeyword}
-                onChange={(e) => setProductionSearchKeyword(e.target.value)}
-                placeholder="Tìm nhanh mã hoặc tên thành phẩm cần nhập sản xuất..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-9 pr-4 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none transition"
-              />
-              {productionSearchKeyword && (
+            {/* Tìm kiếm + Nút thêm sản phẩm đã tạo vào bảng cuối ngày */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <div className="relative">
+                <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+                <input
+                  type="text"
+                  value={productionSearchKeyword}
+                  onChange={(e) => setProductionSearchKeyword(e.target.value)}
+                  placeholder="Tìm nhanh mã hoặc tên thành phẩm trong bảng..."
+                  className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50/60 pl-9 pr-4 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none transition"
+                />
+                {productionSearchKeyword && (
+                  <button
+                    type="button"
+                    onClick={() => setProductionSearchKeyword('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <FormControl fullWidth size="small">
+                  <Select
+                    displayEmpty
+                    value={selectedAddProductId}
+                    onChange={(e) => setSelectedAddProductId(String(e.target.value))}
+                    sx={commonSelectSx}
+                    MenuProps={commonMenuProps}
+                    renderValue={(val) => {
+                      if (!val) {
+                        return (
+                          <span className="text-slate-500 font-normal">
+                            + Chọn sản phẩm đã tạo để thêm vào bảng...
+                          </span>
+                        );
+                      }
+                      const f = addableProducts.find((p) => String(p.targetId) === val);
+                      return (
+                        <span className="font-semibold text-slate-800">
+                          {f ? `${f.code} — ${f.name}` : val}
+                        </span>
+                      );
+                    }}
+                  >
+                    <MenuItem value="">
+                      <span className="text-slate-400">-- Chọn sản phẩm --</span>
+                    </MenuItem>
+                    {addableProducts.map((p) => (
+                      <MenuItem key={p.targetId} value={String(p.targetId)}>
+                        <span className="font-semibold text-slate-800">{p.name}</span>
+                        <span className="ml-1.5 text-xs text-slate-400">
+                          ({p.code} • {p.unit})
+                        </span>
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
                 <button
                   type="button"
-                  onClick={() => setProductionSearchKeyword('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+                  disabled={!selectedAddProductId}
+                  onClick={handleAddProductRow}
+                  className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs"
                 >
-                  ✕
+                  <PlusOutlined />
+                  <span>Thêm</span>
                 </button>
-              )}
+              </div>
             </div>
           </div>
 
@@ -546,22 +750,28 @@ export const DailyStocktakePage: React.FC = () => {
                   <thead className="bg-[#0f172a] text-white font-bold uppercase tracking-wider">
                     <tr>
                       <th className="px-4 py-3.5 w-12 text-center">STT</th>
-                      <th className="px-4 py-3.5 w-32">Mã TP</th>
-                      <th className="px-4 py-3.5 min-w-[200px]">Tên thành phẩm</th>
-                      <th className="px-4 py-3.5 text-center w-20">ĐVT</th>
-                      <th className="px-4 py-3.5 text-right w-32">Tồn hiện tại</th>
-                      <th className="px-4 py-3.5 text-right w-44">
-                        Sản xuất hôm nay (Nhập số lượng) *
+                      <th className="px-4 py-3.5 w-28">Mã TP</th>
+                      <th className="px-4 py-3.5 min-w-[180px]">Tên thành phẩm</th>
+                      <th className="px-3 py-3.5 text-center w-16">ĐVT</th>
+                      <th className="px-3 py-3.5 text-right w-28">Đã SX hôm nay</th>
+                      <th className="px-3 py-3.5 text-right w-28">PXK hôm nay</th>
+                      <th className="px-3 py-3.5 text-right w-32 text-emerald-300">Tồn tức thời</th>
+                      <th className="px-3 py-3.5 text-right w-28">Tồn kho</th>
+                      <th className="px-4 py-3.5 text-right w-40">
+                        Nhập SX thêm *
                       </th>
-                      <th className="px-4 py-3.5 text-right w-36">Tồn sau sản xuất</th>
-                      <th className="px-4 py-3.5 min-w-[180px]">Ghi chú mẻ nấu / ca</th>
+                      <th className="px-4 py-3.5 min-w-[160px]">Ghi chú mẻ nấu / ca</th>
+                      <th className="px-3 py-3.5 w-16 text-center">Xóa</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {paginatedRows.map((row, idx) => {
                       const currentStock = Number(row.systemStock) || 0;
+                      const todayProd = Number(row.todayProducedQty) || 0;
+                      const todayPxk = Number(row.todayPxkQty) || 0;
                       const enteredQtyStr = productionQuantities[row.targetId] ?? '';
                       const enteredQty = Number(enteredQtyStr) || 0;
+                      const instantStock = todayProd + enteredQty - todayPxk;
                       const projectedStock = currentStock + enteredQty;
                       const isEntered = enteredQty > 0;
 
@@ -586,11 +796,33 @@ export const DailyStocktakePage: React.FC = () => {
                               {row.categoryOrSupplierName}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-center font-bold text-slate-600">
+                          <td className="px-3 py-3 text-center font-bold text-slate-600">
                             {row.unit}
                           </td>
-                          <td className="px-4 py-3 text-right font-semibold text-slate-600">
-                            {formatQuantity(row.systemStock)}
+                          <td className="px-3 py-3 text-right font-semibold text-blue-700">
+                            {formatQuantity(todayProd)}
+                          </td>
+                          <td className="px-3 py-3 text-right font-semibold text-amber-700">
+                            {formatQuantity(todayPxk)}
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <span
+                              className={`font-black text-sm ${
+                                instantStock < 0 ? 'text-rose-600' : 'text-emerald-700'
+                              }`}
+                            >
+                              {formatQuantity(instantStock)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <span className="font-bold text-slate-700">
+                              {formatQuantity(projectedStock)}
+                            </span>
+                            {isEntered && (
+                              <div className="text-[10px] text-emerald-600 font-bold">
+                                (+{formatQuantity(enteredQty)})
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-right">
                             <input
@@ -602,26 +834,12 @@ export const DailyStocktakePage: React.FC = () => {
                               onChange={(e) =>
                                 handleProductionQtyChange(row.targetId, e.target.value)
                               }
-                              className={`w-36 rounded-xl border px-3 py-1.5 text-right text-xs font-black focus:outline-none transition shadow-2xs ${
+                              className={`w-32 rounded-xl border px-3 py-1.5 text-right text-xs font-black focus:outline-none transition shadow-2xs ${
                                 isEntered
                                   ? 'border-blue-500 bg-white text-blue-800 ring-2 ring-blue-100'
                                   : 'border-slate-300 bg-white text-slate-900 focus:border-blue-500 focus:bg-white'
                               }`}
                             />
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <span
-                              className={`font-black text-sm ${
-                                isEntered ? 'text-emerald-700' : 'text-slate-800'
-                              }`}
-                            >
-                              {formatQuantity(projectedStock)} {row.unit}
-                            </span>
-                            {isEntered && (
-                              <div className="text-[10px] text-emerald-600 font-bold">
-                                (+{formatQuantity(enteredQty)})
-                              </div>
-                            )}
                           </td>
                           <td className="px-4 py-3">
                             <input
@@ -634,7 +852,118 @@ export const DailyStocktakePage: React.FC = () => {
                               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none transition shadow-2xs"
                             />
                           </td>
+                          <td className="px-3 py-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveProductRow(row.targetId)}
+                              title="Xóa dòng này khỏi bảng nhập sản xuất"
+                              className="h-8 w-8 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition cursor-pointer"
+                            >
+                              <DeleteOutlined />
+                            </button>
+                          </td>
                         </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* DANH SÁCH PHIẾU SẢN XUẤT ĐÃ TẠO TRONG NGÀY Ở PHÍA DƯỚI */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+            <div className="bg-slate-900 text-white px-5 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider">
+                <FireOutlined className="text-amber-400" />
+                <span>
+                  Danh sách Phiếu Sản Xuất ngày {productionDate.split('-').reverse().join('/')} ({dayReceipts.length} phiếu)
+                </span>
+              </div>
+            </div>
+            {dayReceipts.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                Chưa có phiếu sản xuất nào trong ngày {productionDate.split('-').reverse().join('/')}.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[11px]">
+                    <tr>
+                      <th className="px-3 py-2.5 w-8"></th>
+                      <th className="px-4 py-2.5 w-36">Mã phiếu</th>
+                      <th className="px-4 py-2.5">Thành phẩm</th>
+                      <th className="px-4 py-2.5 w-28 text-right">Tổng SL</th>
+                      <th className="px-3 py-2.5 w-16 text-center">Xóa</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {dayReceipts.map((r) => {
+                      const isOpen = !!expandedDayReceipts[r.receiptCode];
+                      return (
+                        <React.Fragment key={r.receiptCode}>
+                          <tr
+                            onClick={() =>
+                              setExpandedDayReceipts((prev) => ({
+                                ...prev,
+                                [r.receiptCode]: !prev[r.receiptCode],
+                              }))
+                            }
+                            className="hover:bg-slate-50 cursor-pointer"
+                          >
+                            <td className="px-3 py-2.5 text-center text-slate-400">
+                              {isOpen ? <DownOutlined /> : <RightOutlined />}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono font-extrabold text-blue-700">
+                              {r.receiptCode.replace(/^PSX-PXK-/, 'PSX-')}
+                            </td>
+                            <td className="px-4 py-2.5 font-semibold text-slate-800">
+                              {r.lines
+                                .map((l) => `${l.productName} (${formatQuantity(l.qty)} ${l.unit})`)
+                                .join(' • ')}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-black text-emerald-700">
+                              {formatQuantity(r.totalQty)} SP
+                            </td>
+                            <td
+                              className="px-3 py-2.5 text-center"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteDayReceipt(r.receiptCode)}
+                                className="h-7 w-7 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                              >
+                                <DeleteOutlined />
+                              </button>
+                            </td>
+                          </tr>
+                          {isOpen && (
+                            <tr className="bg-slate-50/80">
+                              <td colSpan={5} className="px-6 py-3 text-[11px] text-slate-600">
+                                <div className="font-bold text-slate-800 mb-1">
+                                  Nguyên vật liệu đã trừ ({r.materialDeductions.length} NL):
+                                </div>
+                                {r.materialDeductions.length === 0 ? (
+                                  <span className="italic text-slate-400">
+                                    Chưa có công thức BOM cho các món trong phiếu.
+                                  </span>
+                                ) : (
+                                  <div className="flex flex-wrap gap-2">
+                                    {r.materialDeductions.map((m) => (
+                                      <span
+                                        key={m.materialId}
+                                        className="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-semibold"
+                                      >
+                                        {m.materialName}: −{formatQuantity(m.qty)} {m.unit}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
                       );
                     })}
                   </tbody>
@@ -734,22 +1063,82 @@ export const DailyStocktakePage: React.FC = () => {
             </div>
           </div>
 
+          {/* BẢNG CẢNH BÁO ĐỎ HAO / HỤT KHI CÓ CHÊNH LỆCH KIỂM TỒN */}
+          {diffSummary.changedCount > 0 && sheetData && (
+            <div className="rounded-2xl border-2 border-rose-300 bg-rose-50/90 p-4 shadow-xs space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-rose-800 font-extrabold text-xs uppercase tracking-wide">
+                  <WarningOutlined className="text-base text-rose-600" />
+                  <span>
+                    CẢNH BÁO CHÊNH LỆCH / HAO HỤT KHO ({diffSummary.changedCount} MẶT HÀNG)
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold text-rose-700">
+                  Hao hụt (−): {diffSummary.lossCount} • Thừa (+): {diffSummary.surplusCount}
+                </span>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-rose-200 bg-white">
+                <table className="min-w-full divide-y divide-rose-100 text-xs">
+                  <thead className="bg-rose-100/80 text-rose-900 font-bold uppercase text-[11px]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Mã</th>
+                      <th className="px-3 py-2 text-left">Tên mặt hàng</th>
+                      <th className="px-3 py-2 text-right">Tồn hệ thống</th>
+                      <th className="px-3 py-2 text-right">Thực tế kiểm đếm</th>
+                      <th className="px-3 py-2 text-right">Hao / Hụt (Chênh lệch)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-rose-50">
+                    {[...sheetData.products, ...sheetData.materials]
+                      .filter((r) => diffSummary.rowDiffMap.get(`${r.targetType}-${r.targetId}`)?.hasVariance)
+                      .map((r) => {
+                        const key = `${r.targetType}-${r.targetId}`;
+                        const diff = diffSummary.rowDiffMap.get(key)!;
+                        const actualStr = actualStockInputs[key] ?? r.systemStock;
+                        return (
+                          <tr key={`warn-${key}`} className="bg-rose-50/40">
+                            <td className="px-3 py-2 font-mono font-bold text-rose-800">
+                              {r.code}
+                            </td>
+                            <td className="px-3 py-2 font-bold text-slate-900 uppercase">
+                              {r.name}
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold text-slate-700">
+                              {formatQuantity(r.systemStock)} {r.unit}
+                            </td>
+                            <td className="px-3 py-2 text-right font-bold text-slate-900">
+                              {formatQuantity(actualStr)} {r.unit}
+                            </td>
+                            <td className="px-3 py-2 text-right font-black text-rose-600">
+                              {diff.diffNum > 0 ? '+' : ''}
+                              {formatQuantity(diff.diffNum)} {r.unit}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* KHỐI BỘ LỌC ĐA NĂNG CHO KIỂM KÊ CUỐI TUẦN */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
               {/* Chọn ngày chốt kiểm kê */}
               <div className="w-full">
-                <div className="flex items-center h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-xs">
-                  <span className="text-slate-500 font-semibold mr-2 whitespace-nowrap">
-                    Ngày chốt:
-                  </span>
-                  <input
-                    type="date"
-                    value={stocktakeDate}
-                    onChange={(e) => setStocktakeDate(e.target.value)}
-                    className="w-full bg-transparent text-slate-800 font-semibold focus:outline-none text-[13.5px]"
-                  />
-                </div>
+                <DateRangePicker
+                  value={(() => {
+                    const d = parseOrderDate(stocktakeDate) || getSystemToday();
+                    return { from: d, to: d };
+                  })()}
+                  onChange={(val: DateRangePickerValue) => {
+                    if (val.from) {
+                      setStocktakeDate(format(val.from, 'yyyy-MM-dd'));
+                    }
+                  }}
+                  className="w-full"
+                />
               </div>
 
               {/* Chọn phân loại kho */}

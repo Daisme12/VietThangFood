@@ -6,8 +6,8 @@ import { OrderAddPage } from '../features/orders/components/OrderAddPage';
 import { InventoryModuleView } from '../features/inventory/components/InventoryModuleView';
 import { PurchaseReceiptPage } from '../features/inventory/components/PurchaseReceiptPage';
 import { PurchaseReceiptAddPage } from '../features/inventory/components/PurchaseReceiptAddPage';
+import { ProductionReceiptPage } from '../features/inventory/components/ProductionReceiptPage';
 import { DailyStocktakePage } from '../features/inventory/components/DailyStocktakePage';
-import { WasteLossPage } from '../features/inventory/components/WasteLossPage';
 import { InventoryReportPage } from '../features/inventory/components/InventoryReportPage';
 import { InventoryOverview } from '../features/inventory/components/InventoryOverview';
 import { ReportsModuleView } from '../features/reports/components/ReportsModuleView';
@@ -110,8 +110,9 @@ export const AppRouter: React.FC = () => {
           <Route path="purchases/add" element={<PurchaseReceiptAddPage />} />
           <Route path="purchases/create" element={<PurchaseReceiptAddPage />} />
           <Route path="purchases/edit/:code" element={<PurchaseReceiptAddPage />} />
+          <Route path="production-receipts" element={<ProductionReceiptPage />} />
           <Route path="stocktake" element={<DailyStocktakePage />} />
-          <Route path="waste-loss" element={<WasteLossPage />} />
+          <Route path="waste-loss" element={<Navigate to="/inventory/report" replace />} />
           <Route path="report" element={<InventoryReportPage />} />
           <Route path="overview" element={<InventoryOverview />} />
         </Route>

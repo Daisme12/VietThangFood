@@ -35,6 +35,7 @@ export interface MasterProduct {
   batchSize?: number;
   safetyStock: number;
   productionQuota?: number;
+  currentStock?: number;
   note: string;
   active: boolean;
 }
@@ -254,6 +255,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         batchSize: Number(p.batchSize ?? 50),
         safetyStock: Number(p.safetyStock ?? 0),
         productionQuota: Number(p.productionQuota ?? 0),
+        currentStock: Number(p.currentStock ?? 0),
         note: p.note ?? '',
         active: !p.isHidden,
       }));
@@ -446,6 +448,7 @@ async function pushUpsertToBackend(
         batchSize: Number(item.batchSize ?? 50),
         safetyStock: Number(item.safetyStock ?? 0),
         productionQuota: Number(item.productionQuota ?? 0),
+        currentStock: Number(item.currentStock ?? 0),
         note: item.note,
         ...hiddenPatch,
       };

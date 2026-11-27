@@ -36,8 +36,10 @@ import {
 import {
   MASTER_KEYS,
   MasterProduct,
+  refreshMasterList,
   useMasterList,
 } from "../../lib/masterDataStore";
+import { httpRequest } from "../../lib/httpClient";
 import { ProductOrderLocationsModal } from "./ProductOrderLocationsModal";
 import { showNotify } from "../../lib/notify";
 
@@ -231,10 +233,38 @@ export const KitchenProductionPage: React.FC = () => {
     setInputMorningStock(String(Math.max(0, item.morningStock)));
   };
 
-  const handleSaveStock = () => {
+  const handleSaveStock = async () => {
     if (!editingStockItem) return;
     const val = parseFloat(inputMorningStock);
-    updateMorningStock(editingStockItem.id, isNaN(val) ? 0 : val);
+    const safeVal = isNaN(val) ? 0 : val;
+    updateMorningStock(editingStockItem.id, safeVal);
+
+    const skuLower = (editingStockItem.sku || "").trim().toLowerCase();
+    const nameLower = (editingStockItem.name || "").trim().toLowerCase();
+    const matched = masterProducts.list.find(
+      (p) =>
+        (p.code || "").trim().toLowerCase() === skuLower ||
+        (p.name || "").trim().toLowerCase() === nameLower,
+    );
+
+    if (matched && Number(matched.id) > 0) {
+      try {
+        await httpRequest("/inventory/reconcile-product-stock", {
+          method: "POST",
+          body: JSON.stringify({
+            productId: Number(matched.id),
+            wasteQty: 0,
+            targetStock: safeVal,
+            note: "Cập nhật tồn kho sáng từ Đơn bếp",
+          }),
+        });
+        await refreshMasterList<MasterProduct>(MASTER_KEYS.products);
+      } catch (err: any) {
+        showNotify("error", err?.message || "Không thể đồng bộ tồn kho lên máy chủ!");
+        return;
+      }
+    }
+
     showNotify(
       "success",
       `Đã cập nhật tồn kho ${editingStockItem.sku} thành công!`,

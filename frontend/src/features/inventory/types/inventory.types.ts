@@ -102,6 +102,9 @@ export interface StocktakeSheetRow {
   categoryOrSupplierName: string;
   minOrSafetyStock: string;
   systemStock: string;
+  todayProducedQty?: string;
+  todayPxkQty?: string;
+  instantStock?: string;
 }
 
 export interface DailyStocktakeSheetData {

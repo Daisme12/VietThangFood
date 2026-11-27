@@ -3,9 +3,9 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   InboxOutlined,
   AuditOutlined,
-  DeleteOutlined,
   BarChartOutlined,
   DashboardOutlined,
+  FireOutlined,
 } from '@ant-design/icons';
 
 const INVENTORY_TABS: Array<{
@@ -21,16 +21,16 @@ const INVENTORY_TABS: Array<{
     activeColorClass: 'text-emerald-600',
   },
   {
-    to: '/inventory/stocktake',
-    label: 'Kiểm kê kho (Cuối tuần)',
-    icon: <AuditOutlined />,
-    activeColorClass: 'text-amber-600',
+    to: '/inventory/production-receipts',
+    label: 'Phiếu Sản Xuất',
+    icon: <FireOutlined />,
+    activeColorClass: 'text-orange-600',
   },
   {
-    to: '/inventory/waste-loss',
-    label: 'Hủy / Hao hụt',
-    icon: <DeleteOutlined />,
-    activeColorClass: 'text-rose-600',
+    to: '/inventory/stocktake',
+    label: 'Sản xuất & Kiểm kê',
+    icon: <AuditOutlined />,
+    activeColorClass: 'text-amber-600',
   },
   {
     to: '/inventory/report',

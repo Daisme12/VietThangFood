@@ -57,6 +57,7 @@ export class ProductsService {
       batchSize: p.batchSize,
       safetyStock: p.safetyStock.toFixed(3),
       productionQuota: p.productionQuota.toFixed(3),
+      currentStock: p.currentStock.toFixed(3),
       note: p.note,
       isHidden: p.isHidden,
       createdAt: p.createdAt.toISOString(),
@@ -90,6 +91,7 @@ export class ProductsService {
         batchSize: dto.batchSize ?? 50,
         safetyStock: new Prisma.Decimal(dto.safetyStock ?? 0).toDecimalPlaces(3),
         productionQuota: new Prisma.Decimal(dto.productionQuota ?? 0).toDecimalPlaces(3),
+        currentStock: new Prisma.Decimal(dto.currentStock ?? 0).toDecimalPlaces(3),
         note: dto.note?.trim() ?? null,
         isHidden: false,
       },
@@ -105,6 +107,7 @@ export class ProductsService {
       vatRate: created.vatRate.toFixed(2),
       safetyStock: created.safetyStock.toFixed(3),
       productionQuota: created.productionQuota.toFixed(3),
+      currentStock: created.currentStock.toFixed(3),
       createdAt: created.createdAt.toISOString(),
     };
   }
@@ -153,6 +156,13 @@ export class ProductsService {
               ).toDecimalPlaces(3),
             }
           : {}),
+        ...(dto.currentStock !== undefined
+          ? {
+              currentStock: new Prisma.Decimal(
+                dto.currentStock,
+              ).toDecimalPlaces(3),
+            }
+          : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },
     });
@@ -174,6 +184,7 @@ export class ProductsService {
       vatRate: updated.vatRate.toFixed(2),
       safetyStock: updated.safetyStock.toFixed(3),
       productionQuota: updated.productionQuota.toFixed(3),
+      currentStock: updated.currentStock.toFixed(3),
       createdAt: updated.createdAt.toISOString(),
     };
   }

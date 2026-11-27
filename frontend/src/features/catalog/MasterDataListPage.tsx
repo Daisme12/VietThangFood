@@ -98,7 +98,6 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
 ) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [keyword, setKeyword] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [filterVals, setFilterVals] = useState<string[]>(() => (p.filters ?? []).map(() => 'all'));
   const [sortVal, setSortVal] = useState<string>('default');
   const [pageSize, setPageSize] = useState<50 | 100 | 200>(50);
@@ -132,8 +131,6 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     const list = p.rows.filter((r) => {
-      if (statusFilter === 'active' && !r.active) return false;
-      if (statusFilter === 'inactive' && r.active) return false;
       for (let i = 0; i < (p.filters ?? []).length; i++) {
         if (filterVals[i] !== 'all' && !p.filters![i].predicate(r, filterVals[i])) return false;
       }
@@ -147,9 +144,9 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.rows, keyword, statusFilter, filterVals, sortVal]);
+  }, [p.rows, keyword, filterVals, sortVal]);
 
-  useEffect(() => setPage(1), [keyword, statusFilter, filterVals, sortVal, pageSize]);
+  useEffect(() => setPage(1), [keyword, filterVals, sortVal, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -716,83 +713,64 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
 
       {/* BỘ LỌC */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-          {(p.filters ?? []).map((f, i) => (
-            <FormControl key={f.allLabel} fullWidth size="small">
-              <Select
-                value={filterVals[i]}
-                onChange={(e) =>
-                  setFilterVals((prev) => prev.map((v, j) => (j === i ? String(e.target.value) : v)))
-                }
-                renderValue={(val) =>
-                  val === 'all' ? (
-                    <span className="text-slate-600 font-normal">{f.allLabel}</span>
-                  ) : (
-                    <span className="font-normal text-slate-800">
-                      {f.options.find((o) => o.value === val)?.label ?? val}
-                    </span>
-                  )
-                }
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                <MenuItem value="all">{f.allLabel}</MenuItem>
-                {f.options.map((o) => (
-                  <MenuItem key={o.value} value={o.value}>
-                    {o.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          ))}
-          <FormControl fullWidth size="small">
-            <Select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-              renderValue={(val) =>
-                val === 'all' ? (
-                  <span className="text-slate-600 font-normal">Trạng thái (Tất cả)</span>
-                ) : (
-                  <span className="font-normal text-slate-800">
-                    {val === 'active' ? 'Đang sử dụng' : 'Ngừng sử dụng'}
-                  </span>
-                )
-              }
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="all">Trạng thái (Tất cả)</MenuItem>
-              <MenuItem value="active">Đang sử dụng</MenuItem>
-              <MenuItem value="inactive">Ngừng sử dụng</MenuItem>
-            </Select>
-          </FormControl>
-          {p.sortOptions && p.sortOptions.length > 0 && (
-            <FormControl fullWidth size="small">
-              <Select
-                value={sortVal}
-                onChange={(e) => setSortVal(String(e.target.value))}
-                renderValue={(val) =>
-                  val === 'default' ? (
-                    <span className="text-slate-600 font-normal">Sắp xếp (Mặc định)</span>
-                  ) : (
-                    <span className="font-normal text-slate-800">
-                      {p.sortOptions?.find((s) => s.value === val)?.label ?? val}
-                    </span>
-                  )
-                }
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                <MenuItem value="default">Sắp xếp (Mặc định)</MenuItem>
-                {p.sortOptions.map((s) => (
-                  <MenuItem key={s.value} value={s.value}>
-                    {s.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          )}
-        </div>
+        {((p.filters && p.filters.length > 0) || (p.sortOptions && p.sortOptions.length > 0)) && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+            {(p.filters ?? []).map((f, i) => (
+              <FormControl key={f.allLabel} fullWidth size="small">
+                <Select
+                  value={filterVals[i]}
+                  onChange={(e) =>
+                    setFilterVals((prev) => prev.map((v, j) => (j === i ? String(e.target.value) : v)))
+                  }
+                  renderValue={(val) =>
+                    val === 'all' ? (
+                      <span className="text-slate-600 font-normal">{f.allLabel}</span>
+                    ) : (
+                      <span className="font-normal text-slate-800">
+                        {f.options.find((o) => o.value === val)?.label ?? val}
+                      </span>
+                    )
+                  }
+                  sx={commonSelectSx}
+                  MenuProps={commonMenuProps}
+                >
+                  <MenuItem value="all">{f.allLabel}</MenuItem>
+                  {f.options.map((o) => (
+                    <MenuItem key={o.value} value={o.value}>
+                      {o.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            ))}
+            {p.sortOptions && p.sortOptions.length > 0 && (
+              <FormControl fullWidth size="small">
+                <Select
+                  value={sortVal}
+                  onChange={(e) => setSortVal(String(e.target.value))}
+                  renderValue={(val) =>
+                    val === 'default' ? (
+                      <span className="text-slate-600 font-normal">Sắp xếp (Mặc định)</span>
+                    ) : (
+                      <span className="font-normal text-slate-800">
+                        {p.sortOptions?.find((s) => s.value === val)?.label ?? val}
+                      </span>
+                    )
+                  }
+                  sx={commonSelectSx}
+                  MenuProps={commonMenuProps}
+                >
+                  <MenuItem value="default">Sắp xếp (Mặc định)</MenuItem>
+                  {p.sortOptions.map((s) => (
+                    <MenuItem key={s.value} value={s.value}>
+                      {s.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
+          </div>
+        )}
         <div className="relative">
           <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
           <input

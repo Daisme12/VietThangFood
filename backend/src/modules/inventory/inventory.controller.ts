@@ -84,10 +84,44 @@ export class InventoryController {
     return this.inventoryService.submitDailyStocktake(dto, userId);
   }
 
+  @Get('production-receipts')
+  async getProductionReceipts(
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('keyword') keyword?: string,
+  ) {
+    return this.inventoryService.getProductionReceipts({
+      fromDate,
+      toDate,
+      keyword,
+    });
+  }
+
+  @Put('production-receipts')
+  async updateProductionReceipt(
+    @Query('code') code: string,
+    @Body()
+    body: {
+      productionDate?: string;
+      note?: string;
+      items: Array<{ productId: number; qty: string | number; note?: string }>;
+    },
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.updateProductionReceipt(code, body, userId);
+  }
+
+  @Delete('production-receipts')
+  async deleteProductionReceipt(@Query('code') code: string) {
+    return this.inventoryService.deleteProductionReceipt(code);
+  }
+
   @Post('daily-production')
   async submitDailyProduction(
     @Body()
     body: {
+      receiptCode?: string;
       productionDate: string;
       note?: string;
       items: Array<{ productId: number; qty: string | number; note?: string }>;
@@ -117,6 +151,22 @@ export class InventoryController {
   ) {
     const userId = await resolveActorUserId(this.prisma, authHeader);
     return this.inventoryService.recordWasteLoss(dto, userId);
+  }
+
+  @Post('reconcile-product-stock')
+  async reconcileProductStock(
+    @Body()
+    body: {
+      productId?: number;
+      wasteQty?: number;
+      targetStock: number;
+      note?: string;
+      movementDate?: string;
+    },
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.reconcileProductStock(body, userId);
   }
 
   // ==========================================================================

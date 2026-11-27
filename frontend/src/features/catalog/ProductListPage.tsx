@@ -85,7 +85,40 @@ export const ProductListPage: React.FC = () => {
           options: catOptions,
           predicate: (r, v) => r.categoryId === v,
         },
+        {
+          allLabel: 'Tồn kho (Tất cả)',
+          options: [
+            { value: 'low', label: 'Dưới tồn an toàn (Cảnh báo)' },
+            { value: 'ok', label: 'Đủ tồn kho (>= Tồn an toàn)' },
+            { value: 'zero', label: 'Hết / Âm tồn (<= 0)' },
+          ],
+          predicate: (r, v) => {
+            const cur = Number(r.currentStock ?? 0);
+            const safe = Number(r.safetyStock ?? 0);
+            if (v === 'low') return cur < safe;
+            if (v === 'ok') return cur >= safe;
+            if (v === 'zero') return cur <= 0;
+            return true;
+          },
+        },
       ]}
+      sortOptions={[
+        {
+          value: 'stock_asc',
+          label: 'Tồn kho: Thấp → Cao',
+          compare: (a, b) => Number(a.currentStock ?? 0) - Number(b.currentStock ?? 0),
+        },
+        {
+          value: 'stock_desc',
+          label: 'Tồn kho: Cao → Thấp',
+          compare: (a, b) => Number(b.currentStock ?? 0) - Number(a.currentStock ?? 0),
+        },
+      ]}
+      rowClassName={(r) =>
+        Number(r.currentStock ?? 0) < Number(r.safetyStock ?? 0)
+          ? 'bg-rose-50/75 hover:bg-rose-100/70'
+          : 'hover:bg-slate-50/80'
+      }
       columns={[
         {
           header: 'Mã SP',
@@ -98,7 +131,7 @@ export const ProductListPage: React.FC = () => {
         {
           header: 'Danh mục',
           render: (r) => (
-            <span className="rounded-lg bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+            <span className="inline-block whitespace-nowrap rounded-lg bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">
               {catName(r.categoryId)}
             </span>
           ),
@@ -114,8 +147,11 @@ export const ProductListPage: React.FC = () => {
           render: (r) => {
             const rec = allRecipes[r.code] || getBatchRecipeForProduct(r.code, r.name, r.unit);
             return (
-              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                1 Mẻ = {rec.batchSize} {r.unit} ({rec.ingredients.length} NL)
+              <span className="inline-flex flex-col items-center justify-center rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10.5px] leading-tight font-bold text-amber-800 whitespace-nowrap">
+                <span>1 Mẻ = {rec.batchSize} {r.unit}</span>
+                <span className="text-[10px] text-amber-700/90 font-semibold">
+                  ({rec.ingredients.length} NL)
+                </span>
               </span>
             );
           },
@@ -144,6 +180,19 @@ export const ProductListPage: React.FC = () => {
           ),
         },
         {
+          header: 'Tồn kho',
+          align: 'center',
+          render: (r) => {
+            const cur = Number(r.currentStock ?? 0);
+            const isLow = cur < Number(r.safetyStock ?? 0);
+            return (
+              <span className={`font-extrabold ${isLow ? 'text-rose-600' : 'text-emerald-700'}`}>
+                {cur.toLocaleString('vi-VN')} {r.unit}
+              </span>
+            );
+          },
+        },
+        {
           header: 'Tồn an toàn',
           align: 'center',
           render: (r) => (
@@ -170,6 +219,7 @@ export const ProductListPage: React.FC = () => {
         { key: 'costPrice', label: 'Giá cost / 1 SP (Tự tính từ Mẻ hoặc nhập tay)', type: 'number', placeholder: 'VD: 8500' },
         { key: 'price', label: 'Giá bán (VNĐ)', type: 'number', placeholder: 'VD: 20000' },
         { key: 'vatRate', label: 'Thuế VAT (%)', type: 'number', placeholder: 'VD: 0 hoặc 8' },
+        { key: 'currentStock', label: 'Tồn kho hiện tại', type: 'number', placeholder: 'VD: 50' },
         { key: 'safetyStock', label: 'Tồn kho an toàn', type: 'number', placeholder: 'VD: 20' },
         { key: 'productionQuota', label: 'Định mức sản xuất', type: 'number', placeholder: 'VD: 10' },
         { key: 'note', label: 'Ghi chú sản phẩm', type: 'textarea' },
@@ -440,6 +490,7 @@ export const ProductListPage: React.FC = () => {
         costPrice: String(r?.costPrice ?? 0),
         price: String(r?.price ?? 0),
         vatRate: String(r?.vatRate ?? 0),
+        currentStock: String(r?.currentStock ?? 0),
         safetyStock: String(r?.safetyStock ?? 0),
         productionQuota: String(r?.productionQuota ?? 0),
         note: r?.note ?? '',
@@ -453,6 +504,7 @@ export const ProductListPage: React.FC = () => {
         costPrice: Number(v.costPrice) || 0,
         price: Number(v.price) || 0,
         vatRate: Math.max(0, Number(v.vatRate) || 0),
+        currentStock: Number(v.currentStock) || 0,
         safetyStock: Math.max(0, Number(v.safetyStock) || 0),
         productionQuota: Math.max(0, Number(v.productionQuota) || 0),
         note: v.note.trim(),

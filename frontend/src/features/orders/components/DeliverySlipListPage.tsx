@@ -546,37 +546,23 @@ export const DeliverySlipListPage: React.FC = () => {
         }
       }
 
-      // 3. Lọc theo Khu vực (đồng bộ theo danh mục Khu vực giao hàng)
+      // 3. Lọc theo Khu vực (đồng bộ động 100% theo danh mục Khu vực giao hàng trong DB)
       if (filterRegion) {
         const haystack = `${o.locationName} ${o.locationAddress}`.toLowerCase();
-        if (filterRegion === "hn") {
-          if (!haystack.includes("hà nội")) return false;
-        } else if (filterRegion === "tn") {
-          if (!haystack.includes("thái nguyên")) return false;
-        } else {
-          const regionObj = activeRegions.find(
-            (r) =>
-              r.id === filterRegion ||
-              r.code === filterRegion ||
-              r.name === filterRegion,
-          );
-          if (regionObj) {
-            const rawTokens = `${regionObj.name},${regionObj.description || ""}`
-              .split(/[,;\-/&]+/)
-              .map((t) => t.replace(/^khu vực\s+/i, "").trim().toLowerCase())
-              .filter((t) => t.length >= 2 && t !== "các tỉnh" && t !== "vùng lân cận");
-            // Thêm từ khóa rút gọn (ví dụ "nội thành hà nội" -> "hà nội")
-            const extraTokens: string[] = [];
-            if (regionObj.name.toLowerCase().includes("hà nội")) {
-              extraTokens.push("hà nội");
-            }
-            if (regionObj.name.toLowerCase().includes("thái nguyên")) {
-              extraTokens.push("thái nguyên");
-            }
-            const tokens = Array.from(new Set([...rawTokens, ...extraTokens]));
-            if (tokens.length > 0 && !tokens.some((tok) => haystack.includes(tok))) {
-              return false;
-            }
+        const regionObj = activeRegions.find(
+          (r) =>
+            r.id === filterRegion ||
+            r.code === filterRegion ||
+            r.name === filterRegion,
+        );
+        if (regionObj) {
+          const rawTokens = `${regionObj.name},${regionObj.description || ""}`
+            .split(/[,;\-/&]+/)
+            .map((t) => t.replace(/^khu vực\s+/i, "").trim().toLowerCase())
+            .filter((t) => t.length >= 2 && t !== "các tỉnh" && t !== "vùng lân cận");
+          const tokens = Array.from(new Set(rawTokens));
+          if (tokens.length > 0 && !tokens.some((tok) => haystack.includes(tok))) {
+            return false;
           }
         }
       }

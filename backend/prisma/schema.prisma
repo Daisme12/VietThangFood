@@ -20,9 +20,10 @@ model User {
   status         String          @default("active") @db.VarChar(20)
   isHidden       Boolean         @default(false) @map("is_hidden")
   createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(0)
-  orders         Order[]
-  purchaseItems  PurchaseItem[]
-  stockMovements StockMovement[]
+  orders             Order[]
+  purchaseItems      PurchaseItem[]
+  productionReceipts ProductionReceipt[]
+  stockMovements     StockMovement[]
 
   @@index([role, isHidden], map: "idx_users_role_hidden")
   @@index([status], map: "idx_users_status")
@@ -121,15 +122,17 @@ model Product {
   batchSize         Int                @default(50) @map("batch_size")
   safetyStock       Decimal            @default(0.000) @map("safety_stock") @db.Decimal(15, 3)
   productionQuota   Decimal            @default(0.000) @map("production_quota") @db.Decimal(15, 3)
+  currentStock      Decimal            @default(0.000) @map("current_stock") @db.Decimal(15, 3)
   note              String?            @db.VarChar(255)
   isHidden          Boolean            @default(false) @map("is_hidden")
   createdAt         DateTime           @default(now()) @map("created_at") @db.DateTime(0)
-  orderItems        OrderItem[]
-  category          Category           @relation(fields: [categoryId], references: [id])
-  recipeItems       RecipeItem[]
-  stockMovements    StockMovement[]
-  dailyKitchenPlans DailyKitchenPlan[]
-  regionPrices      ProductRegionPrice[]
+  orderItems             OrderItem[]
+  category               Category                @relation(fields: [categoryId], references: [id])
+  recipeItems            RecipeItem[]
+  stockMovements         StockMovement[]
+  dailyKitchenPlans      DailyKitchenPlan[]
+  productionReceiptItems ProductionReceiptItem[]
+  regionPrices           ProductRegionPrice[]
 
   @@index([categoryId], map: "idx_products_category_id")
   @@index([isHidden], map: "idx_products_hidden")
@@ -353,6 +356,36 @@ model StockMovement {
   @@index([refTable, refId], map: "idx_stock_movements_ref")
   @@index([createdBy], map: "stock_movements_created_by_fkey")
   @@map("stock_movements")
+}
+
+model ProductionReceipt {
+  id             BigInt                  @id @default(autoincrement())
+  receiptCode    String                  @unique @map("receipt_code") @db.VarChar(50)
+  productionDate DateTime                @map("production_date") @db.Date
+  note           String?                 @db.VarChar(255)
+  createdBy      Int                     @map("created_by")
+  isHidden       Boolean                 @default(false) @map("is_hidden")
+  createdAt      DateTime                @default(now()) @map("created_at") @db.DateTime(0)
+  createdByUser  User                    @relation(fields: [createdBy], references: [id])
+  items          ProductionReceiptItem[]
+
+  @@index([productionDate], map: "idx_production_receipts_date")
+  @@index([isHidden], map: "idx_production_receipts_hidden")
+  @@map("production_receipts")
+}
+
+model ProductionReceiptItem {
+  id        BigInt            @id @default(autoincrement())
+  receiptId BigInt            @map("receipt_id")
+  productId Int               @map("product_id")
+  qty       Decimal           @db.Decimal(15, 3)
+  note      String?           @db.VarChar(255)
+  receipt   ProductionReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  product   Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([receiptId], map: "idx_production_receipt_items_receipt_id")
+  @@index([productId], map: "idx_production_receipt_items_product_id")
+  @@map("production_receipt_items")
 }
 
 model Setting {

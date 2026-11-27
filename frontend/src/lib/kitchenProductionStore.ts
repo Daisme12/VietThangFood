@@ -560,14 +560,24 @@ export function getDateFilteredOrders(
 export function getKitchenProductionList(
   dateFilterOrRange?: string | { from?: Date | null; to?: Date | null }
 ): KitchenProductionItem[] {
-  const stockMap = getMorningStockMap();
   const masterProducts = readMasterList<MasterProduct>(MASTER_KEYS.products);
   const quotaBySku = new Map<string, number>();
   const quotaByName = new Map<string, number>();
+  const dbStockBySku = new Map<string, number>();
+  const dbStockByName = new Map<string, number>();
   masterProducts.forEach((p) => {
     const q = Math.max(0, Number(p.productionQuota ?? 0));
-    if (p.code) quotaBySku.set(p.code.trim().toLowerCase(), q);
-    if (p.name) quotaByName.set(p.name.trim().toLowerCase(), q);
+    const st = Number(p.currentStock ?? 0);
+    if (p.code) {
+      const key = p.code.trim().toLowerCase();
+      quotaBySku.set(key, q);
+      dbStockBySku.set(key, st);
+    }
+    if (p.name) {
+      const key = p.name.trim().toLowerCase();
+      quotaByName.set(key, q);
+      dbStockByName.set(key, st);
+    }
   });
 
   // Lọc đơn hàng theo khoảng ngày hoặc chuỗi ngày (giống hệt DeliverySlipListPage)
@@ -652,7 +662,13 @@ export function getKitchenProductionList(
 
   return sortedEntries.map((entry) => {
     const sku = entry.sku;
-    const morningStock = stockMap[sku] !== undefined ? stockMap[sku] : 0;
+    const skuLower = (sku || '').trim().toLowerCase();
+    const nameLower = (entry.name || '').trim().toLowerCase();
+    const morningStock =
+      dbStockBySku.get(skuLower) ??
+      dbStockByName.get(nameLower) ??
+      getMorningStockMap()[sku] ??
+      0;
     const isStockNegative = morningStock < 0;
 
     // Nguyên tắc 1: Đưa tồn âm về 0 khi tính mẻ nấu

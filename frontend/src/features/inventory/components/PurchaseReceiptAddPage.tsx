@@ -203,30 +203,8 @@ export const PurchaseReceiptAddPage: React.FC = () => {
           note: l.note ?? "",
         })),
       );
-    } else if (
-      !isEditMode &&
-      suppliers.length > 0 &&
-      selectedSupplierId === 0
-    ) {
-      setSelectedSupplierId(suppliers[0]?.id ?? 0);
-      if (materials.length > 0 && draftLines.length === 0) {
-        const firstMat = materials[0];
-        setDraftLines([
-          {
-            rowKey: `line-${Date.now()}`,
-            materialId: firstMat.id,
-            materialCode: firstMat.code,
-            materialName: firstMat.name,
-            unit: firstMat.unit,
-            qty: "10",
-            unitPrice: String(DEFAULT_MATERIAL_PRICES[firstMat.code] || 50000),
-            vatRate: '0',
-            note: "",
-          },
-        ]);
-      }
     }
-  }, [isEditMode, editReceipt, suppliers, materials]);
+  }, [isEditMode, editReceipt]);
 
   const createReceiptMutation = useCreatePurchaseReceiptMutation();
   const updateReceiptMutation = useUpdatePurchaseReceiptMutation();

@@ -32,15 +32,17 @@ import {
   DateRangePicker,
   DateRangePickerValue,
 } from '../../../components/ui/DateRangePicker';
-import { commonSelectSx, commonMenuProps } from './inventoryUiShared';
+import { commonSelectSx, commonMenuProps, getThisWeekRange } from './inventoryUiShared';
 import { PurchaseReceiptGroup } from '../types/inventory.types';
 
 export const PurchaseReceiptPage: React.FC = () => {
   const navigate = useNavigate();
 
-  // Bộ lọc danh sách phiếu nhập
-  const [dateRange, setDateRange] = useState<DateRangePickerValue>({});
-  const [quickFilter, setQuickFilter] = useState<'all' | 'today' | 'month'>('all');
+  // Bộ lọc danh sách phiếu nhập (Mặc định: Tuần này)
+  const [dateRange, setDateRange] = useState<DateRangePickerValue>(() =>
+    getThisWeekRange(),
+  );
+  const [quickFilter, setQuickFilter] = useState<'all' | 'today' | 'week' | 'month'>('week');
   const [filterSupplierId, setFilterSupplierId] = useState<string>('all');
   const [filterMaterialId, setFilterMaterialId] = useState<string>('all');
   const [keyword, setKeyword] = useState<string>('');
