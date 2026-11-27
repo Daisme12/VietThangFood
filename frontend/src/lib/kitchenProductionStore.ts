@@ -7,6 +7,7 @@ import {
 } from './formatters';
 import { PendingOrderForApproval } from '../features/orders/types/order-approval.types';
 import { httpRequest } from './httpClient';
+import { MASTER_KEYS, MasterProduct, readMasterList } from './masterDataStore';
 
 export interface SafetyBufferConfig {
   defaultPercent: number; // Tỷ lệ định mức an toàn mặc định (mặc định 10%)
@@ -49,11 +50,12 @@ export interface KitchenProductionItem {
   // LƯỢNG THIẾU CẦN NẤU BÙ (Trước khi tính định mức an toàn)
   shortageQty: number; // = Math.max(0, orderDeliveryQty - effectiveStock)
 
-  // 3. ĐỊNH MỨC AN TOÀN
-  safetyBufferPercent: number; // Mặc định 10%
-  safetyBufferQty: number; // = Math.ceil((shortageQty * safetyBufferPercent) / 100)
+  // 3. ĐỊNH MỨC SẢN XUẤT (Khai báo trên từng sản phẩm)
+  productionQuota?: number;
+  safetyBufferPercent: number;
+  safetyBufferQty: number;
 
-  // 4. TỔNG CẦN NẤU THỰC TẾ CỦA BẾP (= Cần nấu bù + Bù an toàn)
+  // 4. TỔNG CẦN NẤU THỰC TẾ CỦA BẾP (= Đơn cần giao - Tồn kho khả dụng + Định mức sản xuất)
   totalPlanQty: number;
 
   neededQty: number;
@@ -551,8 +553,15 @@ export function getDateFilteredOrders(
 export function getKitchenProductionList(
   dateFilterOrRange?: string | { from?: Date | null; to?: Date | null }
 ): KitchenProductionItem[] {
-  const config = getSafetyBufferConfig();
   const stockMap = getMorningStockMap();
+  const masterProducts = readMasterList<MasterProduct>(MASTER_KEYS.products);
+  const quotaBySku = new Map<string, number>();
+  const quotaByName = new Map<string, number>();
+  masterProducts.forEach((p) => {
+    const q = Math.max(0, Number(p.productionQuota ?? 0));
+    if (p.code) quotaBySku.set(p.code.trim().toLowerCase(), q);
+    if (p.name) quotaByName.set(p.name.trim().toLowerCase(), q);
+  });
 
   // Lọc đơn hàng theo khoảng ngày hoặc chuỗi ngày (giống hệt DeliverySlipListPage)
   const dateFilteredOrders = getDateFilteredOrders(dateFilterOrRange);
@@ -643,12 +652,12 @@ export function getKitchenProductionList(
     const effectiveStock = Math.max(0, morningStock);
     const shortageQty = Math.max(0, entry.orderDeliveryQty - effectiveStock);
 
-    const percent =
-      config.productOverrides[sku] !== undefined
-        ? config.productOverrides[sku]
-        : config.defaultPercent;
-    const safetyBufferQty = Math.ceil((shortageQty * percent) / 100);
-    const totalPlanQty = shortageQty + safetyBufferQty;
+    // Định mức sản xuất lấy trực tiếp từ danh mục sản phẩm
+    const productionQuota =
+      quotaBySku.get((sku || '').trim().toLowerCase()) ??
+      quotaByName.get((entry.name || '').trim().toLowerCase()) ??
+      0;
+    const totalPlanQty = shortageQty + productionQuota;
 
     return {
       id: sku, // Dùng trực tiếp SKU làm ID để updateMorningStock(item.id) luôn khớp
@@ -662,8 +671,9 @@ export function getKitchenProductionList(
       effectiveStock,
       shortageQty,
       neededQty: shortageQty,
-      safetyBufferPercent: percent,
-      safetyBufferQty,
+      productionQuota,
+      safetyBufferPercent: 0,
+      safetyBufferQty: productionQuota,
       totalPlanQty,
       status: totalPlanQty === 0 ? 'done' : 'pending',
       sourceOrders: entry.sourceOrders,

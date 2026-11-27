@@ -114,9 +114,9 @@ export const LocationListPage: React.FC = () => {
       entityLabel="địa điểm"
       createLabel="+ TẠO ĐỊA ĐIỂM"
       rows={locs.list}
-      searchPlaceholder="Tìm nhanh theo mã, tên địa điểm, khách hàng, địa chỉ, liên hệ, phụ trách BH..."
+      searchPlaceholder="Tìm nhanh theo mã, tên địa điểm, tên kho, khách hàng, địa chỉ, liên hệ..."
       searchText={(r) =>
-        `${r.code} ${r.name} ${cusName(r.customerId)} ${regionName(r.regionId)} ${shipperName(r.shipperId)} ${r.address} ${r.contactName} ${r.salesPerson ?? ''}`
+        `${r.code} ${r.name} ${r.warehouseName ?? ''} ${cusName(r.customerId)} ${regionName(r.regionId)} ${shipperName(r.shipperId)} ${r.address} ${r.contactName} ${r.salesPerson ?? ''}`
       }
       filters={[
         { allLabel: 'Chọn khách hàng (Tất cả)', options: cusOptions, predicate: (r, v) => r.customerId === v },
@@ -131,6 +131,14 @@ export const LocationListPage: React.FC = () => {
               <div className="font-bold text-slate-900">{r.name}</div>
               <div className="text-[11px] text-slate-400">{r.address || '—'}</div>
             </div>
+          ),
+        },
+        {
+          header: 'Tên kho hàng',
+          render: (r) => (
+            <span className="text-xs font-semibold text-slate-700">
+              {r.warehouseName || '—'}
+            </span>
           ),
         },
         { header: 'Khách hàng', render: (r) => <span className="font-semibold text-slate-800 uppercase">{cusName(r.customerId)}</span> },
@@ -177,7 +185,13 @@ export const LocationListPage: React.FC = () => {
         },
         { key: 'regionId', label: 'Khu vực giao hàng', type: 'select', options: regionOptions },
         { key: 'shipperId', label: 'Đơn vị ship mặc định', type: 'select', options: shipperOptions },
-        { key: 'address', label: 'Địa chỉ giao hàng', type: 'text', half: false },
+        {
+          key: 'warehouseName',
+          label: 'Tên kho hàng',
+          type: 'text',
+          placeholder: 'VD: Kho tổng Cầu Giấy (không bắt buộc)',
+        },
+        { key: 'address', label: 'Địa chỉ giao hàng', type: 'text' },
       ]}
       toForm={(r) => ({
         code: r?.code ?? '',
@@ -188,12 +202,14 @@ export const LocationListPage: React.FC = () => {
         shipperId: r?.shipperId ?? '',
         contactName: r?.contactName ?? '',
         salesPerson: r?.salesPerson ?? '',
+        warehouseName: r?.warehouseName ?? '',
         address: r?.address ?? '',
       })}
       fromForm={(v, old) => ({
         id: old?.id ?? newId('loc'),
         code: v.code.trim().toUpperCase(),
         name: v.name.trim(),
+        warehouseName: v.warehouseName.trim(),
         customerId: v.customerId,
         print: Number(v.print) || 2,
         copies: Number(v.print) || 2,

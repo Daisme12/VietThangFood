@@ -38,22 +38,27 @@ const DEFAULT_SETTINGS: Array<{
   },
   {
     settingKey: 'company_name',
-    settingValue: 'CÔNG TY TNHH SẢN XUẤT & THỰC PHẨM VIỆT THẮNG',
+    settingValue: 'Công ty TNHH Chế Biến Thực Phẩm Việt Thắng',
     description: 'Tên công ty hiển thị trên phiếu giao hàng / hóa đơn',
   },
   {
     settingKey: 'company_tax_code',
-    settingValue: '0316889900',
+    settingValue: '0109969184',
     description: 'Mã số thuế doanh nghiệp',
   },
   {
     settingKey: 'company_address',
-    settingValue: 'KCN Tân Bình, Quận Tân Phú, TP. Hồ Chí Minh',
+    settingValue: 'Tổ 2 Mạch Lũng, Thiên Lộc TP Hà Nội',
     description: 'Địa chỉ xưởng / trụ sở in trên hóa đơn',
   },
   {
+    settingKey: 'company_representative',
+    settingValue: 'Ông Tống Tiến Dũng',
+    description: 'Người đại diện pháp lý / Xưởng',
+  },
+  {
     settingKey: 'company_phone',
-    settingValue: '1900 6868',
+    settingValue: '0942996424- 0916992464',
     description: 'Hotline điều phối kho & CSKH',
   },
   {

@@ -152,6 +152,15 @@ export const ProductListPage: React.FC = () => {
             </span>
           ),
         },
+        {
+          header: 'Định mức SX',
+          align: 'center',
+          render: (r) => (
+            <span className="font-semibold text-amber-700">
+              +{Number(r.productionQuota ?? 0)} {r.unit}
+            </span>
+          ),
+        },
       ]}
       fields={[
         { key: 'code', label: 'Mã sản phẩm', type: 'text', required: true, placeholder: 'VD: TS_HONG_330' },
@@ -162,6 +171,7 @@ export const ProductListPage: React.FC = () => {
         { key: 'price', label: 'Giá bán (VNĐ)', type: 'number', placeholder: 'VD: 20000' },
         { key: 'vatRate', label: 'Thuế VAT (%)', type: 'number', placeholder: 'VD: 0 hoặc 8' },
         { key: 'safetyStock', label: 'Tồn kho an toàn', type: 'number', placeholder: 'VD: 20' },
+        { key: 'productionQuota', label: 'Định mức sản xuất', type: 'number', placeholder: 'VD: 10' },
         { key: 'note', label: 'Ghi chú sản phẩm', type: 'textarea' },
       ]}
       onOpenForm={handleInitBatchRecipe}
@@ -431,6 +441,7 @@ export const ProductListPage: React.FC = () => {
         price: String(r?.price ?? 0),
         vatRate: String(r?.vatRate ?? 0),
         safetyStock: String(r?.safetyStock ?? 0),
+        productionQuota: String(r?.productionQuota ?? 0),
         note: r?.note ?? '',
       })}
       fromForm={(v, old) => ({
@@ -443,6 +454,7 @@ export const ProductListPage: React.FC = () => {
         price: Number(v.price) || 0,
         vatRate: Math.max(0, Number(v.vatRate) || 0),
         safetyStock: Math.max(0, Number(v.safetyStock) || 0),
+        productionQuota: Math.max(0, Number(v.productionQuota) || 0),
         note: v.note.trim(),
         active: old?.active ?? true,
       })}

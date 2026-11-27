@@ -119,6 +119,7 @@ model Product {
   vatRate           Decimal            @default(8.00) @map("vat_rate") @db.Decimal(5, 2)
   batchSize         Int                @default(50) @map("batch_size")
   safetyStock       Decimal            @default(0.000) @map("safety_stock") @db.Decimal(15, 3)
+  productionQuota   Decimal            @default(0.000) @map("production_quota") @db.Decimal(15, 3)
   note              String?            @db.VarChar(255)
   isHidden          Boolean            @default(false) @map("is_hidden")
   createdAt         DateTime           @default(now()) @map("created_at") @db.DateTime(0)
@@ -218,6 +219,7 @@ model CustomerLocation {
   shipperId     Int?     @map("shipper_id")
   code          String?  @db.VarChar(30)
   name          String   @db.VarChar(150)
+  warehouseName String?  @map("warehouse_name") @db.VarChar(150)
   address       String   @db.VarChar(255)
   receiverName  String?  @map("receiver_name") @db.VarChar(150)
   receiverPhone String?  @map("receiver_phone") @db.VarChar(30)
@@ -238,7 +240,7 @@ model CustomerLocation {
 
 model Order {
   id                 BigInt           @id @default(autoincrement())
-  code               String           @unique @db.VarChar(30)
+  code               String           @db.VarChar(30)
   kind               String           @default("pgh") @db.VarChar(10)
   orderType          OrderType        @default(standard) @map("order_type")
   parentOrderId      BigInt?          @map("parent_order_id")
@@ -273,6 +275,7 @@ model Order {
   parentOrder        Order?           @relation("OrderCompensationHierarchy", fields: [parentOrderId], references: [id])
   compensationOrders Order[]          @relation("OrderCompensationHierarchy")
 
+  @@index([code], map: "idx_orders_code")
   @@index([orderDate], map: "idx_orders_order_date")
   @@index([deliveryAt], map: "idx_orders_delivery_at")
   @@index([status], map: "idx_orders_status")

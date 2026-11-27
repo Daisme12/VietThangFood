@@ -1,11 +1,8 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { Select, MenuItem, FormControl } from "@mui/material";
-import { commonSelectSx, commonMenuProps } from "../../styles/commonUiTheme";
 import {
   FireOutlined,
   PrinterOutlined,
-  SlidersOutlined,
   CheckCircleOutlined,
   SearchOutlined,
   EditOutlined,
@@ -29,7 +26,6 @@ import {
 import {
   KitchenProductionItem,
   getKitchenProductionList,
-  getSafetyBufferConfig,
   updateMorningStock,
   getSharedDateFilter,
   saveSharedDateFilter,
@@ -37,7 +33,11 @@ import {
   syncOrdersFromBackend,
   KITCHEN_PRODUCTION_EVENT,
 } from "../../lib/kitchenProductionStore";
-import { SafetyBufferModal } from "./SafetyBufferModal";
+import {
+  MASTER_KEYS,
+  MasterProduct,
+  useMasterList,
+} from "../../lib/masterDataStore";
 import { ProductOrderLocationsModal } from "./ProductOrderLocationsModal";
 import { showNotify } from "../../lib/notify";
 
@@ -63,13 +63,15 @@ export const KitchenProductionPage: React.FC = () => {
 
   // Tìm kiếm và bộ lọc
   const [searchKeyword, setSearchKeyword] = useState<string>("");
-  const [filterCategory, setFilterCategory] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"table" | "split">("table");
   const [pageSize, setPageSize] = useState<50 | 100 | 200>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // Modal Sửa định mức an toàn
-  const [isBufferModalOpen, setIsBufferModalOpen] = useState<boolean>(false);
+  // Đồng bộ danh mục sản phẩm để luôn lấy đúng Định mức sản xuất mới nhất từ DB
+  const masterProducts = useMasterList<MasterProduct>(MASTER_KEYS.products);
+
+  // Giá trị đang nhập trực tiếp trên ô Định mức sản xuất theo từng SKU
+  const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({});
 
   // Modal Sửa nhanh tồn kho buổi sáng
   const [editingStockItem, setEditingStockItem] =
@@ -84,9 +86,6 @@ export const KitchenProductionPage: React.FC = () => {
   const [items, setItems] = useState<KitchenProductionItem[]>(() =>
     getKitchenProductionList(dateRange),
   );
-  const [bufferConfig, setBufferConfig] = useState(() =>
-    getSafetyBufferConfig(),
-  );
   const [totalApprovedCount, setTotalApprovedCount] = useState<number>(
     () => getDateFilteredOrders(dateRange).length,
   );
@@ -99,7 +98,6 @@ export const KitchenProductionPage: React.FC = () => {
   useEffect(() => {
     const reload = () => {
       setItems(getKitchenProductionList(dateRange));
-      setBufferConfig(getSafetyBufferConfig());
       setTotalApprovedCount(getDateFilteredOrders(dateRange).length);
     };
     reload();
@@ -109,7 +107,7 @@ export const KitchenProductionPage: React.FC = () => {
       window.removeEventListener(KITCHEN_PRODUCTION_EVENT, reload);
       window.removeEventListener("storage", reload);
     };
-  }, [dateRange]);
+  }, [dateRange, masterProducts.list]);
 
   // Xử lý chuyển tab Hôm nay / Ngày mai
   const handleToggleDay = (tab: "today" | "tomorrow") => {
@@ -146,15 +144,10 @@ export const KitchenProductionPage: React.FC = () => {
     return getTodayDateStr();
   }, [selectedDayTab, dateRange.from]);
 
-  // Lọc danh sách theo từ khóa, danh mục (ngày đã được lọc trực tiếp trong getKitchenProductionList(dateRange))
+  // Lọc danh sách theo từ khóa (ngày đã được lọc trực tiếp trong getKitchenProductionList(dateRange))
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
-      // 1. Lọc theo danh mục
-      if (filterCategory !== "all" && it.category !== filterCategory) {
-        return false;
-      }
-
-      // 2. Lọc từ khóa
+      // Lọc từ khóa
       if (searchKeyword.trim()) {
         const kw = searchKeyword.toLowerCase();
         const matchSku = it.sku.toLowerCase().includes(kw);
@@ -170,7 +163,7 @@ export const KitchenProductionPage: React.FC = () => {
 
       return true;
     });
-  }, [items, filterCategory, searchKeyword]);
+  }, [items, searchKeyword]);
 
   // NGUYÊN TẮC 2: Bật Cảnh báo đỏ "Lệch tồn kho / Chưa nhập kho sản xuất"
   const negativeStockItems = useMemo(() => {
@@ -178,15 +171,6 @@ export const KitchenProductionPage: React.FC = () => {
       (it) => it.morningStock < 0 || it.isStockNegative,
     );
   }, [filteredItems]);
-
-  // Danh sách các nhóm danh mục có sẵn
-  const availableCategories = useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((it) => {
-      if (it.category) set.add(it.category);
-    });
-    return Array.from(set);
-  }, [items]);
 
   // Tổng hợp số lượng (Tồn kho cộng theo tồn khả dụng thực tế >= 0, không cộng số âm)
   const summary = useMemo(() => {
@@ -213,7 +197,7 @@ export const KitchenProductionPage: React.FC = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeDateStr, filterCategory, searchKeyword, pageSize]);
+  }, [activeDateStr, searchKeyword, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safeCurrentPage = Math.min(currentPage, totalPages);
@@ -258,6 +242,54 @@ export const KitchenProductionPage: React.FC = () => {
     setEditingStockItem(null);
   };
 
+  // Lưu Định mức sản xuất trực tiếp từ bảng Bếp về danh mục Sản phẩm (MySQL)
+  const handleCommitProductionQuota = (item: KitchenProductionItem) => {
+    const raw = quotaDrafts[item.sku];
+    if (raw === undefined) return;
+
+    const currentQuota = Math.max(
+      0,
+      Number(item.productionQuota ?? item.safetyBufferQty ?? 0),
+    );
+    const parsed = parseFloat(raw);
+    const nextQuota = Math.max(0, isNaN(parsed) ? 0 : parsed);
+
+    setQuotaDrafts((prev) => {
+      const copy = { ...prev };
+      delete copy[item.sku];
+      return copy;
+    });
+
+    if (nextQuota === currentQuota) return;
+
+    const skuLower = (item.sku || "").trim().toLowerCase();
+    const nameLower = (item.name || "").trim().toLowerCase();
+    const matchedProduct =
+      masterProducts.list.find(
+        (p) => (p.code || "").trim().toLowerCase() === skuLower,
+      ) ??
+      masterProducts.list.find(
+        (p) => (p.name || "").trim().toLowerCase() === nameLower,
+      );
+
+    if (!matchedProduct) {
+      showNotify(
+        "warning",
+        `Không tìm thấy sản phẩm "${item.sku}" trong danh mục sản phẩm để lưu định mức.`,
+      );
+      return;
+    }
+
+    masterProducts.upsert({
+      ...matchedProduct,
+      productionQuota: nextQuota,
+    });
+    showNotify(
+      "success",
+      `Đã cập nhật định mức sản xuất ${item.sku} = ${nextQuota.toLocaleString("vi-VN")} ${item.unit}!`,
+    );
+  };
+
   // Tính toán xem trước ngay trong popup cập nhật tồn kho
   const modalPreview = useMemo(() => {
     if (!editingStockItem) return null;
@@ -268,19 +300,19 @@ export const KitchenProductionPage: React.FC = () => {
       0,
       editingStockItem.orderDeliveryQty - effectiveStock,
     );
-    const pct =
-      editingStockItem.safetyBufferPercent ?? bufferConfig.defaultPercent;
-    const bufferQty = Math.ceil((shortage * pct) / 100);
-    const totalCook = shortage + bufferQty;
+    const productionQuota = Math.max(
+      0,
+      editingStockItem.productionQuota ?? editingStockItem.safetyBufferQty ?? 0,
+    );
+    const totalCook = shortage + productionQuota;
     return {
       enteredStock,
       effectiveStock,
       shortage,
-      pct,
-      bufferQty,
+      productionQuota,
       totalCook,
     };
-  }, [editingStockItem, inputMorningStock, bufferConfig.defaultPercent]);
+  }, [editingStockItem, inputMorningStock]);
 
   return (
     <div className="space-y-4 pb-16">
@@ -472,17 +504,6 @@ export const KitchenProductionPage: React.FC = () => {
             <span>Quy đổi ra Mẻ sản xuất →</span>
           </button>
 
-          {/* NÚT SỬA ĐỊNH MỨC AN TOÀN (MÀU XANH DƯƠNG HIỆN ĐẠI) */}
-          <button
-            type="button"
-            onClick={() => setIsBufferModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-blue-500 whitespace-nowrap uppercase tracking-wide"
-            title="Tùy chỉnh tỷ lệ % định mức an toàn cộng thêm cho bếp"
-          >
-            <SlidersOutlined />
-            <span>Sửa định mức an toàn (+{bufferConfig.defaultPercent}%)</span>
-          </button>
-
           {/* NÚT IN KẾ HOẠCH BẾP (MÀU XANH LÁ NỔI BẬT) */}
           <button
             type="button"
@@ -551,7 +572,7 @@ export const KitchenProductionPage: React.FC = () => {
 
       {/* KHỐI BỘ LỌC ĐA NĂNG */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs print-hidden">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
           {/* Ô Chọn ngày DateRangePicker */}
           <div className="w-full">
             <DateRangePicker
@@ -572,42 +593,6 @@ export const KitchenProductionPage: React.FC = () => {
               }}
               className="w-full"
             />
-          </div>
-
-          {/* Lọc theo phân loại hàng (Chuẩn MUI Select đồng bộ các trang) */}
-          <div className="w-full">
-            <FormControl fullWidth size="small">
-              <Select
-                value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
-                displayEmpty
-                renderValue={(val) => {
-                  if (!val || val === "all") {
-                    return (
-                      <span className="text-slate-600 font-normal">
-                        Tất cả phân loại món ({items.length})
-                      </span>
-                    );
-                  }
-                  return (
-                    <span className="font-normal text-slate-800">{val}</span>
-                  );
-                }}
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                <MenuItem value="all">
-                  <span className="font-normal">
-                    Tất cả phân loại món ({items.length})
-                  </span>
-                </MenuItem>
-                {availableCategories.map((cat) => (
-                  <MenuItem key={cat} value={cat}>
-                    <span className="font-normal">{cat}</span>
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
           </div>
 
           {/* Chuyển đổi giao diện: Bảng chi tiết vs Bảng 2 cột (popup bếp) */}
@@ -677,9 +662,8 @@ export const KitchenProductionPage: React.FC = () => {
                 </h1>
                 <p className="text-[11px] text-slate-700 font-medium mt-0.5">
                   Ngày thực hiện:{" "}
-                  <strong className="text-black">{activeDateStr}</strong> | Định
-                  mức an toàn: <strong>+{bufferConfig.defaultPercent}%</strong>{" "}
-                  | Giờ in:{" "}
+                  <strong className="text-black">{activeDateStr}</strong> | Giờ
+                  in:{" "}
                   {new Date().toLocaleTimeString("vi-VN", {
                     hour: "2-digit",
                     minute: "2-digit",
@@ -1031,11 +1015,8 @@ export const KitchenProductionPage: React.FC = () => {
                       <th className="px-4 py-3 w-36 text-center font-bold text-amber-200">
                         TỒN KHO
                       </th>
-                      <th className="px-4 py-3 w-24 text-center font-bold">
-                        ĐỊNH MỨC AT
-                      </th>
-                      <th className="px-4 py-3 w-24 text-right font-bold text-amber-300">
-                        BÙ AN TOÀN
+                      <th className="px-4 py-3 w-36 text-center font-bold text-amber-300">
+                        ĐỊNH MỨC SX
                       </th>
                       <th className="px-4 py-3 w-36 text-right font-black text-rose-300">
                         TỔNG CẦN NẤU
@@ -1128,20 +1109,55 @@ export const KitchenProductionPage: React.FC = () => {
                           )}
                         </td>
 
-                        {/* % Định mức an toàn */}
-                        <td className="px-4 py-3 text-center">
-                          <span
-                            onClick={() => setIsBufferModalOpen(true)}
-                            className="inline-block px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 cursor-pointer hover:bg-amber-100 transition"
-                            title="Click để sửa định mức an toàn"
-                          >
-                            +{item.safetyBufferPercent}%
-                          </span>
-                        </td>
-
-                        {/* Bù an toàn */}
-                        <td className="px-4 py-3 text-right font-bold text-amber-600 text-sm">
-                          +{item.safetyBufferQty.toLocaleString("vi-VN")}
+                        {/* Định mức sản xuất (lấy từ danh mục sản phẩm, cho phép sửa trực tiếp) */}
+                        <td className="px-4 py-3 text-center whitespace-nowrap">
+                          {(() => {
+                            const currentQuota = Math.max(
+                              0,
+                              Number(
+                                item.productionQuota ??
+                                  item.safetyBufferQty ??
+                                  0,
+                              ),
+                            );
+                            const inputVal =
+                              quotaDrafts[item.sku] !== undefined
+                                ? quotaDrafts[item.sku]
+                                : String(currentQuota);
+                            return (
+                              <input
+                                type="number"
+                                min={0}
+                                step="1"
+                                value={inputVal}
+                                onChange={(e) =>
+                                  setQuotaDrafts((prev) => ({
+                                    ...prev,
+                                    [item.sku]: e.target.value,
+                                  }))
+                                }
+                                onBlur={() => handleCommitProductionQuota(item)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    (e.currentTarget as HTMLInputElement).blur();
+                                  } else if (e.key === "Escape") {
+                                    setQuotaDrafts((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[item.sku];
+                                      return copy;
+                                    });
+                                    (e.currentTarget as HTMLInputElement).blur();
+                                  }
+                                }}
+                                title="Nhập định mức sản xuất rồi nhấn Enter hoặc click ra ngoài để lưu về Sản phẩm"
+                                className={`h-8 w-28 mx-auto px-2.5 rounded-lg border text-center text-xs transition focus:outline-none focus:bg-white focus:border-blue-500 focus:text-slate-900 ${
+                                  currentQuota > 0
+                                    ? "bg-amber-50/70 border-amber-300 text-amber-800 font-bold text-sm"
+                                    : "bg-slate-50 border-slate-200 text-slate-500 font-semibold"
+                                }`}
+                              />
+                            );
+                          })()}
                         </td>
 
                         {/* TỔNG CẦN NẤU (NỔI BẬT NHẤT) */}
@@ -1175,10 +1191,7 @@ export const KitchenProductionPage: React.FC = () => {
                       <td className="px-4 py-3 text-center text-sm font-black text-slate-200">
                         {summary.totalEffectiveStock.toLocaleString("vi-VN")}
                       </td>
-                      <td className="px-4 py-3 text-center text-slate-400">
-                        +{bufferConfig.defaultPercent}%
-                      </td>
-                      <td className="px-4 py-3 text-right text-sm font-black text-emerald-400">
+                      <td className="px-4 py-3 text-center text-sm font-black text-amber-300">
                         +{summary.totalBuffer.toLocaleString("vi-VN")}
                       </td>
                       <td className="px-4 py-3 text-right text-base font-black text-rose-400">
@@ -1275,18 +1288,6 @@ export const KitchenProductionPage: React.FC = () => {
           )}
         </div>
       </div>
-
-      {/* POPUP SỬA ĐỊNH MỨC AN TOÀN */}
-      <SafetyBufferModal
-        isOpen={isBufferModalOpen}
-        onClose={() => setIsBufferModalOpen(false)}
-        items={filteredItems}
-        onSaved={() => {
-          setItems(getKitchenProductionList(dateRange));
-          setBufferConfig(getSafetyBufferConfig());
-          showNotify("success", "Đã lưu định mức an toàn thành công!");
-        }}
-      />
 
       {/* MODAL CẬP NHẬT TỒN KHO THỰC TẾ BUỔI SÁNG (THIẾT KẾ ĐỒNG BỘ, HIỆN ĐẠI, CÓ XEM TRƯỚC KẾT QUẢ) */}
       {editingStockItem && modalPreview && (
@@ -1463,10 +1464,10 @@ export const KitchenProductionPage: React.FC = () => {
                 <div className="text-slate-400 font-bold">+</div>
                 <div>
                   <span className="text-amber-700 block mb-0.5">
-                    An toàn (+{modalPreview.pct}%)
+                    Định mức SX
                   </span>
                   <span className="text-sm font-bold text-amber-600">
-                    +{modalPreview.bufferQty} {editingStockItem.unit}
+                    +{modalPreview.productionQuota} {editingStockItem.unit}
                   </span>
                 </div>
                 <div className="text-slate-400 font-bold">=</div>

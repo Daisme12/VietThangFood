@@ -156,6 +156,7 @@ export class CustomersService {
         customerId,
         code: dto.code?.trim() ?? null,
         name: dto.name.trim(),
+        warehouseName: dto.warehouseName?.trim() || null,
         address: (dto.address ?? '').trim(),
         receiverName: dto.receiverName?.trim() ?? null,
         receiverPhone: dto.receiverPhone?.trim() ?? null,
@@ -190,6 +191,9 @@ export class CustomersService {
       data: {
         ...(dto.code !== undefined ? { code: dto.code?.trim() || null } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.warehouseName !== undefined
+          ? { warehouseName: dto.warehouseName?.trim() || null }
+          : {}),
         ...(dto.address !== undefined ? { address: dto.address.trim() } : {}),
         ...(dto.receiverName !== undefined
           ? { receiverName: dto.receiverName }

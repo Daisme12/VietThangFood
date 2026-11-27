@@ -509,7 +509,7 @@ export const RevenueReportPage: React.FC = () => {
       if (filterLocation && o.locationName !== filterLocation) return false;
 
       // 4. Lọc theo Ship
-      if (filterShipper && (o.shipperName || 'A Lương') !== filterShipper) return false;
+      if (filterShipper && (o.shipperName || '') !== filterShipper) return false;
 
       return true;
     });

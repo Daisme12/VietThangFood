@@ -12,6 +12,9 @@ import {
   EditOutlined,
   DeleteOutlined,
   PlusOutlined,
+  PlusCircleOutlined,
+  CheckCircleOutlined,
+  FireOutlined,
   DownOutlined,
   RightOutlined,
 } from '@ant-design/icons';
@@ -28,6 +31,7 @@ import {
 import {
   KitchenProductionItem,
   getKitchenProductionList,
+  getDateFilteredOrders,
   getSharedDateFilter,
   saveSharedDateFilter,
   syncOrdersFromBackend,
@@ -102,13 +106,15 @@ export const KitchenBatchConversionPage: React.FC = () => {
   }, [dateRange, selectedDayTab]);
 
   const [searchKeyword, setSearchKeyword] = useState<string>('');
-  const [filterCategory, setFilterCategory] = useState<string>('all');
 
   // Lưu trạng thái mở xem nguyên vật liệu khi ấn vào dòng sản phẩm
   const [expandedSkus, setExpandedSkus] = useState<Record<string, boolean>>({});
 
   const [items, setItems] = useState<KitchenProductionItem[]>(() =>
     getKitchenProductionList(dateRange),
+  );
+  const [totalApprovedCount, setTotalApprovedCount] = useState<number>(
+    () => getDateFilteredOrders(dateRange).length,
   );
   const [recipesMap, setRecipesMap] = useState<Record<string, ProductBatchRecipe>>(() =>
     getAllBatchRecipes(),
@@ -203,6 +209,7 @@ export const KitchenBatchConversionPage: React.FC = () => {
   useEffect(() => {
     const reloadOrders = () => {
       setItems(getKitchenProductionList(dateRange));
+      setTotalApprovedCount(getDateFilteredOrders(dateRange).length);
       setRecipesMap(getAllBatchRecipes());
     };
     const handleGlobalRefresh = () => {
@@ -262,19 +269,10 @@ export const KitchenBatchConversionPage: React.FC = () => {
     });
   };
 
-  const availableCategories = useMemo(() => {
-    const set = new Set<string>();
-    mergedItems.forEach((it) => {
-      if (it.category) set.add(it.category);
-    });
-    return Array.from(set);
-  }, [mergedItems]);
-
   // Tính toán quy đổi từ Tổng Bếp sang Số Mẻ
   const batchRows: EnrichedBatchRow[] = useMemo(() => {
     return mergedItems
       .filter((it) => {
-        if (filterCategory !== 'all' && it.category !== filterCategory) return false;
         if (searchKeyword.trim()) {
           const kw = searchKeyword.toLowerCase();
           const recipe = recipesMap[it.sku] || getBatchRecipeForProduct(it.sku, it.name, it.unit);
@@ -315,7 +313,7 @@ export const KitchenBatchConversionPage: React.FC = () => {
           totalIngredients,
         };
       });
-  }, [mergedItems, filterCategory, searchKeyword, recipesMap, overridesMap]);
+  }, [mergedItems, searchKeyword, recipesMap, overridesMap]);
 
   // Chia danh sách làm 2 cột song song khi IN RA SẢN XUẤT (Chỉ gồm Số mẻ & Số lượng)
   const { printLeftRows, printRightRows } = useMemo(() => {
@@ -542,8 +540,8 @@ export const KitchenBatchConversionPage: React.FC = () => {
 
   return (
     <div className="space-y-3 pb-16">
-      {/* SUB-HEADER ĐƠN GIẢN: QUAY LẠI TỔNG BẾP SẢN XUẤT */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 print:hidden">
+      {/* SUB-HEADER ĐIỀU HƯỚNG NHANH (ĐỒNG BỘ VỚI TRANG TỔNG BẾP SẢN XUẤT) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 print:hidden">
         <div className="flex items-center gap-2 text-xs">
           <button
             type="button"
@@ -557,6 +555,55 @@ export const KitchenBatchConversionPage: React.FC = () => {
           <span className="font-extrabold text-slate-800 uppercase tracking-wide">
             QUY ĐỔI MẺ SẢN XUẤT &amp; NGUYÊN LIỆU
           </span>
+        </div>
+
+        {/* Cụm điều hướng nhanh: Danh sách đơn hàng - Tổng bếp sản xuất - Quy đổi Mẻ & Nguyên liệu - Tạo phiếu mới */}
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 bg-slate-200/80 p-1 rounded-xl text-xs font-bold border border-slate-300/60 overflow-x-auto whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => navigate('/orders/list')}
+              className="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1.5 cursor-pointer"
+            >
+              <CheckCircleOutlined className="text-emerald-500" />
+              <span>Danh sách đơn hàng</span>
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">
+                {totalApprovedCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('/kitchen/production')}
+              className="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1.5 cursor-pointer"
+            >
+              <FireOutlined className="text-rose-600" />
+              <span>Tổng bếp sản xuất</span>
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px]">
+                {items.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="px-3.5 py-1.5 rounded-lg bg-white text-slate-900 font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <AppstoreOutlined className="text-blue-600" />
+              <span>Quy đổi Mẻ &amp; Nguyên liệu</span>
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px]">
+                {batchRows.length}
+              </span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => navigate('/orders/add')}
+            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+          >
+            <PlusCircleOutlined />
+            <span>Tạo phiếu hàng</span>
+          </button>
         </div>
       </div>
 
@@ -621,9 +668,9 @@ export const KitchenBatchConversionPage: React.FC = () => {
         </div>
       </div>
 
-      {/* BỘ LỌC ĐƠN GIẢN (NGÀY + NHÓM MÓN + TÌM KIẾM) */}
+      {/* BỘ LỌC ĐƠN GIẢN (NGÀY + TÌM KIẾM) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs print:hidden">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
           <DateRangePicker
             value={dateRange}
             onChange={(val) => {
@@ -642,33 +689,6 @@ export const KitchenBatchConversionPage: React.FC = () => {
             }}
             className="w-full"
           />
-
-          <FormControl fullWidth size="small">
-            <Select
-              value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value)}
-              displayEmpty
-              renderValue={(val) => {
-                if (!val || val === 'all') {
-                  return (
-                    <span className="text-slate-600 font-normal">
-                      Tất cả phân loại món ({mergedItems.length})
-                    </span>
-                  );
-                }
-                return <span className="font-normal text-slate-800">{val}</span>;
-              }}
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="all">Tất cả phân loại món ({mergedItems.length})</MenuItem>
-              {availableCategories.map((cat) => (
-                <MenuItem key={cat} value={cat}>
-                  {cat}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
 
           <div className="relative">
             <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none" />
@@ -989,8 +1009,8 @@ export const KitchenBatchConversionPage: React.FC = () => {
                           {item.totalPlanQty.toLocaleString('vi-VN')} {item.unit}
                         </div>
                         <div className="text-[10.5px] text-slate-500">
-                          Đơn {item.orderDeliveryQty} | Tồn {Math.max(0, item.morningStock)} | Bù +
-                          {item.safetyBufferQty}
+                          Đơn {item.orderDeliveryQty} | Tồn {Math.max(0, item.morningStock)} | ĐM +
+                          {item.productionQuota ?? item.safetyBufferQty}
                         </div>
                       </td>
 

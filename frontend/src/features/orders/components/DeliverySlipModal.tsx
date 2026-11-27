@@ -178,13 +178,8 @@ export const DeliverySlipSingleView: React.FC<{
   return (
     <div className="space-y-4 print:space-y-3 text-slate-800 text-xs">
       {/* PHẦN 1: THÔNG TIN ĐƠN VỊ GIAO HÀNG & LOGO ICON CÔNG TY (KHỚP ẢNH MẪU media_1795026579697_4e2dc8d7.jpg) */}
-      <div className="flex items-center gap-3 sm:gap-4">
-        <img
-          src="/logo-leaf.png"
-          alt="VietThangFood Icon"
-          className="h-16 sm:h-20 w-auto object-contain shrink-0"
-        />
-        <div className="space-y-0.5 text-slate-700 leading-relaxed text-xs">
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-0.5 text-slate-700 leading-relaxed text-xs text-left">
           <div>
             <span className="text-slate-600">Đơn vị giao hàng: </span>
             <strong className="text-slate-900 font-bold uppercase tracking-wide">
@@ -208,6 +203,11 @@ export const DeliverySlipSingleView: React.FC<{
             <span className="text-slate-800 font-semibold">{companyInfo.phone}</span>
           </div>
         </div>
+        <img
+          src="/logo-full.png"
+          alt="VietThangFoods Logo"
+          className="h-14 sm:h-16 max-w-[220px] sm:max-w-[260px] w-auto object-contain shrink-0"
+        />
       </div>
 
       {/* PHẦN 2: TIÊU ĐỀ PHIẾU GIAO HÀNG (KHI IN BỎ KHUNG VIỀN NỀN XÁM) */}
@@ -414,8 +414,10 @@ export const DeliverySlipSingleView: React.FC<{
             </div>
             <div className="text-[11px] text-slate-400 italic">(Ký, ghi rõ họ tên)</div>
             <div className="h-12" />
-            <div className="font-bold text-slate-900 text-xs">
-              {activeOrder.shipperName || 'A Lương'}
+            <div className="font-bold text-slate-900 text-xs min-h-[16px]">
+              {activeOrder.shipperName && activeOrder.shipperName !== 'Chưa chọn ship'
+                ? activeOrder.shipperName
+                : ''}
             </div>
           </div>
         </div>

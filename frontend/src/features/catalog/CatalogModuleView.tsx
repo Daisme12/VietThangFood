@@ -12,7 +12,7 @@ export const CatalogModuleView: React.FC = () => (
       <div className="flex items-center gap-2 text-xs">
         <span className="text-blue-600 font-semibold">Home</span>
         <span className="text-slate-400">/</span>
-        <span className="font-extrabold text-slate-800 tracking-wide uppercase">QL HÀNG HOÁ</span>
+        <span className="font-extrabold text-slate-800 tracking-wide uppercase">DATA SẢN PHẨM</span>
       </div>
       <div className="flex items-center bg-slate-200/80 p-1 rounded-xl text-xs font-bold border border-slate-300/60 gap-0.5">
         {TABS.map((t) => (

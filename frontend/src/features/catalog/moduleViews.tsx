@@ -44,7 +44,7 @@ export const CustomersModuleView = makeModuleView('QL KHÁCH HÀNG & GIAO VẬN'
   { to: '/customers/shippers', label: 'Đơn vị Ship' },
 ]);
 
-export const ProductionModuleView = makeModuleView('KẾ HOẠCH SẢN XUẤT', [
+export const ProductionModuleView = makeModuleView('JOB DAYS', [
   { to: '/kitchen/production', label: 'Tổng bếp sản xuất' },
   { to: '/kitchen/batch', label: 'Quy đổi Mẻ sản xuất' },
 ]);

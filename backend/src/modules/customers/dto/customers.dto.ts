@@ -32,6 +32,10 @@ export class CreateCustomerLocationDto {
 
   @IsOptional()
   @IsString()
+  warehouseName?: string;
+
+  @IsOptional()
+  @IsString()
   address?: string;
 
   @IsOptional()
@@ -75,6 +79,10 @@ export class UpdateCustomerLocationDto {
   @IsOptional()
   @IsString()
   name?: string;
+
+  @IsOptional()
+  @IsString()
+  warehouseName?: string;
 
   @IsOptional()
   @IsString()

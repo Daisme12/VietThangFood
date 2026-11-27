@@ -34,6 +34,7 @@ export interface MasterProduct {
   vatRate?: number;
   batchSize?: number;
   safetyStock: number;
+  productionQuota?: number;
   note: string;
   active: boolean;
 }
@@ -80,6 +81,7 @@ export interface MasterLocation {
   id: string;
   code: string;
   name: string;
+  warehouseName?: string;
   customerId: string;
   regionId?: string;
   shipperId?: string;
@@ -250,6 +252,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         vatRate: Number(p.vatRate ?? 0),
         batchSize: Number(p.batchSize ?? 50),
         safetyStock: Number(p.safetyStock ?? 0),
+        productionQuota: Number(p.productionQuota ?? 0),
         note: p.note ?? '',
         active: !p.isHidden,
       }));
@@ -302,6 +305,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
             id: String(loc.id),
             code: loc.code ?? `LOC-${loc.id}`,
             name: loc.name,
+            warehouseName: loc.warehouseName ?? '',
             customerId: String(c.id),
             regionId: loc.regionId ? String(loc.regionId) : '',
             shipperId: loc.shipperId ? String(loc.shipperId) : '',
@@ -439,6 +443,7 @@ async function pushUpsertToBackend(
         vatRate: Number(item.vatRate ?? 0),
         batchSize: Number(item.batchSize ?? 50),
         safetyStock: Number(item.safetyStock ?? 0),
+        productionQuota: Number(item.productionQuota ?? 0),
         note: item.note,
         ...hiddenPatch,
       };
@@ -536,6 +541,7 @@ async function pushUpsertToBackend(
       const payload = {
         code: item.code,
         name: item.name,
+        warehouseName: item.warehouseName ?? '',
         address: item.address,
         receiverName: item.contactName,
         receiverPhone: '',

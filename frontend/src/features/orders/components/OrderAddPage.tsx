@@ -43,6 +43,10 @@ import {
   DeliverySlipModal,
   DeliverySlipData,
 } from './DeliverySlipModal';
+import {
+  QuickCreateEntityModal,
+  QuickCreateEntityMode,
+} from './QuickCreateEntityModal';
 
 export interface ProductMaster {
   id: string;
@@ -118,6 +122,7 @@ function parseDateStr(str?: string): DateRangePickerValue {
 
 export const OrderAddPage: React.FC = () => {
   const navigate = useNavigate();
+  const [quickAddMode, setQuickAddMode] = useState<QuickCreateEntityMode | null>(null);
   const locationState = useLocation();
   const params = useParams<{ id: string }>();
 
@@ -842,6 +847,9 @@ export const OrderAddPage: React.FC = () => {
             }}
             shippingMethod={shipper}
             onShippingMethodChange={setShipper}
+            onQuickAddCustomer={() => setQuickAddMode('customer')}
+            onQuickAddLocation={() => setQuickAddMode('location')}
+            onQuickAddShipper={() => setQuickAddMode('shipper')}
           />
 
           {/* CẢNH BÁO ĐÃ CÓ PHIẾU GIAO HÀNG TRÙNG NGÀY THEO ĐỊA ĐIỂM (CHUẨN THEO ẢNH MẪU) */}
@@ -861,7 +869,7 @@ export const OrderAddPage: React.FC = () => {
                         address: existingOrderWarning.address,
                         contactPerson: existingOrderWarning.contactPerson,
                         salesPerson: existingOrderWarning.salesPerson,
-                        shipperName: 'A Lương',
+                        shipperName: '',
                         items: [
                           {
                             id: 'p1',
@@ -1213,7 +1221,7 @@ export const OrderAddPage: React.FC = () => {
                       contactPerson: locObj?.name || '—',
                       locationName: locObj?.name || undefined,
                       hideVat: isVatDisabledForLocation,
-                      shipperName: shipObj?.label || 'Chưa chọn ship',
+                      shipperName: shipObj?.label || '',
                       note: note,
                       items: selectedList.map((item) => ({
                         id: item.id,
@@ -1399,6 +1407,27 @@ export const OrderAddPage: React.FC = () => {
         isOpen={isSlipModalOpen}
         onClose={() => setIsSlipModalOpen(false)}
         order={slipModalData}
+      />
+
+      {/* POPUP TẠO NHANH KHÁCH HÀNG / ĐỊA ĐIỂM / SHIP */}
+      <QuickCreateEntityModal
+        mode={quickAddMode}
+        onClose={() => setQuickAddMode(null)}
+        defaultCustomerId={customer}
+        onCreatedCustomer={(newCustId) => {
+          setCustomer(newCustId);
+          setLocation('');
+        }}
+        onCreatedLocation={(newLocId, custId, newShipperId) => {
+          setCustomer(custId);
+          setLocation(newLocId);
+          if (newShipperId) {
+            setShipper(newShipperId);
+          }
+        }}
+        onCreatedShipper={(newShipperId) => {
+          setShipper(newShipperId);
+        }}
       />
     </div>
   );

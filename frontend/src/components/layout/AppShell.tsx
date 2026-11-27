@@ -113,7 +113,7 @@ const MENU_DATA: MainMenuItem[] = [
   },
   {
     id: 'production',
-    label: 'KẾ HOẠCH SẢN XUẤT',
+    label: 'JOB DAYS',
     icon: <CalendarOutlined />,
     items: [
       { label: 'TỔNG BẾP SẢN XUẤT', to: '/kitchen/production', icon: <FireOutlined /> },
@@ -122,7 +122,7 @@ const MENU_DATA: MainMenuItem[] = [
   },
   {
     id: 'products',
-    label: 'QL HÀNG HOÁ',
+    label: 'DATA SẢN PHẨM',
     icon: <TagsOutlined />,
     items: [
       { label: 'DANH SÁCH SẢN PHẨM', to: '/catalog/products', icon: <BarsOutlined /> },

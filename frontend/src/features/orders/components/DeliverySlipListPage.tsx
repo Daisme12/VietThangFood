@@ -460,17 +460,6 @@ export const DeliverySlipListPage: React.FC = () => {
     order: ApprovedOrderRecord,
     opts?: { silent?: boolean },
   ): Promise<boolean> => {
-    const basePxkCode = order.code.replace(/^(PGH|DH)/, "PXK");
-    const usedCodes = new Set(orders.map((o) => o.code));
-    let pxkCode = basePxkCode;
-    if (usedCodes.has(pxkCode)) {
-      let seq = 2;
-      while (usedCodes.has(`${basePxkCode}-${seq}`)) {
-        seq++;
-      }
-      pxkCode = `${basePxkCode}-${seq}`;
-    }
-
     const numericOrderId = Number(order.id);
     if (Number.isNaN(numericOrderId) || numericOrderId <= 0) {
       if (!opts?.silent) {
@@ -483,24 +472,30 @@ export const DeliverySlipListPage: React.FC = () => {
     }
 
     try {
-      await httpRequest(`/orders/${numericOrderId}/create-pxk`, {
-        method: "POST",
-        body: JSON.stringify({ code: pxkCode }),
-      });
+      const createdPxk = await httpRequest<{ code?: string }>(
+        `/orders/${numericOrderId}/create-pxk`,
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        },
+      );
       if (!opts?.silent) {
         await syncOrdersFromBackend(true);
-        showNotify("success", `Đã tạo Phiếu xuất kho ${pxkCode} thành công!`);
+        showNotify(
+          "success",
+          `Đã tạo Phiếu xuất kho ${createdPxk?.code || ""} thành công!`,
+        );
       }
       return true;
     } catch (err: any) {
       console.error(
-        `[DeliverySlipListPage] Lỗi lưu PXK ${pxkCode} lên Backend POST /orders/${numericOrderId}/create-pxk:`,
+        `[DeliverySlipListPage] Lỗi lưu PXK lên Backend POST /orders/${numericOrderId}/create-pxk:`,
         err,
       );
       if (!opts?.silent) {
         showNotify(
           "error",
-          `Không tạo được Phiếu xuất kho ${pxkCode}: ${err?.message || "Lỗi kết nối cơ sở dữ liệu"}`,
+          `Không tạo được Phiếu xuất kho: ${err?.message || "Lỗi kết nối cơ sở dữ liệu"}`,
         );
       }
       return false;
@@ -781,7 +776,7 @@ export const DeliverySlipListPage: React.FC = () => {
     address: order.locationAddress,
     contactPerson: order.contactPerson,
     salesPerson: order.salesPerson || "",
-    shipperName: order.shipperName || "A Lương",
+    shipperName: order.shipperName || "",
     note: order.note || "",
     items: order.items.map((it) => ({
       id: it.id,

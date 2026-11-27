@@ -9,11 +9,11 @@ export interface CompanyDeliveryInfo {
 }
 
 export const DEFAULT_COMPANY_DELIVERY_INFO: CompanyDeliveryInfo = {
-  companyName: 'CÔNG TY TNHH VIET THANG FOOD',
-  address: 'Long Biên',
-  taxId: '01N8006168',
-  representative: '(Ông) Nguyễn Văn Thắng',
-  phone: '086',
+  companyName: 'Công ty TNHH Chế Biến Thực Phẩm Việt Thắng',
+  address: 'Tổ 2 Mạch Lũng, Thiên Lộc TP Hà Nội',
+  taxId: '0109969184',
+  representative: 'Ông Tống Tiến Dũng',
+  phone: '0942996424- 0916992464',
 };
 
 const STORAGE_KEY = 'vietthang_delivery_company_info';

@@ -286,19 +286,7 @@ export class OrdersService {
         throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
       }
 
-      const defaultPxkBase = parent.code.replace(/^(PGH|DH)/, 'PXK');
-      const basePxkCode = requestedCode?.trim() || defaultPxkBase;
-      let finalCode = basePxkCode;
-      let seq = 2;
-      while (
-        await tx.order.findUnique({
-          where: { code: finalCode },
-          select: { id: true },
-        })
-      ) {
-        finalCode = `${defaultPxkBase}-${seq}`;
-        seq++;
-      }
+      const finalCode = requestedCode?.trim() || parent.code;
 
       const created = await tx.order.create({
         data: {
@@ -1084,42 +1072,28 @@ export class OrdersService {
   }
 
   /**
-   * Sinh mã đơn hàng tự động gọn: Năm(2 số)Tháng(2 số) + STT tăng dần trong tháng (VD: DH2611-0001).
-   * Qua tháng mới tự động reset lại từ 0001.
+   * Sinh mã đơn hàng tự động đơn giản 4 chữ số tăng dần (VD: 0001, 0002, 0003...).
    */
   private async generateNextOrderCode(
     tx: Prisma.TransactionClient,
-    orderDateStr: string,
+    _orderDateStr: string,
   ): Promise<string> {
-    const d = new Date(orderDateStr);
-    const year2 = String(d.getFullYear()).slice(-2);
-    const month2 = String(d.getMonth() + 1).padStart(2, '0');
-    const ym = `${year2}${month2}`;
-
-    const prefixRow = await tx.setting?.findUnique?.({
-      where: { settingKey: 'order_prefix' },
-    });
-    const orderPrefix = prefixRow?.settingValue?.trim() || 'DH';
-    const basePrefix = `${orderPrefix}${ym}-`;
-
-    const existingThisMonth = await tx.order?.findMany?.({
-      where: {
-        code: { startsWith: basePrefix },
-      },
+    const existingOrders = await tx.order?.findMany?.({
       select: { code: true },
     });
 
     let maxSeq = 0;
-    for (const row of existingThisMonth ?? []) {
-      const suffix = row.code.slice(basePrefix.length).split('-')[0];
-      const num = parseInt(suffix, 10);
-      if (!Number.isNaN(num) && num > maxSeq) {
-        maxSeq = num;
+    for (const row of existingOrders ?? []) {
+      const baseCode = (row.code || '').split('-')[0].trim();
+      if (/^\d+$/.test(baseCode)) {
+        const num = parseInt(baseCode, 10);
+        if (!Number.isNaN(num) && num > maxSeq) {
+          maxSeq = num;
+        }
       }
     }
 
-    const nextSeq = String(maxSeq + 1).padStart(4, '0');
-    return `${basePrefix}${nextSeq}`;
+    return String(maxSeq + 1).padStart(4, '0');
   }
 
   /**

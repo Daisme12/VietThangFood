@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Select, MenuItem, FormControl, ListSubheader } from '@mui/material';
 import { commonSelectSx, commonMenuProps } from '../../styles/commonUiTheme';
-import { SearchOutlined } from '@ant-design/icons';
+import { SearchOutlined, PlusOutlined } from '@ant-design/icons';
 import { DateRangePicker, DateRangePickerValue } from './DateRangePicker';
 import { getSystemToday } from '../../lib/formatters';
 import {
@@ -118,6 +118,11 @@ export interface OperationalFilterBarProps {
   customerLabel?: string;
   locationLabel?: string;
   shippingLabel?: string;
+
+  // Nút dấu cộng (+) thêm nhanh cạnh ô tìm kiếm trong dropdown
+  onQuickAddCustomer?: () => void;
+  onQuickAddLocation?: () => void;
+  onQuickAddShipper?: () => void;
 }
 
 export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
@@ -140,6 +145,9 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
   customerLabel = 'Chọn khách hàng',
   locationLabel = 'Chọn địa điểm',
   shippingLabel = 'Chọn ship / Giao vận',
+  onQuickAddCustomer,
+  onQuickAddLocation,
+  onQuickAddShipper,
 }) => {
   const fallbackOptions = useOperationalOptions();
 
@@ -154,6 +162,11 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
 
   const [customerSearch, setCustomerSearch] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
+  const [shipperSearch, setShipperSearch] = useState('');
+
+  const [customerMenuOpen, setCustomerMenuOpen] = useState(false);
+  const [locationMenuOpen, setLocationMenuOpen] = useState(false);
+  const [shipperMenuOpen, setShipperMenuOpen] = useState(false);
 
   // Lọc real-time khách hàng & địa điểm
   const filteredCustomers = effectiveCustomers.filter(
@@ -205,6 +218,10 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
       l.name.toLowerCase().includes(locationSearch.toLowerCase()) ||
       l.note.toLowerCase().includes(locationSearch.toLowerCase()) ||
       (l.address && l.address.toLowerCase().includes(locationSearch.toLowerCase()))
+  );
+
+  const filteredShipping = effectiveShipping.filter((s) =>
+    s.label.toLowerCase().includes(shipperSearch.toLowerCase()),
   );
 
   const fmtShort = (d: Date) =>
@@ -297,6 +314,8 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
         <div className="w-full">
           <FormControl fullWidth size="small">
             <Select
+              open={customerMenuOpen}
+              onOpen={() => setCustomerMenuOpen(true)}
               value={customer}
               onChange={(e) => {
                 const newCust = e.target.value;
@@ -305,7 +324,10 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                   onLocationChange('');
                 }
               }}
-              onClose={() => setCustomerSearch('')}
+              onClose={() => {
+                setCustomerMenuOpen(false);
+                setCustomerSearch('');
+              }}
               displayEmpty
               renderValue={(selected) => {
                 if (!selected) {
@@ -351,26 +373,43 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                 }}
               >
                 <div
-                  className="relative"
+                  className="flex items-center gap-1.5"
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
                 >
-                  <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
-                  <input
-                    type="text"
-                    placeholder="Tìm nhanh khách hàng (tên, trường)..."
-                    value={customerSearch}
-                    onChange={(e) => setCustomerSearch(e.target.value)}
-                    className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
-                    autoFocus
-                  />
-                  {customerSearch && (
+                  <div className="relative flex-1">
+                    <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="Tìm nhanh khách hàng (tên, trường)..."
+                      value={customerSearch}
+                      onChange={(e) => setCustomerSearch(e.target.value)}
+                      className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
+                      autoFocus
+                    />
+                    {customerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomerSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {onQuickAddCustomer && (
                     <button
                       type="button"
-                      onClick={() => setCustomerSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCustomerMenuOpen(false);
+                        setCustomerSearch('');
+                        onQuickAddCustomer();
+                      }}
+                      title="Thêm nhanh khách hàng mới"
+                      className="h-8 w-8 rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 cursor-pointer transition shadow-2xs"
                     >
-                      ×
+                      <PlusOutlined className="text-xs font-bold" />
                     </button>
                   )}
                 </div>
@@ -441,9 +480,14 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
         <div className="w-full">
           <FormControl fullWidth size="small">
             <Select
+              open={locationMenuOpen}
+              onOpen={() => setLocationMenuOpen(true)}
               value={location}
               onChange={(e) => onLocationChange(e.target.value)}
-              onClose={() => setLocationSearch('')}
+              onClose={() => {
+                setLocationMenuOpen(false);
+                setLocationSearch('');
+              }}
               displayEmpty
               renderValue={(selected) => {
                 if (!selected) {
@@ -489,26 +533,43 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
                 }}
               >
                 <div
-                  className="relative"
+                  className="flex items-center gap-1.5"
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
                 >
-                  <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
-                  <input
-                    type="text"
-                    placeholder="Tìm địa điểm..."
-                    value={locationSearch}
-                    onChange={(e) => setLocationSearch(e.target.value)}
-                    className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
-                    autoFocus
-                  />
-                  {locationSearch && (
+                  <div className="relative flex-1">
+                    <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="Tìm địa điểm..."
+                      value={locationSearch}
+                      onChange={(e) => setLocationSearch(e.target.value)}
+                      className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
+                      autoFocus
+                    />
+                    {locationSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setLocationSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {onQuickAddLocation && (
                     <button
                       type="button"
-                      onClick={() => setLocationSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setLocationMenuOpen(false);
+                        setLocationSearch('');
+                        onQuickAddLocation();
+                      }}
+                      title="Thêm nhanh địa điểm mới"
+                      className="h-8 w-8 rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 cursor-pointer transition shadow-2xs"
                     >
-                      ×
+                      <PlusOutlined className="text-xs font-bold" />
                     </button>
                   )}
                 </div>
@@ -582,8 +643,14 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
         <div className="w-full">
           <FormControl fullWidth size="small">
             <Select
+              open={shipperMenuOpen}
+              onOpen={() => setShipperMenuOpen(true)}
               value={shippingMethod}
               onChange={(e) => onShippingMethodChange(e.target.value)}
+              onClose={() => {
+                setShipperMenuOpen(false);
+                setShipperSearch('');
+              }}
               displayEmpty
               renderValue={(selected) => {
                 if (!selected) {
@@ -617,14 +684,74 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
               sx={commonSelectSx}
               MenuProps={commonMenuProps}
             >
+              {/* Search nhanh ship / giao vận + nút (+) thêm nhanh */}
+              <ListSubheader
+                disableSticky={false}
+                sx={{
+                  p: 1.5,
+                  pb: 1,
+                  backgroundColor: '#ffffff',
+                  borderBottom: '1px solid #f1f5f9',
+                  lineHeight: 'normal',
+                }}
+              >
+                <div
+                  className="flex items-center gap-1.5"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <div className="relative flex-1">
+                    <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="Tìm ship / giao vận..."
+                      value={shipperSearch}
+                      onChange={(e) => setShipperSearch(e.target.value)}
+                      className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
+                      autoFocus
+                    />
+                    {shipperSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setShipperSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {onQuickAddShipper && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShipperMenuOpen(false);
+                        setShipperSearch('');
+                        onQuickAddShipper();
+                      }}
+                      title="Thêm nhanh đơn vị ship / giao vận"
+                      className="h-8 w-8 rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 cursor-pointer transition shadow-2xs"
+                    >
+                      <PlusOutlined className="text-xs font-bold" />
+                    </button>
+                  )}
+                </div>
+              </ListSubheader>
+
               <MenuItem value="">
                 <em className="text-slate-400">Tất cả giao vận</em>
               </MenuItem>
-              {effectiveShipping.map((s) => (
-                <MenuItem key={s.id} value={s.id}>
-                  {s.label}
-                </MenuItem>
-              ))}
+              {filteredShipping.length > 0 ? (
+                filteredShipping.map((s) => (
+                  <MenuItem key={s.id} value={s.id}>
+                    {s.label}
+                  </MenuItem>
+                ))
+              ) : (
+                <div className="py-4 text-center text-xs text-slate-400">
+                  Không tìm thấy đơn vị ship phù hợp
+                </div>
+              )}
             </Select>
           </FormControl>
         </div>
