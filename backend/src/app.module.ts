@@ -14,6 +14,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { RealtimeEventsModule } from './modules/events/realtime-events.module';
+import { TelegramModule } from './modules/telegram/telegram.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { RealtimeEventsModule } from './modules/events/realtime-events.module';
     InventoryModule,
     ReportsModule,
     SettingsModule,
+    TelegramModule,
   ],
 })
 export class AppModule {}

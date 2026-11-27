@@ -236,17 +236,18 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
         note: it.note ?? '',
       })),
     }));
-    // Đồng bộ trạng thái đã thu công nợ (isPaid) từ MySQL xuống cache
+    // Đồng bộ trạng thái đã thu công nợ (isPaid) từ MySQL xuống đúng key STORAGE_KEY_PAID_ORDERS
     try {
-      const paidRaw = localStorage.getItem('vietthang_debt_paid_map_v1');
-      const paidMap: Record<string, boolean> = paidRaw ? JSON.parse(paidRaw) : {};
+      const paidMap: Record<string, boolean> = {};
       for (const o of apiOrders) {
         if (o.isPaid === true) {
           paidMap[String(o.id)] = true;
           if (o.code) paidMap[String(o.code)] = true;
         }
       }
-      localStorage.setItem('vietthang_debt_paid_map_v1', JSON.stringify(paidMap));
+      localStorage.setItem(STORAGE_KEY_PAID_ORDERS, JSON.stringify(paidMap));
+      localStorage.removeItem('vietthang_debt_paid_map_v1');
+      window.dispatchEvent(new Event(PAID_ORDERS_EVENT));
     } catch {
       // ignore
     }

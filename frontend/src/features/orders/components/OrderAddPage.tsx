@@ -266,9 +266,7 @@ export const OrderAddPage: React.FC = () => {
   });
   const [note, setNote] = useState(() => {
     if (isCopyMode) {
-      return copyOrder?.note
-        ? `${copyOrder.note} (Sao chép từ ${copyCode})`
-        : `Sao chép từ ${copyCode}`;
+      return copyOrder?.note || '';
     }
     return editOrder?.note || '';
   });

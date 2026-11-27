@@ -286,8 +286,8 @@ export class OrdersService {
         throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
       }
 
-      const basePxkCode =
-        requestedCode?.trim() || parent.code.replace(/^PGH/, 'PXK');
+      const defaultPxkBase = parent.code.replace(/^(PGH|DH)/, 'PXK');
+      const basePxkCode = requestedCode?.trim() || defaultPxkBase;
       let finalCode = basePxkCode;
       let seq = 2;
       while (
@@ -296,7 +296,7 @@ export class OrdersService {
           select: { id: true },
         })
       ) {
-        finalCode = `${parent.code.replace(/^PGH/, 'PXK')}-${seq}`;
+        finalCode = `${defaultPxkBase}-${seq}`;
         seq++;
       }
 
@@ -314,7 +314,7 @@ export class OrdersService {
           deliveryAt: parent.deliveryAt,
           status: OrderStatus.delivered,
           checkLevel: parent.checkLevel,
-          note: `Phiếu xuất kho từ ${parent.code}`,
+          note: parent.note || null,
           totalBeforeVat: parent.totalBeforeVat,
           totalVat: parent.totalVat,
           totalAmount: parent.totalAmount,

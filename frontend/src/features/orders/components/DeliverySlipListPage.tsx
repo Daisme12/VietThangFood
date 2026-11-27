@@ -460,7 +460,7 @@ export const DeliverySlipListPage: React.FC = () => {
     order: ApprovedOrderRecord,
     opts?: { silent?: boolean },
   ): Promise<boolean> => {
-    const basePxkCode = order.code.replace("PGH", "PXK");
+    const basePxkCode = order.code.replace(/^(PGH|DH)/, "PXK");
     const usedCodes = new Set(orders.map((o) => o.code));
     let pxkCode = basePxkCode;
     if (usedCodes.has(pxkCode)) {
@@ -512,7 +512,7 @@ export const DeliverySlipListPage: React.FC = () => {
       (o) =>
         (o.kind === "pxk" || o.code.startsWith("PXK")) &&
         (o.parentCode === order.code ||
-          o.code.startsWith(order.code.replace("PGH", "PXK"))),
+          o.code.startsWith(order.code.replace(/^(PGH|DH)/, "PXK"))),
     );
 
     if (existingPXKs.length > 0) {

@@ -2,10 +2,12 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TelegramService } from '../telegram/telegram.service';
 import { ChangePasswordDto, GoogleLoginDto, LoginDto } from './dto/auth.dto';
 import { ROLE_PERMISSIONS_MATRIX } from './roles.guard';
 
@@ -22,7 +24,10 @@ export class AuthService {
   private readonly jwtSecret =
     process.env.JWT_SECRET ?? 'vietthangfood-erp-secret-key-2026';
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly telegramService?: TelegramService,
+  ) {}
 
   /**
    * Mã hóa mật khẩu an toàn (tương thích định dạng $scrypt$ hoặc $2b$ bcrypt seed).
@@ -244,6 +249,7 @@ export class AuthService {
       });
 
       if (user.status === 'pending') {
+        void this.telegramService?.notifyNewPendingUser(user);
         return {
           status: 'pending' as const,
           message:
@@ -300,6 +306,7 @@ export class AuthService {
       }
 
       if (user.status === 'pending') {
+        void this.telegramService?.notifyNewPendingUser(user);
         return {
           status: 'pending' as const,
           message:
