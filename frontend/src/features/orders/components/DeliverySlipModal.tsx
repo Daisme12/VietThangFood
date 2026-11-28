@@ -204,9 +204,9 @@ export const DeliverySlipSingleView: React.FC<{
           </div>
         </div>
         <img
-          src="/logo-full.png"
+          src="/logo-leaf-512.png"
           alt="VietThangFoods Logo"
-          className="h-14 sm:h-16 max-w-[220px] sm:max-w-[260px] w-auto object-contain shrink-0"
+          className="h-14 w-14 sm:h-16 sm:w-16 object-contain shrink-0"
         />
       </div>
 
