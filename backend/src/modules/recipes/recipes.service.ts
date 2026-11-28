@@ -71,6 +71,7 @@ export class RecipesService {
           materialName: ri.material.name,
           materialUnit: ri.material.unit,
           bomQtyPerProductUnit: ri.qty.toFixed(4),
+          qtyPerBatch: ri.qtyPerBatch.toFixed(4),
           currentMaterialStock: currentMaterialStock.toFixed(3),
           maxProducableUnitsByMaterial: maxUnitsByThisMaterial,
         };
@@ -94,6 +95,7 @@ export class RecipesService {
         productName: product.name,
         categoryName: product.category.name,
         unit: product.unit,
+        batchSize: product.batchSize || 50,
         packageSpec: product.packageSpec,
         maxProducableUnits,
         limitingMaterialCode: limitingIngredient?.materialCode ?? null,

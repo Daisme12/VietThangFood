@@ -7,14 +7,9 @@ import {
   WarningOutlined,
   ExperimentOutlined,
   FireOutlined,
-  ReloadOutlined,
-  CheckOutlined,
-  CloseOutlined,
 } from '@ant-design/icons';
 import { format } from 'date-fns';
-import { useQueryClient } from '@tanstack/react-query';
 import {
-  INVENTORY_QUERY_KEYS,
   useInventoryReport,
   useWasteLossHistory,
 } from '../hooks/useInventory';
@@ -25,13 +20,6 @@ import {
   DateRangePicker,
   DateRangePickerValue,
 } from '../../../components/ui/DateRangePicker';
-import { httpRequest } from '../../../lib/httpClient';
-import { showNotify } from '../../../lib/notify';
-import {
-  MASTER_KEYS,
-  MasterProduct,
-  refreshMasterList,
-} from '../../../lib/masterDataStore';
 import {
   commonSelectSx,
   commonMenuProps,
@@ -39,8 +27,6 @@ import {
 } from './inventoryUiShared';
 
 export const InventoryReportPage: React.FC = () => {
-  const queryClient = useQueryClient();
-
   const defaultDates = useMemo(() => {
     const now = getSystemToday();
     const today = format(now, 'yyyy-MM-dd');
@@ -59,13 +45,6 @@ export const InventoryReportPage: React.FC = () => {
   const [quickFilter, setQuickFilter] = useState<'week' | 'month' | 'today'>('week');
   const [keyword, setKeyword] = useState<string>('');
   const [filterStockStatus, setFilterStockStatus] = useState<'all' | 'low'>('all');
-
-  // Modal ghi nhận hao hụt & chốt / reset tồn thành phẩm
-  const [reconcileRow, setReconcileRow] = useState<InventoryReportRow | null>(null);
-  const [wasteQtyInput, setWasteQtyInput] = useState<string>('0');
-  const [targetStockInput, setTargetStockInput] = useState<string>('0');
-  const [reconcileNote, setReconcileNote] = useState<string>('');
-  const [isReconciling, setIsReconciling] = useState<boolean>(false);
 
   const reportQuery = useMemo(
     () => ({
@@ -134,100 +113,6 @@ export const InventoryReportPage: React.FC = () => {
     } else {
       setFromDate(defaultDates.firstOfMonth);
       setToDate(defaultDates.today);
-    }
-  };
-
-  const handleOpenReconcile = (row: InventoryReportRow) => {
-    const closing = Number(row.closingStock) || 0;
-    const produced = Number(row.productionQty) || 0;
-    const delivered = Number(row.exportDeliveryQty) || 0;
-    const suggestedWaste =
-      closing !== 0
-        ? Math.abs(closing)
-        : Math.abs(produced - delivered);
-    setReconcileRow(row);
-    setWasteQtyInput(String(Number(suggestedWaste.toFixed(3))));
-    setTargetStockInput('0');
-    setReconcileNote('');
-  };
-
-  const handleSubmitReconcile = async () => {
-    if (!reconcileRow || isReconciling) return;
-    const wasteNum = Number(wasteQtyInput);
-    const targetNum = Number(targetStockInput);
-    if (Number.isNaN(wasteNum) || wasteNum < 0) {
-      showNotify('warning', 'Vui lòng nhập số lượng hao hụt hợp lệ (>= 0)!');
-      return;
-    }
-    if (Number.isNaN(targetNum)) {
-      showNotify('warning', 'Vui lòng nhập số tồn chốt hợp lệ!');
-      return;
-    }
-
-    try {
-      setIsReconciling(true);
-      const res = await httpRequest<{ message?: string }>(
-        '/inventory/reconcile-product-stock',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            productId: reconcileRow.id,
-            wasteQty: wasteNum,
-            targetStock: targetNum,
-            note: reconcileNote.trim() || undefined,
-            movementDate: defaultDates.today,
-          }),
-        },
-      );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: INVENTORY_QUERY_KEYS.all }),
-        refreshMasterList<MasterProduct>(MASTER_KEYS.products),
-      ]);
-      showNotify(
-        'success',
-        res?.message || `Đã ghi nhận hao hụt & chốt tồn ${reconcileRow.name}!`,
-      );
-      setReconcileRow(null);
-    } catch (err: any) {
-      showNotify('error', err?.message || 'Không thể chốt tồn thành phẩm!');
-    } finally {
-      setIsReconciling(false);
-    }
-  };
-
-  const handleResetAllProductStock = async () => {
-    if (
-      !window.confirm(
-        'Bạn có chắc muốn ghi nhận toàn bộ phần chênh lệch thành HAO HỤT và reset tồn kho tất cả Thành phẩm về 0 không?',
-      )
-    ) {
-      return;
-    }
-    try {
-      setIsReconciling(true);
-      const res = await httpRequest<{ message?: string }>(
-        '/inventory/reconcile-product-stock',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            targetStock: 0,
-            note: 'Chốt hao hụt & reset tồn toàn bộ thành phẩm về 0',
-            movementDate: defaultDates.today,
-          }),
-        },
-      );
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: INVENTORY_QUERY_KEYS.all }),
-        refreshMasterList<MasterProduct>(MASTER_KEYS.products),
-      ]);
-      showNotify(
-        'success',
-        res?.message || 'Đã ghi nhận hao hụt và reset tồn toàn bộ thành phẩm về 0!',
-      );
-    } catch (err: any) {
-      showNotify('error', err?.message || 'Không thể reset tồn thành phẩm!');
-    } finally {
-      setIsReconciling(false);
     }
   };
 
@@ -614,16 +499,6 @@ export const InventoryReportPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={isReconciling || productRows.length === 0}
-              onClick={() => void handleResetAllProductStock()}
-              className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer"
-              title="Ghi nhận chênh lệch thành Hao hụt và đưa tồn toàn bộ thành phẩm về 0"
-            >
-              <ReloadOutlined />
-              <span>Chốt hao hụt &amp; Reset tồn về 0</span>
-            </button>
-            <button
-              type="button"
               disabled={productRows.length === 0}
               onClick={() => handleExportExcel('product')}
               className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer"
@@ -652,7 +527,6 @@ export const InventoryReportPage: React.FC = () => {
                   <th className="px-3.5 py-3 text-right text-indigo-300">Đã giao PXK (−)</th>
                   <th className="px-3.5 py-3 text-right text-rose-300">Hao hụt</th>
                   <th className="px-3.5 py-3 text-right">Tồn hiện tại</th>
-                  <th className="px-3.5 py-3 text-center w-44">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -661,7 +535,6 @@ export const InventoryReportPage: React.FC = () => {
                   const delivered = Number(row.exportDeliveryQty) || 0;
                   const waste = Number(row.wasteLossQty) || 0;
                   const closing = Number(row.closingStock) || 0;
-                  const hasMismatch = produced !== delivered || closing < 0;
                   return (
                     <tr
                       key={`prod-${row.id}`}
@@ -710,19 +583,6 @@ export const InventoryReportPage: React.FC = () => {
                         >
                           {formatQuantity(closing)}
                         </span>
-                      </td>
-                      <td className="px-3.5 py-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenReconcile(row)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer border ${
-                            hasMismatch
-                              ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                              : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          Ghi hao hụt / Reset tồn
-                        </button>
                       </td>
                     </tr>
                   );
@@ -810,132 +670,6 @@ export const InventoryReportPage: React.FC = () => {
           </div>
         )}
       </div>
-
-      {/* MODAL GHI NHẬN HAO HỤT & CHỐT / RESET TỒN THÀNH PHẨM */}
-      {reconcileRow && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-          onClick={() => setReconcileRow(null)}
-        >
-          <div
-            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <header className="bg-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-black uppercase tracking-wider">
-                  GHI NHẬN HAO HỤT &amp; CHỐT TỒN
-                </h3>
-                <p className="text-[11px] text-slate-400">
-                  {reconcileRow.name} ({reconcileRow.code})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReconcileRow(null)}
-                className="h-7 w-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
-              >
-                <CloseOutlined />
-              </button>
-            </header>
-
-            <div className="p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-center">
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-400">Đã SX (+)</div>
-                  <div className="text-sm font-black text-emerald-700">
-                    {formatQuantity(reconcileRow.productionQty)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-400">Đã giao PXK (−)</div>
-                  <div className="text-sm font-black text-indigo-700">
-                    {formatQuantity(reconcileRow.exportDeliveryQty)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-400">Tồn hiện tại</div>
-                  <div className="text-sm font-black text-slate-900">
-                    {formatQuantity(reconcileRow.closingStock)}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-[11px] font-bold uppercase text-rose-700">
-                  Số lượng hao hụt ghi nhận ({reconcileRow.unit})
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={wasteQtyInput}
-                  onChange={(e) => setWasteQtyInput(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-rose-300 bg-rose-50/40 text-sm font-black text-rose-700 focus:border-rose-500 focus:bg-white focus:outline-none"
-                  autoFocus
-                />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Nhập số lượng giao thiếu / đổ vỡ / lệch so với sản xuất (nhập 0 nếu chỉ reset tồn).
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-[11px] font-bold uppercase text-slate-700">
-                  Chốt / Reset tồn hiện tại về ({reconcileRow.unit})
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step="1"
-                    value={targetStockInput}
-                    onChange={(e) => setTargetStockInput(e.target.value)}
-                    className="flex-1 h-10 px-3 rounded-xl border border-slate-300 text-sm font-black text-slate-900 focus:border-blue-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setTargetStockInput('0')}
-                    className="h-10 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-bold cursor-pointer whitespace-nowrap"
-                  >
-                    Reset về 0
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-[11px] font-bold uppercase text-slate-700">
-                  Lý do / Ghi chú (Không bắt buộc)
-                </label>
-                <input
-                  type="text"
-                  value={reconcileNote}
-                  onChange={(e) => setReconcileNote(e.target.value)}
-                  placeholder="VD: Giao thiếu / đổ vỡ / chốt tồn cuối ngày..."
-                  className="w-full h-10 px-3 rounded-xl border border-slate-300 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <footer className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReconcileRow(null)}
-                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                disabled={isReconciling}
-                onClick={() => void handleSubmitReconcile()}
-                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <CheckOutlined />
-                <span>{isReconciling ? 'Đang lưu...' : 'Xác nhận chốt tồn'}</span>
-              </button>
-            </footer>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

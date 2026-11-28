@@ -98,6 +98,7 @@ export const ProductionReceiptPage: React.FC = () => {
   const [editLines, setEditLines] = useState<EditLineDraft[]>([]);
   const [addProdId, setAddProdId] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [syncingPxk, setSyncingPxk] = useState(false);
 
   const loadReceipts = useCallback(async () => {
     try {
@@ -110,7 +111,11 @@ export const ProductionReceiptPage: React.FC = () => {
       const data = await httpRequest<ProductionReceiptGroup[]>(
         `/inventory/production-receipts${qs ? `?${qs}` : ''}`,
       );
-      setReceipts(Array.isArray(data) ? data : []);
+      setReceipts(
+        Array.isArray(data)
+          ? data.filter((r) => r.receiptCode.startsWith('PB-'))
+          : [],
+      );
     } catch (err: any) {
       showNotify(
         'error',
@@ -258,6 +263,39 @@ export const ProductionReceiptPage: React.FC = () => {
     }
   };
 
+  const handleSyncFromPxk = async () => {
+    if (syncingPxk) return;
+    try {
+      setSyncingPxk(true);
+      const res = await httpRequest<{ message?: string; syncedDays?: number }>(
+        '/inventory/production-receipts/sync-pxk',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            fromDate: fromDate || undefined,
+            toDate: toDate || undefined,
+          }),
+        },
+      );
+      await Promise.all([
+        loadReceipts(),
+        refreshMasterList<MasterMaterial>(MASTER_KEYS.materials),
+        refreshMasterList<MasterProduct>(MASTER_KEYS.products),
+      ]);
+      showNotify(
+        'success',
+        res?.message || 'Đã đồng bộ lại phiếu bếp (PB) từ PXK thành công!',
+      );
+    } catch (err: any) {
+      showNotify(
+        'error',
+        err?.message || 'Không thể đồng bộ lại phiếu bếp từ PXK.',
+      );
+    } finally {
+      setSyncingPxk(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* BANNER ĐEN ĐỒNG BỘ VỚI PHIẾU NHẬP HÀNG */}
@@ -265,7 +303,7 @@ export const ProductionReceiptPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5">
           <FireOutlined className="text-amber-400 text-base" />
           <span className="text-sm font-extrabold uppercase tracking-wide">
-            PHIẾU SẢN XUẤT
+            DS BẾP SX
           </span>
           <span className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-100 text-xs font-bold">
             TỔNG {summary.totalReceipts} PHIẾU
@@ -276,6 +314,16 @@ export const ProductionReceiptPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={syncingPxk}
+            onClick={() => void handleSyncFromPxk()}
+            title="Khôi phục phiếu PB bị xóa nhầm hoặc tính lại BOM từ các phiếu PXK trong khoảng ngày đang lọc"
+            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <ReloadOutlined spin={syncingPxk} />
+            <span>{syncingPxk ? 'Đang đồng bộ...' : 'Đồng bộ lại từ PXK'}</span>
+          </button>
           <button
             type="button"
             onClick={() => void loadReceipts()}
@@ -370,8 +418,8 @@ export const ProductionReceiptPage: React.FC = () => {
                   const isOpen = !!expandedCodes[r.receiptCode];
                   const isAutoPxk =
                     r.receiptCode.startsWith('PSX-PXK-') ||
-                    /^PSX-\d{6}$/.test(r.receiptCode);
-                  const displayCode = r.receiptCode.replace(/^PSX-PXK-/, 'PSX-');
+                    /^(?:PSX|PB)-\d{6}$/.test(r.receiptCode);
+                  const displayCode = r.receiptCode.replace(/^PSX-(?:PXK-)?/, 'PB-');
                   return (
                     <React.Fragment key={r.receiptCode}>
                       <tr

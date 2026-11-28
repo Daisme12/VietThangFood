@@ -117,6 +117,19 @@ export class InventoryController {
     return this.inventoryService.deleteProductionReceipt(code);
   }
 
+  @Post('production-receipts/sync-pxk')
+  async syncProductionReceiptsFromPxk(
+    @Body() body: { fromDate?: string; toDate?: string },
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.inventoryService.syncAutoProductionReceiptsInRange(
+      body?.fromDate,
+      body?.toDate,
+      userId,
+    );
+  }
+
   @Post('daily-production')
   async submitDailyProduction(
     @Body()
@@ -157,9 +170,12 @@ export class InventoryController {
   async reconcileProductStock(
     @Body()
     body: {
+      targetType?: 'product' | 'material';
       productId?: number;
+      materialId?: number;
       wasteQty?: number;
       targetStock: number;
+      onlyNegative?: boolean;
       note?: string;
       movementDate?: string;
     },

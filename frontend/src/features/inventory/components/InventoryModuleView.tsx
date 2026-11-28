@@ -15,16 +15,10 @@ const INVENTORY_TABS: Array<{
   activeColorClass: string;
 }> = [
   {
-    to: '/inventory/purchases',
-    label: 'Nhập hàng',
-    icon: <InboxOutlined />,
-    activeColorClass: 'text-emerald-600',
-  },
-  {
-    to: '/inventory/production-receipts',
-    label: 'Phiếu Sản Xuất',
-    icon: <FireOutlined />,
-    activeColorClass: 'text-orange-600',
+    to: '/inventory/overview',
+    label: 'Tồn kho tức thời',
+    icon: <DashboardOutlined />,
+    activeColorClass: 'text-indigo-600',
   },
   {
     to: '/inventory/stocktake',
@@ -33,16 +27,22 @@ const INVENTORY_TABS: Array<{
     activeColorClass: 'text-amber-600',
   },
   {
+    to: '/inventory/purchases',
+    label: 'Nhập hàng',
+    icon: <InboxOutlined />,
+    activeColorClass: 'text-emerald-600',
+  },
+  {
+    to: '/inventory/production-receipts',
+    label: 'DS Bếp SX',
+    icon: <FireOutlined />,
+    activeColorClass: 'text-orange-600',
+  },
+  {
     to: '/inventory/report',
     label: 'Báo cáo tồn kho',
     icon: <BarChartOutlined />,
     activeColorClass: 'text-blue-600',
-  },
-  {
-    to: '/inventory/overview',
-    label: 'Tồn kho tức thời',
-    icon: <DashboardOutlined />,
-    activeColorClass: 'text-indigo-600',
   },
 ];
 

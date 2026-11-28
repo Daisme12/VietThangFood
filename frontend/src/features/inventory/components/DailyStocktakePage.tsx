@@ -100,7 +100,11 @@ export const DailyStocktakePage: React.FC = () => {
       const data = await httpRequest<DayProductionReceipt[]>(
         `/inventory/production-receipts?fromDate=${encodeURIComponent(targetDate)}&toDate=${encodeURIComponent(targetDate)}`,
       );
-      setDayReceipts(Array.isArray(data) ? data : []);
+      setDayReceipts(
+        Array.isArray(data)
+          ? data.filter((r) => r.receiptCode.startsWith('PSX-'))
+          : [],
+      );
     } catch {
       setDayReceipts([]);
     }
@@ -753,27 +757,27 @@ export const DailyStocktakePage: React.FC = () => {
                       <th className="px-4 py-3.5 w-28">Mã TP</th>
                       <th className="px-4 py-3.5 min-w-[180px]">Tên thành phẩm</th>
                       <th className="px-3 py-3.5 text-center w-16">ĐVT</th>
-                      <th className="px-3 py-3.5 text-right w-28">Đã SX hôm nay</th>
-                      <th className="px-3 py-3.5 text-right w-28">PXK hôm nay</th>
-                      <th className="px-3 py-3.5 text-right w-32 text-emerald-300">Tồn tức thời</th>
-                      <th className="px-3 py-3.5 text-right w-28">Tồn kho</th>
-                      <th className="px-4 py-3.5 text-right w-40">
-                        Nhập SX thêm *
+                      <th className="px-3 py-3.5 text-right w-28 text-slate-300">Tồn hôm qua</th>
+                      <th className="px-4 py-3.5 text-right w-40 text-sky-300">
+                        Tổng SX hôm nay
                       </th>
+                      <th className="px-3 py-3.5 text-right w-28 text-amber-300">Đã giao PXK</th>
+                      <th className="px-3 py-3.5 text-right w-32 text-emerald-300">Tồn cuối ngày</th>
                       <th className="px-4 py-3.5 min-w-[160px]">Ghi chú mẻ nấu / ca</th>
                       <th className="px-3 py-3.5 w-16 text-center">Xóa</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {paginatedRows.map((row, idx) => {
-                      const currentStock = Number(row.systemStock) || 0;
+                      const yesterdayStock = Number(row.yesterdayStock ?? 0) || 0;
                       const todayProd = Number(row.todayProducedQty) || 0;
                       const todayPxk = Number(row.todayPxkQty) || 0;
                       const enteredQtyStr = productionQuantities[row.targetId] ?? '';
-                      const enteredQty = Number(enteredQtyStr) || 0;
-                      const instantStock = todayProd + enteredQty - todayPxk;
-                      const projectedStock = currentStock + enteredQty;
-                      const isEntered = enteredQty > 0;
+                      const hasTyped = enteredQtyStr.trim() !== '';
+                      const enteredQty = hasTyped ? Number(enteredQtyStr) || 0 : 0;
+                      const effectiveProduced = hasTyped ? enteredQty : todayProd;
+                      const endOfDayStock = yesterdayStock + effectiveProduced - todayPxk;
+                      const isEntered = hasTyped && enteredQty > 0;
 
                       return (
                         <tr
@@ -799,37 +803,15 @@ export const DailyStocktakePage: React.FC = () => {
                           <td className="px-3 py-3 text-center font-bold text-slate-600">
                             {row.unit}
                           </td>
-                          <td className="px-3 py-3 text-right font-semibold text-blue-700">
-                            {formatQuantity(todayProd)}
-                          </td>
-                          <td className="px-3 py-3 text-right font-semibold text-amber-700">
-                            {formatQuantity(todayPxk)}
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            <span
-                              className={`font-black text-sm ${
-                                instantStock < 0 ? 'text-rose-600' : 'text-emerald-700'
-                              }`}
-                            >
-                              {formatQuantity(instantStock)}
-                            </span>
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            <span className="font-bold text-slate-700">
-                              {formatQuantity(projectedStock)}
-                            </span>
-                            {isEntered && (
-                              <div className="text-[10px] text-emerald-600 font-bold">
-                                (+{formatQuantity(enteredQty)})
-                              </div>
-                            )}
+                          <td className="px-3 py-3 text-right font-bold text-slate-700">
+                            {formatQuantity(yesterdayStock)}
                           </td>
                           <td className="px-4 py-3 text-right">
                             <input
                               type="number"
                               min="0"
                               step="1"
-                              placeholder="0"
+                              placeholder={todayProd > 0 ? String(todayProd) : todayPxk > 0 ? String(todayPxk) : '0'}
                               value={enteredQtyStr}
                               onChange={(e) =>
                                 handleProductionQtyChange(row.targetId, e.target.value)
@@ -840,6 +822,22 @@ export const DailyStocktakePage: React.FC = () => {
                                   : 'border-slate-300 bg-white text-slate-900 focus:border-blue-500 focus:bg-white'
                               }`}
                             />
+                          </td>
+                          <td className="px-3 py-3 text-right font-semibold text-amber-700">
+                            {formatQuantity(todayPxk)}
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <span
+                              className={`font-black text-sm ${
+                                endOfDayStock < 0
+                                  ? 'text-rose-600'
+                                  : endOfDayStock > 0
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-700'
+                              }`}
+                            >
+                              {formatQuantity(endOfDayStock)}
+                            </span>
                           </td>
                           <td className="px-4 py-3">
                             <input
@@ -915,7 +913,7 @@ export const DailyStocktakePage: React.FC = () => {
                               {isOpen ? <DownOutlined /> : <RightOutlined />}
                             </td>
                             <td className="px-4 py-2.5 font-mono font-extrabold text-blue-700">
-                              {r.receiptCode.replace(/^PSX-PXK-/, 'PSX-')}
+                              {r.receiptCode}
                             </td>
                             <td className="px-4 py-2.5 font-semibold text-slate-800">
                               {r.lines

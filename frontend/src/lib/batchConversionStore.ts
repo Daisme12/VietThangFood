@@ -88,6 +88,75 @@ export function getBatchRecipeForProduct(
   return buildEmptyRecipeForProduct(sku, name, unit);
 }
 
+/**
+ * Đồng bộ toàn bộ công thức 1 mẻ (BOM) từ MySQL GET /recipes về cache frontend
+ * để trang Quy đổi Mẻ & Nguyên liệu luôn khớp 100% với dữ liệu BOM thật trong DB.
+ */
+export async function syncBatchRecipesFromBackend(): Promise<Record<string, ProductBatchRecipe>> {
+  try {
+    const rows = await httpRequest<
+      Array<{
+        productId: number;
+        productCode: string;
+        productName: string;
+        unit: string;
+        batchSize?: number;
+        ingredients: Array<{
+          materialCode: string;
+          materialName: string;
+          materialUnit: string;
+          bomQtyPerProductUnit: string;
+          qtyPerBatch?: string;
+        }>;
+      }>
+    >('/recipes');
+
+    if (!Array.isArray(rows)) return getAllBatchRecipes();
+
+    const materials = getMaterialsFromMasterStore();
+    const matPriceByCode = new Map(materials.map((m) => [m.code, m.price ?? 0]));
+    const existing = getAllBatchRecipes();
+    const nextMap: Record<string, ProductBatchRecipe> = { ...existing };
+
+    for (const r of rows) {
+      const sku = r.productCode;
+      if (!sku) continue;
+      const batchSize = Math.max(1, Number(r.batchSize || existing[sku]?.batchSize || 50));
+      const ingredients: BatchIngredientLine[] = (r.ingredients ?? []).map((ing) => {
+        const rawBatchQty = Number(ing.qtyPerBatch ?? 0);
+        const unitQty = Number(ing.bomQtyPerProductUnit ?? 0);
+        const qtyPerBatch =
+          rawBatchQty > 0
+            ? rawBatchQty
+            : Number((unitQty * batchSize).toFixed(4));
+        return {
+          materialCode: ing.materialCode,
+          materialName: ing.materialName,
+          unit: ing.materialUnit,
+          qtyPerBatch,
+          unitPrice: matPriceByCode.get(ing.materialCode) ?? 0,
+        };
+      });
+
+      nextMap[sku] = {
+        sku,
+        productName: r.productName,
+        unit: r.unit,
+        batchSize,
+        roundingStep: existing[sku]?.roundingStep ?? 0.5,
+        ingredients,
+      };
+    }
+
+    localStorage.setItem(STORAGE_KEY_BATCH_RECIPES, JSON.stringify(nextMap));
+    window.dispatchEvent(new Event(KITCHEN_PRODUCTION_EVENT));
+    return nextMap;
+  } catch (err) {
+    console.error('[batchConversionStore] Lỗi đồng bộ công thức BOM từ Backend GET /recipes:', err);
+    return getAllBatchRecipes();
+  }
+}
+
 export function saveBatchRecipeForProduct(recipe: ProductBatchRecipe): void {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_BATCH_RECIPES);

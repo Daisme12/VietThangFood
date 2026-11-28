@@ -31,7 +31,6 @@ import {
 import {
   KitchenProductionItem,
   getKitchenProductionList,
-  getDateFilteredOrders,
   getSharedDateFilter,
   saveSharedDateFilter,
   syncOrdersFromBackend,
@@ -43,6 +42,7 @@ import {
   getAllBatchRecipes,
   getBatchRecipeForProduct,
   calculateSuggestedBatches,
+  syncBatchRecipesFromBackend,
 } from '../../lib/batchConversionStore';
 import {
   MASTER_KEYS,
@@ -109,12 +109,11 @@ export const KitchenBatchConversionPage: React.FC = () => {
 
   // Lưu trạng thái mở xem nguyên vật liệu khi ấn vào dòng sản phẩm
   const [expandedSkus, setExpandedSkus] = useState<Record<string, boolean>>({});
+  // Lưu trạng thái mở xem danh sách sản phẩm khi ấn vào dòng nguyên vật liệu (Bảng 2)
+  const [expandedMaterials, setExpandedMaterials] = useState<Record<string, boolean>>({});
 
   const [items, setItems] = useState<KitchenProductionItem[]>(() =>
     getKitchenProductionList(dateRange),
-  );
-  const [totalApprovedCount, setTotalApprovedCount] = useState<number>(
-    () => getDateFilteredOrders(dateRange).length,
   );
   const [recipesMap, setRecipesMap] = useState<Record<string, ProductBatchRecipe>>(() =>
     getAllBatchRecipes(),
@@ -200,6 +199,9 @@ export const KitchenBatchConversionPage: React.FC = () => {
       // ignore
     }
     void syncOrdersFromBackend();
+    void syncBatchRecipesFromBackend().then((synced) => {
+      setRecipesMap(synced);
+    });
   }, []);
 
   useEffect(() => {
@@ -209,7 +211,6 @@ export const KitchenBatchConversionPage: React.FC = () => {
   useEffect(() => {
     const reloadOrders = () => {
       setItems(getKitchenProductionList(dateRange));
-      setTotalApprovedCount(getDateFilteredOrders(dateRange).length);
       setRecipesMap(getAllBatchRecipes());
     };
     const handleGlobalRefresh = () => {
@@ -558,48 +559,39 @@ export const KitchenBatchConversionPage: React.FC = () => {
         </div>
 
         {/* Cụm điều hướng nhanh: Danh sách đơn hàng - Tổng bếp sản xuất - Quy đổi Mẻ & Nguyên liệu - Tạo phiếu mới */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 bg-slate-200/80 p-1 rounded-xl text-xs font-bold border border-slate-300/60 overflow-x-auto whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 bg-slate-200/80 p-1 rounded-xl text-xs border border-slate-300/60 overflow-x-auto whitespace-nowrap">
             <button
               type="button"
               onClick={() => navigate('/orders/list')}
-              className="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3.5 rounded-lg text-slate-600 hover:text-slate-900 text-xs font-semibold hover:bg-white/60 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <CheckCircleOutlined className="text-emerald-500" />
+              <CheckCircleOutlined className="text-emerald-600" />
               <span>Danh sách đơn hàng</span>
-              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">
-                {totalApprovedCount}
-              </span>
             </button>
 
             <button
               type="button"
               onClick={() => navigate('/kitchen/production')}
-              className="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3.5 rounded-lg text-slate-600 hover:text-slate-900 text-xs font-semibold hover:bg-white/60 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <FireOutlined className="text-rose-600" />
+              <FireOutlined className="text-rose-500" />
               <span>Tổng bếp sản xuất</span>
-              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px]">
-                {items.length}
-              </span>
             </button>
 
             <button
               type="button"
-              className="px-3.5 py-1.5 rounded-lg bg-white text-slate-900 font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3.5 rounded-lg bg-white text-slate-900 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition"
             >
               <AppstoreOutlined className="text-blue-600" />
               <span>Quy đổi Mẻ &amp; Nguyên liệu</span>
-              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px]">
-                {batchRows.length}
-              </span>
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => navigate('/orders/add')}
-            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+            className="h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
           >
             <PlusCircleOutlined />
             <span>Tạo phiếu hàng</span>
@@ -1233,31 +1225,107 @@ export const KitchenBatchConversionPage: React.FC = () => {
                 const totalMatBatches = Number(
                   mat.usedByProducts.reduce((s, u) => s + u.batches, 0).toFixed(2),
                 );
+                const isMatExpanded = Boolean(expandedMaterials[mat.materialCode]);
                 return (
-                  <tr key={mat.materialCode} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5 text-center font-bold text-slate-400">
-                      {idx + 1}
-                    </td>
-                    <td className="px-4 py-2.5 font-mono font-extrabold text-blue-700">
-                      {mat.materialCode}
-                    </td>
-                    <td className="px-4 py-2.5 font-bold text-slate-900 text-[13px]">
-                      {mat.materialName}
-                    </td>
-                    <td className="px-4 py-2.5 text-center">
-                      <span className="inline-block px-2.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600">
-                        {mat.usedByProducts.length} món ({totalMatBatches} mẻ)
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      <span className="inline-block px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-black text-sm">
-                        {mat.totalQtyAllBatches.toLocaleString('vi-VN')}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-center font-bold text-slate-700">
-                      {mat.unit}
-                    </td>
-                  </tr>
+                  <React.Fragment key={mat.materialCode}>
+                    <tr
+                      onClick={() =>
+                        setExpandedMaterials((prev) => ({
+                          ...prev,
+                          [mat.materialCode]: !prev[mat.materialCode],
+                        }))
+                      }
+                      className={`cursor-pointer transition ${
+                        isMatExpanded ? 'bg-blue-50/50 hover:bg-blue-50/70' : 'hover:bg-slate-50'
+                      }`}
+                      title="Ấn để xem chi tiết các sản phẩm sử dụng nguyên vật liệu này"
+                    >
+                      <td className="px-4 py-2.5 text-center font-bold text-slate-400">
+                        <span className="inline-flex items-center gap-1.5">
+                          {isMatExpanded ? (
+                            <DownOutlined className="text-[10px] text-blue-600" />
+                          ) : (
+                            <RightOutlined className="text-[10px] text-slate-400" />
+                          )}
+                          <span>{idx + 1}</span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono font-extrabold text-blue-700">
+                        {mat.materialCode}
+                      </td>
+                      <td className="px-4 py-2.5 font-bold text-slate-900 text-[13px]">
+                        {mat.materialName}
+                      </td>
+                      <td className="px-4 py-2.5 text-center">
+                        <span className="inline-block px-2.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600">
+                          {mat.usedByProducts.length} món ({totalMatBatches} mẻ)
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <span className="inline-block px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-black text-sm">
+                          {mat.totalQtyAllBatches.toLocaleString('vi-VN')}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-center font-bold text-slate-700">
+                        {mat.unit}
+                      </td>
+                    </tr>
+
+                    {isMatExpanded && (
+                      <tr className="bg-slate-50/90">
+                        <td colSpan={6} className="px-6 py-3">
+                          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
+                            <div className="bg-slate-100/90 px-4 py-2 border-b border-slate-200 flex items-center justify-between text-[11px]">
+                              <span className="font-extrabold uppercase text-slate-800">
+                                DANH SÁCH SẢN PHẨM DÙNG {mat.materialName} ({mat.materialCode})
+                              </span>
+                              <span className="font-bold text-emerald-700">
+                                Tổng xuất: {mat.totalQtyAllBatches.toLocaleString('vi-VN')} {mat.unit}
+                              </span>
+                            </div>
+                            <table className="min-w-full divide-y divide-slate-100 text-xs">
+                              <thead className="bg-slate-50 text-slate-600 font-extrabold uppercase text-[10.5px]">
+                                <tr>
+                                  <th className="px-4 py-2 text-center w-12">STT</th>
+                                  <th className="px-4 py-2 text-left w-40">Mã SP</th>
+                                  <th className="px-4 py-2 text-left">Tên Sản Phẩm</th>
+                                  <th className="px-4 py-2 text-center w-28">Số Mẻ</th>
+                                  <th className="px-4 py-2 text-right w-36">Định Mức / Mẻ</th>
+                                  <th className="px-4 py-2 text-right w-40 text-emerald-700">
+                                    SL Cần Xuất
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {mat.usedByProducts.map((u, uIdx) => (
+                                  <tr key={`${mat.materialCode}-${u.sku}-${uIdx}`} className="hover:bg-slate-50/70">
+                                    <td className="px-4 py-2 text-center font-bold text-slate-400">
+                                      {uIdx + 1}
+                                    </td>
+                                    <td className="px-4 py-2 font-mono font-bold text-slate-600">
+                                      {u.sku}
+                                    </td>
+                                    <td className="px-4 py-2 font-bold text-slate-900">
+                                      {u.name}
+                                    </td>
+                                    <td className="px-4 py-2 text-center font-bold text-amber-700">
+                                      {u.batches.toLocaleString('vi-VN')} mẻ
+                                    </td>
+                                    <td className="px-4 py-2 text-right font-semibold text-slate-700">
+                                      {u.qtyPerBatch.toLocaleString('vi-VN')} {mat.unit}
+                                    </td>
+                                    <td className="px-4 py-2 text-right font-black text-emerald-700 text-sm">
+                                      {u.totalQty.toLocaleString('vi-VN')} {mat.unit}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 );
               })}
             </tbody>

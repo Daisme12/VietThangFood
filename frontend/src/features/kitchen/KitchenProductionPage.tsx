@@ -29,7 +29,6 @@ import {
   updateMorningStock,
   getSharedDateFilter,
   saveSharedDateFilter,
-  getDateFilteredOrders,
   syncOrdersFromBackend,
   KITCHEN_PRODUCTION_EVENT,
 } from "../../lib/kitchenProductionStore";
@@ -88,9 +87,6 @@ export const KitchenProductionPage: React.FC = () => {
   const [items, setItems] = useState<KitchenProductionItem[]>(() =>
     getKitchenProductionList(dateRange),
   );
-  const [totalApprovedCount, setTotalApprovedCount] = useState<number>(
-    () => getDateFilteredOrders(dateRange).length,
-  );
 
   // Tự động tính lại khi đổi ngày hoặc khi có sự kiện cập nhật đơn hàng / tồn kho / định mức
   useEffect(() => {
@@ -100,7 +96,6 @@ export const KitchenProductionPage: React.FC = () => {
   useEffect(() => {
     const reload = () => {
       setItems(getKitchenProductionList(dateRange));
-      setTotalApprovedCount(getDateFilteredOrders(dateRange).length);
     };
     reload();
     window.addEventListener(KITCHEN_PRODUCTION_EVENT, reload);
@@ -450,46 +445,40 @@ export const KitchenProductionPage: React.FC = () => {
           </span>
         </div>
 
-        {/* Cụm điều hướng: Danh sách đơn hàng - Tổng bếp sản xuất - Tạo phiếu mới */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 bg-slate-200/80 p-1 rounded-xl text-xs font-bold border border-slate-300/60 overflow-x-auto whitespace-nowrap">
+        {/* Cụm điều hướng: Danh sách đơn hàng - Tổng bếp sản xuất - Quy đổi Mẻ - Tạo phiếu mới */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 bg-slate-200/80 p-1 rounded-xl text-xs border border-slate-300/60 overflow-x-auto whitespace-nowrap">
             <button
               type="button"
               onClick={() => navigate("/orders/list")}
-              className="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3.5 rounded-lg text-slate-600 hover:text-slate-900 text-xs font-semibold hover:bg-white/60 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <CheckCircleOutlined className="text-emerald-500" />
+              <CheckCircleOutlined className="text-emerald-600" />
               <span>Danh sách đơn hàng</span>
-              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">
-                {totalApprovedCount}
-              </span>
             </button>
 
             <button
               type="button"
-              className="px-3.5 py-1.5 rounded-lg bg-white text-slate-900 font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3.5 rounded-lg bg-white text-slate-900 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition"
             >
-              <FireOutlined className="text-rose-600" />
+              <FireOutlined className="text-rose-500" />
               <span>Tổng bếp sản xuất</span>
-              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px]">
-                {filteredItems.length}
-              </span>
             </button>
 
             <button
               type="button"
               onClick={() => navigate("/kitchen/batch")}
-              className="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3.5 rounded-lg text-slate-600 hover:text-slate-900 text-xs font-semibold hover:bg-white/60 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <AppstoreOutlined className="text-blue-600" />
-              <span>Quy đổi Mẻ & Nguyên liệu</span>
+              <span>Quy đổi Mẻ &amp; Nguyên liệu</span>
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => navigate("/orders/add")}
-            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+            className="h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
           >
             <PlusCircleOutlined />
             <span>Tạo phiếu hàng</span>

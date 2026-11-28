@@ -55,6 +55,7 @@ export interface StocktakeSheetRow {
   categoryOrSupplierName: string;
   minOrSafetyStock: string;
   systemStock: string;
+  yesterdayStock?: string;
   todayProducedQty?: string;
   todayPxkQty?: string;
   instantStock?: string;
@@ -863,13 +864,67 @@ export class InventoryService {
   }
 
   /**
+   * Đồng bộ lại toàn bộ Phiếu Bếp (PB-DDMMYY) từ PXK trong khoảng ngày [fromDate, toDate]
+   * (dùng để khôi phục nếu xóa nhầm phiếu PB hoặc tính lại sau khi sửa công thức BOM).
+   */
+  async syncAutoProductionReceiptsInRange(
+    fromDateStr?: string,
+    toDateStr?: string,
+    userId = 1,
+  ) {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const fromStr = (fromDateStr || todayStr).slice(0, 10);
+    const toStr = (toDateStr || fromStr).slice(0, 10);
+    const start = new Date(`${fromStr}T00:00:00.000Z`);
+    const end = new Date(`${toStr}T23:59:59.999Z`);
+
+    const pxkOrders = await this.prisma.order.findMany({
+      where: {
+        isHidden: false,
+        kind: 'pxk',
+        status: { not: OrderStatus.cancelled },
+        orderDate: { gte: start, lte: end },
+      },
+      select: { orderDate: true },
+    });
+
+    const uniqueDates = Array.from(
+      new Set(pxkOrders.map((o) => o.orderDate.toISOString().slice(0, 10))),
+    ).sort();
+
+    for (const dStr of uniqueDates) {
+      await this.syncAutoProductionReceiptForDate(
+        new Date(`${dStr}T12:00:00.000Z`),
+        userId,
+        true,
+      );
+    }
+
+    return {
+      success: true,
+      syncedDays: uniqueDates.length,
+      dates: uniqueDates,
+      message:
+        uniqueDates.length > 0
+          ? `Đã đồng bộ lại ${uniqueDates.length} phiếu bếp (PB) từ PXK thành công!`
+          : 'Không có phiếu PXK nào trong khoảng ngày đang lọc để đồng bộ.',
+    };
+  }
+
+  /**
    * Tự động tạo hoặc cập nhật Phiếu Sản Xuất trong ngày theo tổng sản lượng PXK của ngày đó,
    * đồng thời trừ/hoàn tồn nguyên vật liệu theo BOM tương ứng.
    */
-  async syncAutoProductionReceiptForDate(dateObj: Date, userId: number) {
+  async syncAutoProductionReceiptForDate(
+    dateObj: Date,
+    userId: number,
+    forceOverwrite = false,
+  ) {
     const dateStr = dateObj.toISOString().slice(0, 10);
     const [yyyy, mm, dd] = dateStr.split('-');
-    const receiptCode = `PSX-${dd}${mm}${yyyy.slice(-2)}`;
+    const suffix = `${dd}${mm}${yyyy.slice(-2)}`;
+    const receiptCode = `PB-${suffix}`;
+    const legacyCodes = [`PSX-PXK-${suffix}`];
     const startOfDay = new Date(`${dateStr}T00:00:00.000Z`);
     const endOfDay = new Date(`${dateStr}T23:59:59.999Z`);
 
@@ -900,14 +955,56 @@ export class InventoryService {
         }
       }
 
-      // 2. Kiểm tra xem phiếu PSX của ngày đó đã tồn tại chưa
+      // 2. Dọn mọi phiếu mã cũ trùng ngày (PSX-DDMMYY / PSX-PXK-DDMMYY) nếu còn sót để mỗi ngày chỉ có 1 phiếu PB-DDMMYY
+      const legacyReceipts = await tx.productionReceipt.findMany({
+        where: { receiptCode: { in: legacyCodes }, isHidden: false },
+        include: { items: true },
+      });
+      for (const leg of legacyReceipts) {
+        for (const oldItem of leg.items) {
+          await tx.product.update({
+            where: { id: oldItem.productId },
+            data: { currentStock: { decrement: oldItem.qty } },
+          });
+        }
+        const legOutMoves = await tx.stockMovement.findMany({
+          where: {
+            refTable: 'production_receipts',
+            refId: leg.id,
+            movementType: StockMovementType.production_out,
+            materialId: { not: null },
+          },
+        });
+        for (const mv of legOutMoves) {
+          if (mv.materialId) {
+            await tx.material.update({
+              where: { id: mv.materialId },
+              data: { currentStock: { increment: mv.qty } },
+            });
+          }
+        }
+        await tx.stockMovement.deleteMany({
+          where: { refTable: 'production_receipts', refId: leg.id },
+        });
+        await tx.productionReceipt.update({
+          where: { id: leg.id },
+          data: { isHidden: true },
+        });
+      }
+
+      // Kiểm tra xem phiếu PB-DDMMYY của ngày đó đã tồn tại chưa
       const existing = await tx.productionReceipt.findUnique({
         where: { receiptCode },
         include: { items: true },
       });
 
-      // Nếu bếp đã chốt tổng sản xuất cuối ngày thủ công -> giữ nguyên số bếp đã chốt, không ghi đè lại theo PXK
-      if (existing && !existing.isHidden && (existing.note || '').includes('[Bếp đã chốt]')) {
+      // Nếu bếp đã chốt tổng sản xuất cuối ngày thủ công -> giữ nguyên số bếp đã chốt, trừ khi người dùng bấm Đồng bộ lại thủ công
+      if (
+        !forceOverwrite &&
+        existing &&
+        !existing.isHidden &&
+        (existing.note || '').includes('[Bếp đã chốt]')
+      ) {
         return;
       }
 
@@ -1081,11 +1178,28 @@ export class InventoryService {
     }
 
     return this.prisma.$transaction(async (tx: PrismaTx) => {
-      // Dùng đúng mã PSX-DDMMYY theo ngày để cập nhật gộp vào phiếu trong ngày (không trừ kép BOM với PSX tự động từ PXK)
+      // Sinh mã Phiếu Sản Xuất (PSX-DDMMYY, tách riêng hoàn toàn với Phiếu Bếp PB-DDMMYY)
       const dateIso = dateObj.toISOString().slice(0, 10);
       const [yyyy, mm, dd] = dateIso.split('-');
-      const dayReceiptCode = `PSX-${dd}${mm}${yyyy.slice(-2)}`;
-      const receiptCode = body.receiptCode?.trim().toUpperCase() || dayReceiptCode;
+      const baseCode = `PSX-${dd}${mm}${yyyy.slice(-2)}`;
+      let receiptCode = body.receiptCode?.trim().toUpperCase() || baseCode;
+
+      if (!body.receiptCode?.trim()) {
+        const sameDayPsx = await tx.productionReceipt.findMany({
+          where: {
+            receiptCode: { startsWith: baseCode },
+          },
+          select: { receiptCode: true },
+        });
+        if (sameDayPsx.length > 0) {
+          const used = new Set(sameDayPsx.map((r) => r.receiptCode));
+          let seq = 2;
+          while (used.has(`${baseCode}-${seq}`)) {
+            seq++;
+          }
+          receiptCode = `${baseCode}-${seq}`;
+        }
+      }
 
       const productIds = Array.from(new Set(validItems.map((i) => i.productId)));
       const products = await tx.product.findMany({
@@ -1094,83 +1208,24 @@ export class InventoryService {
       });
       const productMap = new Map(products.map((p) => [p.id, p]));
 
-      const existing = await tx.productionReceipt.findUnique({
-        where: { receiptCode },
-        include: { items: true },
+      const finalizedNote =
+        body.note?.trim() || `Phiếu sản xuất cuối ngày ${dd}/${mm}/${yyyy}`;
+
+      const receipt = await tx.productionReceipt.create({
+        data: {
+          receiptCode,
+          productionDate: dateObj,
+          note: finalizedNote,
+          createdBy: userId,
+          items: {
+            create: validItems.map((it) => ({
+              productId: it.productId,
+              qty: new Prisma.Decimal(it.qtyNum).toDecimalPlaces(3),
+              note: it.note,
+            })),
+          },
+        },
       });
-
-      if (existing) {
-        // Hoàn trả tồn thành phẩm & nguyên vật liệu cũ trước khi áp dụng tổng sản xuất chốt cuối ngày
-        if (!existing.isHidden) {
-          for (const oldItem of existing.items) {
-            await tx.product.update({
-              where: { id: oldItem.productId },
-              data: { currentStock: { decrement: oldItem.qty } },
-            });
-          }
-        }
-        const oldOutMoves = await tx.stockMovement.findMany({
-          where: {
-            refTable: 'production_receipts',
-            refId: existing.id,
-            movementType: StockMovementType.production_out,
-            materialId: { not: null },
-          },
-        });
-        for (const mv of oldOutMoves) {
-          if (mv.materialId) {
-            await tx.material.update({
-              where: { id: mv.materialId },
-              data: { currentStock: { increment: mv.qty } },
-            });
-          }
-        }
-        await tx.stockMovement.deleteMany({
-          where: {
-            refTable: 'production_receipts',
-            refId: existing.id,
-          },
-        });
-        await tx.productionReceiptItem.deleteMany({
-          where: { receiptId: existing.id },
-        });
-      }
-
-      const finalizedNote = body.note?.trim()
-        ? `[Bếp đã chốt] ${body.note.trim()}`
-        : `[Bếp đã chốt] Tổng sản xuất cuối ngày ${dd}/${mm}/${yyyy}`;
-
-      const receipt = existing
-        ? await tx.productionReceipt.update({
-            where: { id: existing.id },
-            data: {
-              isHidden: false,
-              productionDate: dateObj,
-              note: finalizedNote,
-              items: {
-                create: validItems.map((it) => ({
-                  productId: it.productId,
-                  qty: new Prisma.Decimal(it.qtyNum).toDecimalPlaces(3),
-                  note: it.note,
-                })),
-              },
-            },
-          })
-        : await tx.productionReceipt.create({
-            data: {
-              receiptCode,
-              productionDate: dateObj,
-              note: finalizedNote,
-              createdBy: userId,
-              items: {
-                create: validItems.map((it) => ({
-                  productId: it.productId,
-                  qty: new Prisma.Decimal(it.qtyNum).toDecimalPlaces(3),
-                  note: it.note,
-                })),
-              },
-            },
-          });
 
       let updatedCount = 0;
       let totalQty = 0;
@@ -1277,7 +1332,7 @@ export class InventoryService {
     const startOfDay = new Date(`${targetDateStr}T00:00:00.000Z`);
     const endOfDay = new Date(`${targetDateStr}T23:59:59.999Z`);
 
-    const [products, materials, todayProducedMovs, todayPxkItems] =
+    const [products, materials, todayPsxItems, todayPxkItems] =
       await Promise.all([
         this.prisma.product.findMany({
           where: { isHidden: false },
@@ -1289,14 +1344,17 @@ export class InventoryService {
           include: { supplier: true },
           orderBy: { code: 'asc' },
         }),
-        this.prisma.stockMovement.groupBy({
-          by: ['productId'],
+        this.prisma.productionReceiptItem.findMany({
           where: {
-            productId: { not: null },
-            movementType: StockMovementType.production_in,
-            movementDate: { gte: startOfDay, lte: endOfDay },
+            receipt: {
+              isHidden: false,
+              productionDate: { gte: startOfDay, lte: endOfDay },
+            },
           },
-          _sum: { qty: true },
+          select: {
+            productId: true,
+            qty: true,
+          },
         }),
         this.prisma.orderItem.findMany({
           where: {
@@ -1316,9 +1374,9 @@ export class InventoryService {
       ]);
 
     const producedTodayMap = new Map<number, Prisma.Decimal>();
-    for (const row of todayProducedMovs) {
-      if (row.productId === null) continue;
-      producedTodayMap.set(row.productId, row._sum.qty ?? ZERO_DEC);
+    for (const row of todayPsxItems) {
+      const cur = producedTodayMap.get(row.productId) ?? ZERO_DEC;
+      producedTodayMap.set(row.productId, cur.add(row.qty));
     }
 
     const pxkTodayMap = new Map<number, Prisma.Decimal>();
@@ -1333,7 +1391,9 @@ export class InventoryService {
       products: products.map((p) => {
         const producedToday = producedTodayMap.get(p.id) ?? ZERO_DEC;
         const pxkToday = pxkTodayMap.get(p.id) ?? ZERO_DEC;
-        const instantDec = producedToday.sub(pxkToday);
+        // Tồn hôm qua = Tồn hiện tại - Đã SX hôm nay + Đã giao PXK hôm nay
+        const yesterdayDec = p.currentStock.sub(producedToday).add(pxkToday);
+        const endOfDayDec = yesterdayDec.add(producedToday).sub(pxkToday);
         return {
           targetType: 'product',
           targetId: p.id,
@@ -1343,9 +1403,10 @@ export class InventoryService {
           categoryOrSupplierName: p.category.name,
           minOrSafetyStock: p.safetyStock.toFixed(3),
           systemStock: p.currentStock.toFixed(3),
+          yesterdayStock: yesterdayDec.toFixed(3),
           todayProducedQty: producedToday.toFixed(3),
           todayPxkQty: pxkToday.toFixed(3),
-          instantStock: instantDec.toFixed(3),
+          instantStock: endOfDayDec.toFixed(3),
         };
       }),
       materials: materials.map((m) => ({
@@ -1995,18 +2056,22 @@ export class InventoryService {
   }
 
   /**
-   * Ghi nhận hao hụt thành phẩm và chốt / reset tồn thành phẩm về targetStock (VD: 0 hoặc số thực tế).
+   * Ghi nhận hao hụt thành phẩm hoặc nguyên vật liệu và chốt / reset tồn về targetStock (VD: 0 hoặc số thực tế).
    */
   async reconcileProductStock(
     body: {
+      targetType?: 'product' | 'material';
       productId?: number;
+      materialId?: number;
       wasteQty?: number;
       targetStock: number;
+      onlyNegative?: boolean;
       note?: string;
       movementDate?: string;
     },
     userId: number,
   ) {
+    const isMaterial = body.targetType === 'material' || Boolean(body.materialId);
     const targetDec = new Prisma.Decimal(Number(body.targetStock) || 0).toDecimalPlaces(3);
     const hasExplicitWaste =
       body.wasteQty !== undefined &&
@@ -2020,6 +2085,68 @@ export class InventoryService {
       : new Date();
 
     return this.prisma.$transaction(async (tx: PrismaTx) => {
+      let updatedCount = 0;
+      let wasteRecordedCount = 0;
+
+      if (isMaterial) {
+        const materials = await tx.material.findMany({
+          where: {
+            isHidden: false,
+            ...(body.materialId ? { id: Number(body.materialId) } : {}),
+          },
+        });
+
+        for (const m of materials) {
+          if (body.onlyNegative && m.currentStock.gte(ZERO_DEC)) {
+            continue;
+          }
+          const diff = m.currentStock.sub(targetDec);
+          const wasteToRecord =
+            body.materialId && explicitWasteDec !== null
+              ? explicitWasteDec
+              : diff.abs();
+
+          if (wasteToRecord.eq(ZERO_DEC) && diff.eq(ZERO_DEC)) continue;
+
+          if (wasteToRecord.gt(ZERO_DEC)) {
+            await tx.stockMovement.create({
+              data: {
+                movementDate: moveDate,
+                movementType: StockMovementType.waste_loss,
+                productId: null,
+                materialId: m.id,
+                qty: wasteToRecord,
+                refTable: 'reconcile_material_stock',
+                refId: null,
+                note:
+                  body.note?.trim() ||
+                  `Ghi nhận hao hụt NL (${wasteToRecord.toFixed(3)} ${m.unit}) & chốt tồn về ${targetDec.toFixed(0)}`,
+                createdBy: userId,
+              },
+            });
+            wasteRecordedCount++;
+          }
+
+          if (!diff.eq(ZERO_DEC)) {
+            await tx.material.update({
+              where: { id: m.id },
+              data: { currentStock: targetDec },
+            });
+          }
+          updatedCount++;
+        }
+
+        return {
+          success: true,
+          updatedCount,
+          wasteRecordedCount,
+          message:
+            updatedCount > 0
+              ? `Đã ghi nhận ${wasteRecordedCount} phiếu hao hụt nguyên vật liệu & chốt tồn về ${targetDec.toFixed(0)}!`
+              : 'Tồn nguyên vật liệu đã khớp, không có mục âm nào cần chốt.',
+        };
+      }
+
       const products = await tx.product.findMany({
         where: {
           isHidden: false,
@@ -2027,9 +2154,10 @@ export class InventoryService {
         },
       });
 
-      let updatedCount = 0;
-      let wasteRecordedCount = 0;
       for (const p of products) {
+        if (body.onlyNegative && p.currentStock.gte(ZERO_DEC)) {
+          continue;
+        }
         const diff = p.currentStock.sub(targetDec);
         const wasteToRecord =
           body.productId && explicitWasteDec !== null

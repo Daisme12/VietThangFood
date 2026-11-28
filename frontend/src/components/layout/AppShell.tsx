@@ -103,11 +103,11 @@ const MENU_DATA: MainMenuItem[] = [
     label: 'QL KHO',
     icon: <InboxOutlined />,
     items: [
-      { label: 'NHẬP HÀNG', to: '/inventory/purchases', icon: <ShoppingOutlined /> },
-      { label: 'PHIẾU SẢN XUẤT', to: '/inventory/production-receipts', icon: <FireOutlined /> },
-      { label: 'SẢN XUẤT & KIỂM KÊ', to: '/inventory/stocktake', icon: <AuditOutlined /> },
-      { label: 'BÁO CÁO TỒN KHO', to: '/inventory/report', icon: <BarChartOutlined /> },
       { label: 'TỒN KHO TỨC THỜI', to: '/inventory/overview', icon: <SearchOutlined /> },
+      { label: 'SẢN XUẤT & KIỂM KÊ', to: '/inventory/stocktake', icon: <AuditOutlined /> },
+      { label: 'NHẬP HÀNG', to: '/inventory/purchases', icon: <ShoppingOutlined /> },
+      { label: 'DS BẾP SX', to: '/inventory/production-receipts', icon: <FireOutlined /> },
+      { label: 'BÁO CÁO TỒN KHO', to: '/inventory/report', icon: <BarChartOutlined /> },
     ],
   },
   {
