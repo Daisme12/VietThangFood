@@ -66,7 +66,7 @@ export class AuthService {
   /**
    * Ký JWT chuẩn HS256 (RFC 7519).
    */
-  signJwt(payload: Omit<JwtPayload, 'iat' | 'exp'>, expiresInSeconds = 86400): string {
+  signJwt(payload: Omit<JwtPayload, 'iat' | 'exp'>, expiresInSeconds = 30 * 86400): string {
     const nowSec = Math.floor(Date.now() / 1000);
     const fullPayload: JwtPayload = {
       ...payload,
@@ -158,7 +158,7 @@ export class AuthService {
       status: 'active',
       accessToken,
       tokenType: 'Bearer',
-      expiresIn: 86400,
+      expiresIn: 30 * 86400,
       user: {
         id: user.id,
         username: user.username,
@@ -334,7 +334,7 @@ export class AuthService {
       status: 'active' as const,
       accessToken,
       tokenType: 'Bearer',
-      expiresIn: 86400,
+      expiresIn: 30 * 86400,
       user: {
         id: user.id,
         username: user.username,
