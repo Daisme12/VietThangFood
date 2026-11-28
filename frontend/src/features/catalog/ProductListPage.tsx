@@ -439,7 +439,7 @@ export const ProductListPage: React.FC = () => {
                           <td className="px-3 py-2">
                             <input
                               type="number"
-                              step="0.01"
+                              step="any"
                               min={0}
                               value={ing.qtyPerBatch}
                               onChange={(e) =>
@@ -451,7 +451,7 @@ export const ProductListPage: React.FC = () => {
                           <td className="px-3 py-2">
                             <input
                               type="number"
-                              step="100"
+                              step="any"
                               min={0}
                               value={ing.unitPrice}
                               onChange={(e) =>

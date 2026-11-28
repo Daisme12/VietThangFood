@@ -1323,7 +1323,7 @@ export const DailyStocktakePage: React.FC = () => {
                             <input
                               type="number"
                               min="0"
-                              step="0.001"
+                              step="any"
                               value={actualVal}
                               onChange={(e) =>
                                 handleActualInputChange(key, e.target.value)

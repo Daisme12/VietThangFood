@@ -598,6 +598,7 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
                     <>
                       <input
                         type={f.type}
+                        step={f.type === 'number' ? 'any' : undefined}
                         min={f.type === 'number' ? 0 : undefined}
                         value={form[f.key] ?? ''}
                         onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}

@@ -1149,7 +1149,7 @@ export const OrderAddPage: React.FC = () => {
                       <input
                         type="number"
                         min="0"
-                        step="500"
+                        step="any"
                         value={item.price}
                         onChange={(e) =>
                           handleUpdatePrice(item.id, parseInt(e.target.value) || 0)

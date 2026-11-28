@@ -953,7 +953,7 @@ export const PurchaseReceiptAddPage: React.FC = () => {
                       <input
                         type="number"
                         min="0.001"
-                        step="0.001"
+                        step="any"
                         value={item.qty}
                         onChange={(e) =>
                           handleUpdateDraftLine(
@@ -974,7 +974,7 @@ export const PurchaseReceiptAddPage: React.FC = () => {
                       <input
                         type="number"
                         min="0"
-                        step="500"
+                        step="any"
                         value={item.unitPrice}
                         onChange={(e) =>
                           handleUpdateDraftLine(
