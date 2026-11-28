@@ -41,7 +41,7 @@ export class MaterialsService {
       id: m.id,
       code: m.code,
       name: m.name,
-      unit: m.unit,
+      unit: this.normalizeUnit(m.unit),
       unitPrice: m.unitPrice.toFixed(2),
       minStock: m.minStock.toFixed(3),
       currentStock: m.currentStock.toFixed(3),
@@ -50,6 +50,12 @@ export class MaterialsService {
       supplierName: m.supplier?.name ?? null,
       isHidden: m.isHidden,
     }));
+  }
+
+  private normalizeUnit(unit?: string | null): string {
+    const trimmed = (unit ?? '').trim();
+    if (!trimmed) return '';
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
   }
 
   /**
@@ -69,7 +75,7 @@ export class MaterialsService {
       data: {
         code: dto.code.trim(),
         name: dto.name.trim(),
-        unit: dto.unit.trim(),
+        unit: this.normalizeUnit(dto.unit),
         unitPrice: new Prisma.Decimal(dto.unitPrice ?? 0).toDecimalPlaces(2),
         minStock: new Prisma.Decimal(dto.minStock).toDecimalPlaces(3),
         currentStock: new Prisma.Decimal(dto.currentStock ?? 0).toDecimalPlaces(3),
@@ -104,7 +110,7 @@ export class MaterialsService {
       data: {
         ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.unit !== undefined ? { unit: dto.unit.trim() } : {}),
+        ...(dto.unit !== undefined ? { unit: this.normalizeUnit(dto.unit) } : {}),
         ...(dto.unitPrice !== undefined
           ? { unitPrice: new Prisma.Decimal(dto.unitPrice).toDecimalPlaces(2) }
           : {}),

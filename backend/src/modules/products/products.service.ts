@@ -50,7 +50,7 @@ export class ProductsService {
       code: p.code,
       name: p.name,
       packageSpec: p.packageSpec,
-      unit: p.unit,
+      unit: this.normalizeUnit(p.unit),
       costPrice: p.costPrice.toFixed(2),
       price: p.price.toFixed(2),
       vatRate: p.vatRate.toFixed(2),
@@ -63,6 +63,12 @@ export class ProductsService {
       createdAt: p.createdAt.toISOString(),
       recipeCount: p._count.recipeItems,
     }));
+  }
+
+  private normalizeUnit(unit?: string | null): string {
+    const trimmed = (unit ?? '').trim();
+    if (!trimmed) return '';
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
   }
 
   /**
@@ -84,7 +90,7 @@ export class ProductsService {
         code: dto.code.trim(),
         name: dto.name.trim(),
         packageSpec: dto.packageSpec?.trim() ?? null,
-        unit: dto.unit.trim(),
+        unit: this.normalizeUnit(dto.unit),
         costPrice: new Prisma.Decimal(dto.costPrice ?? 0).toDecimalPlaces(2),
         price: new Prisma.Decimal(dto.price).toDecimalPlaces(2),
         vatRate: new Prisma.Decimal(dto.vatRate ?? 0).toDecimalPlaces(2),
@@ -130,7 +136,7 @@ export class ProductsService {
         ...(dto.packageSpec !== undefined
           ? { packageSpec: dto.packageSpec }
           : {}),
-        ...(dto.unit !== undefined ? { unit: dto.unit.trim() } : {}),
+        ...(dto.unit !== undefined ? { unit: this.normalizeUnit(dto.unit) } : {}),
         ...(dto.costPrice !== undefined
           ? { costPrice: new Prisma.Decimal(dto.costPrice).toDecimalPlaces(2) }
           : {}),

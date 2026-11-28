@@ -1,11 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Select, MenuItem, FormControl } from '@mui/material';
+import { Select, MenuItem, FormControl, ListSubheader } from '@mui/material';
 import {
   AppstoreOutlined,
   ExperimentOutlined,
   PlusCircleOutlined,
+  PlusOutlined,
   DeleteOutlined,
+  SearchOutlined,
+  CloseOutlined,
+  CheckOutlined,
 } from '@ant-design/icons';
 import { MasterDataListPage } from './MasterDataListPage';
 import {
@@ -13,7 +17,9 @@ import {
   MasterCategory,
   MasterMaterial,
   MasterProduct,
+  MasterSupplier,
   newId,
+  refreshMasterList,
   useMasterList,
 } from '../../lib/masterDataStore';
 import {
@@ -24,6 +30,8 @@ import {
 } from '../../lib/batchConversionStore';
 import { formatCurrencyVnd } from '../../lib/formatters';
 import { getUnifiedOrdersList } from '../../lib/kitchenProductionStore';
+import { httpRequest } from '../../lib/httpClient';
+import { showNotify } from '../../lib/notify';
 import { commonSelectSx, commonMenuProps } from '../../styles/commonUiTheme';
 
 export const ProductListPage: React.FC = () => {
@@ -31,10 +39,102 @@ export const ProductListPage: React.FC = () => {
   const prods = useMasterList<MasterProduct>(MASTER_KEYS.products);
   const cats = useMasterList<MasterCategory>(MASTER_KEYS.categories);
   const mats = useMasterList<MasterMaterial>(MASTER_KEYS.materials);
+  const suppliers = useMasterList<MasterSupplier>(MASTER_KEYS.suppliers);
 
   // State công thức 1 mẻ khi Tạo / Sửa sản phẩm
   const [batchSize, setBatchSize] = useState<number>(50);
   const [ingredients, setIngredients] = useState<BatchIngredientLine[]>([]);
+  const [matSearch, setMatSearch] = useState<string>('');
+  const [openSelectRowIdx, setOpenSelectRowIdx] = useState<number | null>(null);
+
+  // Popup tạo nhanh Nguyên vật liệu ngay trong form công thức
+  const [quickMatOpen, setQuickMatOpen] = useState(false);
+  const [quickMatTargetRowIdx, setQuickMatTargetRowIdx] = useState<number | null>(null);
+  const [quickMatSaving, setQuickMatSaving] = useState(false);
+  const [quickMatForm, setQuickMatForm] = useState({
+    code: '',
+    name: '',
+    unit: 'Kg',
+    unitPrice: '0',
+    minStock: '0',
+    supplierId: '',
+  });
+
+  const openQuickCreateMaterial = (rowIdx: number | null) => {
+    setQuickMatTargetRowIdx(rowIdx);
+    setQuickMatForm({
+      code: '',
+      name: '',
+      unit: 'Kg',
+      unitPrice: '0',
+      minStock: '0',
+      supplierId: '',
+    });
+    setQuickMatOpen(true);
+  };
+
+  const handleSaveQuickMaterial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (quickMatSaving) return;
+    const code = quickMatForm.code.trim();
+    const name = quickMatForm.name.trim();
+    const unit = quickMatForm.unit.trim() || 'kg';
+    if (!code || !name) {
+      showNotify('warning', 'Vui lòng nhập đầy đủ Mã và Tên nguyên vật liệu!');
+      return;
+    }
+
+    try {
+      setQuickMatSaving(true);
+      const unitPriceNum = Math.max(0, Number(quickMatForm.unitPrice) || 0);
+      const minStockNum = Math.max(0, Number(quickMatForm.minStock) || 0);
+      const supIdNum = Number(quickMatForm.supplierId);
+
+      await httpRequest('/materials', {
+        method: 'POST',
+        body: JSON.stringify({
+          code,
+          name,
+          unit,
+          unitPrice: unitPriceNum,
+          minStock: minStockNum,
+          ...(supIdNum > 0 ? { supplierId: supIdNum } : {}),
+        }),
+      });
+
+      await refreshMasterList<MasterMaterial>(MASTER_KEYS.materials);
+
+      const newLine: BatchIngredientLine = {
+        materialCode: code,
+        materialName: name,
+        unit,
+        qtyPerBatch: 1,
+        unitPrice: unitPriceNum,
+      };
+
+      setIngredients((prev) => {
+        if (quickMatTargetRowIdx !== null && prev[quickMatTargetRowIdx]) {
+          const next = [...prev];
+          next[quickMatTargetRowIdx] = {
+            ...next[quickMatTargetRowIdx],
+            materialCode: code,
+            materialName: name,
+            unit,
+            unitPrice: unitPriceNum,
+          };
+          return next;
+        }
+        return [...prev, newLine];
+      });
+
+      showNotify('success', `Đã tạo nhanh nguyên vật liệu "${name}" (${code})!`);
+      setQuickMatOpen(false);
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không thể tạo nguyên vật liệu mới!');
+    } finally {
+      setQuickMatSaving(false);
+    }
+  };
 
   const allRecipes = useMemo(() => getAllBatchRecipes(), [prods.list, mats.list]);
 
@@ -70,6 +170,7 @@ export const ProductListPage: React.FC = () => {
   };
 
   return (
+    <>
     <MasterDataListPage<MasterProduct>
       title="DANH SÁCH SẢN PHẨM"
       icon={<AppstoreOutlined />}
@@ -378,14 +479,24 @@ export const ProductListPage: React.FC = () => {
                 <span className="text-xs font-extrabold uppercase text-slate-700">
                   Danh sách nguyên vật liệu cho 1 Mẻ ({batchSize} {unitLabel}):
                 </span>
-                <button
-                  type="button"
-                  onClick={handleAddIngredientLine}
-                  className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
-                >
-                  <PlusCircleOutlined />
-                  <span>Thêm nguyên vật liệu vào mẻ</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openQuickCreateMaterial(null)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <PlusOutlined />
+                    <span>Tạo nhanh NL mới</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddIngredientLine}
+                    className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
+                  >
+                    <PlusCircleOutlined />
+                    <span>Thêm nguyên vật liệu vào mẻ</span>
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-xl border border-slate-200 overflow-hidden">
@@ -409,7 +520,16 @@ export const ProductListPage: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      ingredients.map((ing, idx) => (
+                      ingredients.map((ing, idx) => {
+                        const kw = matSearch.trim().toLowerCase();
+                        const filteredMats = kw
+                          ? mats.list.filter(
+                              (m) =>
+                                m.name.toLowerCase().includes(kw) ||
+                                m.code.toLowerCase().includes(kw),
+                            )
+                          : mats.list;
+                        return (
                         <tr key={`${ing.materialCode}-${idx}`} className="hover:bg-slate-50">
                           <td className="px-3 py-2 text-center font-bold text-slate-400">
                             {idx + 1}
@@ -417,19 +537,113 @@ export const ProductListPage: React.FC = () => {
                           <td className="px-3 py-2">
                             <FormControl fullWidth size="small">
                               <Select
+                                open={openSelectRowIdx === idx}
+                                onOpen={() => setOpenSelectRowIdx(idx)}
                                 value={ing.materialCode}
-                                onChange={(e) => handleSelectMaterial(idx, e.target.value)}
+                                onChange={(e) => {
+                                  handleSelectMaterial(idx, e.target.value);
+                                  setOpenSelectRowIdx(null);
+                                  setMatSearch('');
+                                }}
+                                onClose={() => {
+                                  setOpenSelectRowIdx(null);
+                                  setMatSearch('');
+                                }}
+                                renderValue={(val) => {
+                                  const found = mats.list.find((m) => m.code === val);
+                                  if (!found) {
+                                    return (
+                                      <span className="font-bold text-slate-800">
+                                        {ing.materialName || val}
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <span>
+                                      <span className="font-bold text-slate-800">{found.name}</span>
+                                      <span className="ml-2 text-xs text-slate-500">
+                                        ({found.code} • {formatCurrencyVnd(found.price || 0)}/{found.unit})
+                                      </span>
+                                    </span>
+                                  );
+                                }}
                                 sx={commonSelectSx}
-                                MenuProps={commonMenuProps}
+                                MenuProps={{
+                                  ...commonMenuProps,
+                                  autoFocus: false,
+                                }}
                               >
-                                {mats.list.map((m) => (
-                                  <MenuItem key={m.code} value={m.code}>
-                                    <span className="font-bold text-slate-800">{m.name}</span>
-                                    <span className="ml-2 text-xs text-slate-500">
-                                      ({m.code} • {formatCurrencyVnd(m.price || 0)}/{m.unit})
+                                <ListSubheader
+                                  sx={{
+                                    bgcolor: '#ffffff',
+                                    pt: 1,
+                                    pb: 1,
+                                    px: 1.5,
+                                    borderBottom: '1px solid #e2e8f0',
+                                    lineHeight: 'normal',
+                                  }}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <div className="relative flex-1 flex items-center">
+                                      <SearchOutlined className="absolute left-2.5 text-slate-400 text-xs pointer-events-none" />
+                                      <input
+                                        type="text"
+                                        value={matSearch}
+                                        onChange={(e) => setMatSearch(e.target.value)}
+                                        onKeyDown={(e) => e.stopPropagation()}
+                                        placeholder="Tìm nhanh mã hoặc tên nguyên vật liệu..."
+                                        className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-7 pr-6 py-1.5 text-xs font-medium text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
+                                        autoFocus
+                                      />
+                                      {matSearch && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setMatSearch('');
+                                          }}
+                                          className="absolute right-2 text-slate-400 hover:text-slate-600 text-[11px] cursor-pointer"
+                                        >
+                                          ✕
+                                        </button>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                      }}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenSelectRowIdx(null);
+                                        setMatSearch('');
+                                        openQuickCreateMaterial(idx);
+                                      }}
+                                      title="Tạo nhanh nguyên vật liệu mới"
+                                      className="h-8 w-8 shrink-0 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center cursor-pointer shadow-2xs transition"
+                                    >
+                                      <PlusOutlined className="text-xs" />
+                                    </button>
+                                  </div>
+                                </ListSubheader>
+                                {filteredMats.length === 0 ? (
+                                  <MenuItem disabled>
+                                    <span className="text-xs text-slate-400">
+                                      Không tìm thấy "{matSearch}" — bấm nút + để tạo nhanh
                                     </span>
                                   </MenuItem>
-                                ))}
+                                ) : (
+                                  filteredMats.map((m) => (
+                                    <MenuItem key={m.code} value={m.code}>
+                                      <span className="font-bold text-slate-800">{m.name}</span>
+                                      <span className="ml-2 text-xs text-slate-500">
+                                        ({m.code} • {formatCurrencyVnd(m.price || 0)}/{m.unit})
+                                      </span>
+                                    </MenuItem>
+                                  ))
+                                )}
                               </Select>
                             </FormControl>
                           </td>
@@ -473,7 +687,8 @@ export const ProductListPage: React.FC = () => {
                             </button>
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -564,5 +779,161 @@ export const ProductListPage: React.FC = () => {
         return '_CANCELLED_';
       }}
     />
+
+    {/* POPUP TẠO NHANH NGUYÊN VẬT LIỆU */}
+    {quickMatOpen && (
+      <div
+        className="fixed inset-0 z-[1400] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        onClick={() => setQuickMatOpen(false)}
+      >
+        <div
+          className="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <header className="bg-[#0f172a] text-white px-6 py-4 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <ExperimentOutlined className="text-emerald-400 text-lg" />
+              <div>
+                <h3 className="text-sm font-black uppercase tracking-wider">
+                  TẠO NHANH NGUYÊN VẬT LIỆU
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Lưu vào danh mục Nguyên vật liệu &amp; tự chọn vào công thức 1 mẻ
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQuickMatOpen(false)}
+              className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
+            >
+              <CloseOutlined />
+            </button>
+          </header>
+
+          <form onSubmit={(e) => void handleSaveQuickMaterial(e)} className="p-6 space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase text-slate-700">
+                  Mã nguyên liệu <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickMatForm.code}
+                  onChange={(e) => setQuickMatForm((s) => ({ ...s, code: e.target.value }))}
+                  placeholder="VD: NL-TRA-01"
+                  className="w-full h-10 px-3.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase text-slate-700">
+                  Đơn vị tính <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickMatForm.unit}
+                  onChange={(e) => setQuickMatForm((s) => ({ ...s, unit: e.target.value }))}
+                  placeholder="VD: kg, lít, chai, túi..."
+                  className="w-full h-10 px-3.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase text-slate-700">
+                Tên nguyên vật liệu <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={quickMatForm.name}
+                onChange={(e) => setQuickMatForm((s) => ({ ...s, name: e.target.value }))}
+                placeholder="VD: Đường cát trắng tinh luyện"
+                className="w-full h-10 px-3.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase text-slate-700">
+                  Đơn giá (VNĐ)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min={0}
+                  value={quickMatForm.unitPrice}
+                  onChange={(e) => setQuickMatForm((s) => ({ ...s, unitPrice: e.target.value }))}
+                  placeholder="0"
+                  className="w-full h-10 px-3.5 rounded-xl border border-slate-300 text-sm font-bold text-right text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase text-slate-700">
+                  Tồn tối thiểu
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min={0}
+                  value={quickMatForm.minStock}
+                  onChange={(e) => setQuickMatForm((s) => ({ ...s, minStock: e.target.value }))}
+                  placeholder="0"
+                  className="w-full h-10 px-3.5 rounded-xl border border-slate-300 text-sm font-bold text-right text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase text-slate-700">
+                Nhà cung cấp (Không bắt buộc)
+              </label>
+              <FormControl fullWidth size="small">
+                <Select
+                  displayEmpty
+                  value={quickMatForm.supplierId}
+                  onChange={(e) =>
+                    setQuickMatForm((s) => ({ ...s, supplierId: String(e.target.value) }))
+                  }
+                  sx={commonSelectSx}
+                  MenuProps={{ ...commonMenuProps, sx: { zIndex: 1500 } }}
+                >
+                  <MenuItem value="">
+                    <span className="text-slate-400">-- Chưa chọn nhà cung cấp --</span>
+                  </MenuItem>
+                  {suppliers.list.map((sup) => (
+                    <MenuItem key={sup.id} value={String(sup.id)}>
+                      {sup.name} ({sup.code})
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </div>
+
+            <footer className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setQuickMatOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={quickMatSaving}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <CheckOutlined />
+                <span>{quickMatSaving ? 'Đang lưu...' : 'Tạo & chọn ngay'}</span>
+              </button>
+            </footer>
+          </form>
+        </div>
+      </div>
+    )}
+    </>
   );
 };

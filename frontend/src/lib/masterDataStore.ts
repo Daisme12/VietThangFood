@@ -2,6 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { httpRequest } from './httpClient';
 import { showNotify } from './notify';
 
+export function formatUnit(unit?: string | null): string {
+  const trimmed = (unit ?? '').trim();
+  if (!trimmed) return '';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+
 export interface MasterCategory {
   id: string;
   code: string;
@@ -248,7 +254,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         code: p.code,
         name: p.name,
         categoryId: String(p.categoryId),
-        unit: p.unit,
+        unit: formatUnit(p.unit),
         costPrice: Number(p.costPrice ?? 0),
         price: Number(p.price ?? 0),
         vatRate: Number(p.vatRate ?? 0),
@@ -269,7 +275,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         id: String(m.id),
         code: m.code,
         name: m.name,
-        unit: m.unit,
+        unit: formatUnit(m.unit),
         price: Number(m.unitPrice ?? 0),
         minStock: Number(m.minStock ?? 0),
         currentStock: Number(m.currentStock ?? 0),
@@ -441,7 +447,7 @@ async function pushUpsertToBackend(
         categoryId: Number(item.categoryId) || 1,
         code: item.code,
         name: item.name,
-        unit: item.unit,
+        unit: formatUnit(item.unit),
         costPrice: Number(item.costPrice ?? 0),
         price: Number(item.price ?? 0),
         vatRate: Number(item.vatRate ?? 0),
@@ -479,7 +485,7 @@ async function pushUpsertToBackend(
       const payload = {
         code: item.code,
         name: item.name,
-        unit: item.unit,
+        unit: formatUnit(item.unit),
         unitPrice: Number(item.price ?? 0),
         minStock: Number(item.minStock ?? 0),
         currentStock: Number(item.currentStock ?? 0),
