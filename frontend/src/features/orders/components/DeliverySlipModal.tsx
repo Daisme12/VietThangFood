@@ -177,8 +177,13 @@ export const DeliverySlipSingleView: React.FC<{
 
   return (
     <div className="space-y-4 print:space-y-3 text-slate-800 text-xs">
-      {/* PHẦN 1: THÔNG TIN ĐƠN VỊ GIAO HÀNG & LOGO ICON CÔNG TY (KHỚP ẢNH MẪU media_1795026579697_4e2dc8d7.jpg) */}
-      <div className="flex items-center justify-between gap-4">
+      {/* PHẦN 1: LOGO CÔNG TY BÊN TRÁI & THÔNG TIN ĐƠN VỊ GIAO HÀNG */}
+      <div className="flex items-center gap-5">
+        <img
+          src="/logo-leaf-512.png"
+          alt="VietThangFoods Logo"
+          className="h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
+        />
         <div className="space-y-0.5 text-slate-700 leading-relaxed text-xs text-left">
           <div>
             <span className="text-slate-600">Đơn vị giao hàng: </span>
@@ -203,11 +208,6 @@ export const DeliverySlipSingleView: React.FC<{
             <span className="text-slate-800 font-semibold">{companyInfo.phone}</span>
           </div>
         </div>
-        <img
-          src="/logo-leaf-512.png"
-          alt="VietThangFoods Logo"
-          className="h-14 w-14 sm:h-16 sm:w-16 object-contain shrink-0"
-        />
       </div>
 
       {/* PHẦN 2: TIÊU ĐỀ PHIẾU GIAO HÀNG (KHI IN BỎ KHUNG VIỀN NỀN XÁM) */}
