@@ -128,17 +128,38 @@ export class RecipesService {
         );
       }
 
+      const effectiveBatchSize =
+        dto.batchSize && dto.batchSize >= 1 ? dto.batchSize : product.batchSize || 50;
+
+      if (dto.batchSize && dto.batchSize >= 1 && dto.batchSize !== product.batchSize) {
+        await tx.product.update({
+          where: { id: productId },
+          data: { batchSize: dto.batchSize },
+        });
+      }
+
       await tx.recipeItem.deleteMany({
         where: { productId },
       });
 
       if (dto.ingredients.length > 0) {
         await tx.recipeItem.createMany({
-          data: dto.ingredients.map((item) => ({
-            productId,
-            materialId: item.materialId,
-            qty: new Prisma.Decimal(item.qty).toDecimalPlaces(4),
-          })),
+          data: dto.ingredients.map((item) => {
+            const qtyPerBatchVal =
+              item.qtyPerBatch !== undefined && item.qtyPerBatch >= 0
+                ? item.qtyPerBatch
+                : Number((item.qty * effectiveBatchSize).toFixed(4));
+            const qtyPerUnitVal =
+              item.qty > 0
+                ? item.qty
+                : Number((qtyPerBatchVal / Math.max(1, effectiveBatchSize)).toFixed(4));
+            return {
+              productId,
+              materialId: item.materialId,
+              qty: new Prisma.Decimal(qtyPerUnitVal).toDecimalPlaces(4),
+              qtyPerBatch: new Prisma.Decimal(qtyPerBatchVal).toDecimalPlaces(4),
+            };
+          }),
         });
       }
 

@@ -3,6 +3,7 @@ import {
   IsArray,
   IsInt,
   IsNumber,
+  IsOptional,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -14,11 +15,23 @@ export class RecipeItemInputDto {
 
   @Type(() => Number)
   @IsNumber()
-  @Min(0.0001, { message: 'Định lượng nguyên liệu BOM phải lớn hơn 0.' })
+  @Min(0, { message: 'Định lượng nguyên liệu BOM không được âm.' })
   qty!: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  qtyPerBatch?: number;
 }
 
 export class UpsertProductRecipeDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  batchSize?: number;
+
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => RecipeItemInputDto)

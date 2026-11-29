@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Select, MenuItem, FormControl, ListSubheader } from '@mui/material';
 import {
@@ -27,6 +27,7 @@ import {
   getAllBatchRecipes,
   getBatchRecipeForProduct,
   saveBatchRecipeForProduct,
+  syncBatchRecipesFromBackend,
 } from '../../lib/batchConversionStore';
 import { formatCurrencyVnd } from '../../lib/formatters';
 import { getUnifiedOrdersList } from '../../lib/kitchenProductionStore';
@@ -136,7 +137,12 @@ export const ProductListPage: React.FC = () => {
     }
   };
 
-  const allRecipes = useMemo(() => getAllBatchRecipes(), [prods.list, mats.list]);
+  const [recipesRev, setRecipesRev] = useState(0);
+  useEffect(() => {
+    void syncBatchRecipesFromBackend().then(() => setRecipesRev((v) => v + 1));
+  }, []);
+
+  const allRecipes = useMemo(() => getAllBatchRecipes(), [prods.list, mats.list, recipesRev]);
 
   const catOptions = useMemo(
     () => cats.list.map((c) => ({ value: c.id, label: c.name })),
@@ -148,7 +154,7 @@ export const ProductListPage: React.FC = () => {
   const handleInitBatchRecipe = (row: MasterProduct | null) => {
     if (row) {
       const recipe = getBatchRecipeForProduct(row.code, row.name, row.unit);
-      setBatchSize(recipe.batchSize || 50);
+      setBatchSize(row.batchSize || recipe.batchSize || 50);
       setIngredients(recipe.ingredients.map((i) => ({ ...i })));
     } else {
       setBatchSize(50);
@@ -719,6 +725,7 @@ export const ProductListPage: React.FC = () => {
         costPrice: Number(v.costPrice) || 0,
         price: Number(v.price) || 0,
         vatRate: Math.max(0, Number(v.vatRate) || 0),
+        batchSize: Math.max(1, batchSize),
         currentStock: Number(v.currentStock) || 0,
         safetyStock: Math.max(0, Number(v.safetyStock) || 0),
         productionQuota: Math.max(0, Number(v.productionQuota) || 0),

@@ -171,14 +171,17 @@ export function saveBatchRecipeForProduct(recipe: ProductBatchRecipe): void {
     const prod = products.find((p) => p.code === recipe.sku);
     const numProdId = prod ? Number(prod.id) : NaN;
     if (!Number.isNaN(numProdId) && numProdId > 0) {
+      const safeBatchSize = Math.max(1, Number(recipe.batchSize) || 50);
       const itemsPayload = recipe.ingredients
         .map((ing) => {
           const mat = materials.find((m) => m.code === ing.materialCode);
           const numMatId = mat ? Number(mat.id) : NaN;
           if (!Number.isNaN(numMatId) && numMatId > 0) {
+            const qBatch = Math.max(0, Number(ing.qtyPerBatch) || 0);
             return {
               materialId: numMatId,
-              qty: Number((ing.qtyPerBatch / Math.max(1, recipe.batchSize)).toFixed(4)),
+              qty: Number((qBatch / safeBatchSize).toFixed(4)),
+              qtyPerBatch: Number(qBatch.toFixed(4)),
             };
           }
           return null;
@@ -187,7 +190,10 @@ export function saveBatchRecipeForProduct(recipe: ProductBatchRecipe): void {
 
       void httpRequest(`/recipes/products/${numProdId}`, {
         method: 'PUT',
-        body: JSON.stringify({ ingredients: itemsPayload }),
+        body: JSON.stringify({
+          batchSize: safeBatchSize,
+          ingredients: itemsPayload,
+        }),
       }).catch((err) => {
         console.error(`[batchConversionStore] Lỗi đồng bộ công thức mẻ lên Backend PUT /recipes/products/${numProdId}:`, err);
       });
