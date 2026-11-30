@@ -35,12 +35,20 @@ services:
     environment:
       TZ: Asia/Ho_Chi_Minh
       NODE_ENV: production
+      NODE_OPTIONS: --dns-result-order=ipv4first
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:-vietthangfood-erp-secret-key-2026}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_POLLING_ENABLED: ${TELEGRAM_POLLING_ENABLED:-true}
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      GROQ_VISION_MODEL: ${GROQ_VISION_MODEL:-meta-llama/llama-4-scout-17b-16e-instruct}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}@mysql:3306/${MYSQL_DATABASE:-vietthangfood}
     networks:
       - vietthang_net

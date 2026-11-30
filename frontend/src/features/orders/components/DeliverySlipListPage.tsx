@@ -19,6 +19,7 @@ import {
   CarOutlined,
   ShoppingOutlined,
   PlusCircleOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 import { DeliverySlipModal, DeliverySlipData } from "./DeliverySlipModal";
 import { KitchenReportModal } from "./KitchenReportModal";
@@ -928,6 +929,15 @@ export const DeliverySlipListPage: React.FC = () => {
               <span>Quy đổi Mẻ &amp; Nguyên liệu</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => navigate("/orders/ai-import")}
+            className="h-10 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+          >
+            <ThunderboltOutlined />
+            <span>Nhập đơn AI</span>
+          </button>
 
           <button
             type="button"

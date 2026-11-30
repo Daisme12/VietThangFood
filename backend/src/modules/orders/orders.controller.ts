@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Param,
@@ -22,6 +23,8 @@ import {
   QueryOrdersDto,
   UpdateOrderDto,
 } from './dto/create-order.dto';
+import { ParseAiOrderDto, SaveAiAliasesDto } from './dto/ai-order.dto';
+import { OrderAiParserService } from './order-ai-parser.service';
 import { OrderApprovalService } from './order-approval.service';
 import { OrdersService } from './orders.service';
 
@@ -30,6 +33,7 @@ export class OrdersController {
   constructor(
     private readonly orderApprovalService: OrderApprovalService,
     private readonly ordersService: OrdersService,
+    private readonly orderAiParserService: OrderAiParserService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -67,6 +71,45 @@ export class OrdersController {
   @Get('cancelled')
   async listCancelledOrders() {
     return this.ordersService.listCancelledOrders();
+  }
+
+  /**
+   * Phân tích đơn hàng bằng Gemini 2.5 Flash (Text / Ảnh / Excel) với 3 lớp khóa MySQL.
+   * POST /api/v1/orders/parse-ai
+   */
+  @Post('parse-ai')
+  async parseOrderWithAi(@Body() dto: ParseAiOrderDto) {
+    return this.orderAiParserService.parseOrdersWithAi(dto);
+  }
+
+  /**
+   * Lấy danh sách từ điển viết tắt tự học (Lớp 2).
+   * GET /api/v1/orders/ai-aliases
+   */
+  @Get('ai-aliases')
+  async getAiAliases() {
+    return this.orderAiParserService.getAliasesDetailed();
+  }
+
+  /**
+   * Lưu bổ sung các từ viết tắt tự học vào MySQL.
+   * POST /api/v1/orders/ai-aliases
+   */
+  @Post('ai-aliases')
+  async saveAiAliases(@Body() dto: SaveAiAliasesDto) {
+    return this.orderAiParserService.saveAliases(dto.entries);
+  }
+
+  /**
+   * Xóa 1 từ viết tắt khỏi từ điển tự học.
+   * DELETE /api/v1/orders/ai-aliases?kind=product&phrase=...
+   */
+  @Delete('ai-aliases')
+  async deleteAiAlias(
+    @Query('kind') kind: 'product' | 'location',
+    @Query('phrase') phrase: string,
+  ) {
+    return this.orderAiParserService.deleteAlias(kind, phrase);
   }
 
   /**

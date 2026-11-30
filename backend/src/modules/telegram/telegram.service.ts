@@ -1,5 +1,17 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  OrderAiParserService,
+  ParsedAiOrderCard,
+} from '../orders/order-ai-parser.service';
+import { OrdersService } from '../orders/orders.service';
+
+interface TelegramPhotoSize {
+  file_id: string;
+  width: number;
+  height: number;
+  file_size?: number;
+}
 
 interface TelegramUpdate {
   update_id: number;
@@ -8,6 +20,8 @@ interface TelegramUpdate {
     chat: { id: number; type: string; title?: string };
     from?: { first_name?: string; last_name?: string; username?: string };
     text?: string;
+    caption?: string;
+    photo?: TelegramPhotoSize[];
   };
   callback_query?: {
     id: string;
@@ -38,8 +52,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private pollingActive = false;
   private lastUpdateId = 0;
   private readonly pendingNotifyCooldown = new Map<string, number>();
+  private readonly pendingAiOrders = new Map<
+    string,
+    { orders: ParsedAiOrderCard[]; createdAt: number }
+  >();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly orderAiParser?: OrderAiParserService,
+    @Optional() private readonly ordersService?: OrdersService,
+  ) {}
 
   private get botToken(): string {
     return (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
@@ -102,6 +124,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async registerBotCommands(): Promise<void> {
     const commands = [
+      { command: 'datdon', description: 'Đặt đơn AI từ tin nhắn hoặc ảnh chụp (VD: /datdon ...)' },
+      { command: 'viettat', description: 'Xem / dạy từ viết tắt cho AI (VD: /viettat ngô = Sữa Ngô)' },
       { command: 'donhang', description: 'Tổng đơn hàng & danh sách địa điểm giao' },
       { command: 'doanhthu', description: 'Tổng doanh thu hôm nay & lũy kế tháng' },
       { command: 'sanxuat', description: 'Tổng lượng sản xuất theo từng món' },
@@ -235,10 +259,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             if (upd.update_id > this.lastUpdateId) {
               this.lastUpdateId = upd.update_id;
             }
-            if (upd.message?.text) {
+            if (upd.message?.text || upd.message?.photo?.length) {
+              const incomingText = upd.message.text || upd.message.caption || '';
+              const photos = upd.message.photo;
+              const bestPhotoFileId =
+                Array.isArray(photos) && photos.length > 0
+                  ? photos[photos.length - 1].file_id
+                  : undefined;
               await this.handleIncomingMessage(
                 upd.message.chat.id,
-                upd.message.text,
+                incomingText,
+                bestPhotoFileId,
               );
             } else if (upd.callback_query) {
               await this.handleCallbackQuery(upd.callback_query);
@@ -1003,6 +1034,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         : 'staff';
       resultMsg = await this.approveOrRejectUser(userId, 'approve', role, actor);
       toastText = 'Đã duyệt tài khoản!';
+    } else if (data.startsWith('aidon:')) {
+      const [, action, draftId] = data.split(':');
+      if (action === 'cancel') {
+        this.pendingAiOrders.delete(draftId);
+        resultMsg = `❌ <b>ĐÃ HỦY ĐƠN NHÁP AI</b>\n• Người hủy: ${this.escapeHtml(actor)}`;
+        toastText = 'Đã hủy đơn nháp!';
+      } else if (action === 'approve') {
+        resultMsg = await this.approveAiOrderDraft(draftId, actor);
+        toastText = 'Đã xử lý duyệt đơn!';
+      }
     } else if (data.startsWith('reject:')) {
       const [, idStr] = data.split(':');
       resultMsg = await this.approveOrRejectUser(Number(idStr), 'reject', 'staff', actor);
@@ -1031,6 +1072,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `🤖 <b>HƯỚNG DẪN CÚ PHÁP TRA CỨU VIETTHANGFOOD ERP</b>`,
       '',
       `<b>📌 Danh sách lệnh nhanh:</b>`,
+      `• <code>/datdon [tin nhắn hoặc gửi ảnh]</code> — AI tự tách đơn &amp; bấm Duyệt tạo PGH`,
+      `• <code>/viettat [từ] = [tên món/điểm]</code> — Dạy từ viết tắt cho AI nhớ vĩnh viễn`,
       `• <code>/donhang</code> — Tổng đơn hàng &amp; danh sách địa điểm giao`,
       `• <code>/doanhthu</code> — Tổng doanh thu ngày &amp; lũy kế tháng`,
       `• <code>/sanxuat</code> — Tổng lượng sản xuất theo từng món`,
@@ -1059,7 +1102,330 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     ].join('\n');
   }
 
-  private async handleIncomingMessage(chatId: number, rawText: string): Promise<void> {
+  private async downloadTelegramPhotoAsBase64(
+    fileId: string,
+  ): Promise<{ base64: string; mimeType: string } | null> {
+    const fileInfo = await this.callTelegramApi<{ file_path?: string }>('getFile', {
+      file_id: fileId,
+    });
+    const filePath = fileInfo?.file_path;
+    if (!filePath || !this.botToken) return null;
+    try {
+      const res = await fetch(
+        `https://api.telegram.org/file/bot${this.botToken}/${filePath}`,
+      );
+      if (!res.ok) return null;
+      const arrBuf = await res.arrayBuffer();
+      const base64 = Buffer.from(arrBuf).toString('base64');
+      const lowerPath = filePath.toLowerCase();
+      const mimeType = lowerPath.endsWith('.png')
+        ? 'image/png'
+        : lowerPath.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/jpeg';
+      return { base64, mimeType };
+    } catch (err: any) {
+      this.logger.warn(`Không tải được ảnh Telegram: ${err?.message || err}`);
+      return null;
+    }
+  }
+
+  private async handleAiOrderFromTelegram(
+    chatId: number,
+    rawBodyText: string,
+    photoFileId?: string,
+  ): Promise<void> {
+    if (!this.orderAiParser || !this.ordersService) {
+      await this.sendMessage(chatId, '⚠️ Tính năng AI tách đơn chưa được khởi tạo.');
+      return;
+    }
+
+    await this.sendMessage(chatId, '✨ Đang phân tích đơn hàng bằng Gemini AI...');
+
+    let imageBase64: string | undefined;
+    let mimeType: string | undefined;
+    if (photoFileId) {
+      const downloaded = await this.downloadTelegramPhotoAsBase64(photoFileId);
+      if (downloaded) {
+        imageBase64 = downloaded.base64;
+        mimeType = downloaded.mimeType;
+      }
+    }
+
+    try {
+      const parsed = await this.orderAiParser.parseOrdersWithAi({
+        text: rawBodyText || undefined,
+        imageBase64,
+        mimeType,
+      });
+
+      if (!parsed.orders || parsed.orders.length === 0) {
+        await this.sendMessage(
+          chatId,
+          '⚠️ AI không tìm thấy dòng sản phẩm hợp lệ nào trong tin nhắn/ảnh vừa gửi. Vui lòng thử gửi rõ hơn!',
+        );
+        return;
+      }
+
+      // Dọn các nháp cũ quá 1 giờ
+      const now = Date.now();
+      for (const [k, v] of this.pendingAiOrders.entries()) {
+        if (now - v.createdAt > 60 * 60 * 1000) this.pendingAiOrders.delete(k);
+      }
+
+      const draftId = `ai${now.toString(36)}`;
+      this.pendingAiOrders.set(draftId, {
+        orders: parsed.orders,
+        createdAt: now,
+      });
+
+      const lines: string[] = [
+        `✨ <b>XEM TRƯỚC ĐƠN AI (${parsed.orders.length} PHIẾU)</b>`,
+        '',
+      ];
+
+      let validOrderCount = 0;
+      parsed.orders.forEach((ord, idx) => {
+        const dateDisp = ord.orderDate.split('-').reverse().join('/');
+        const locTitle = ord.locationName
+          ? `<b>${this.escapeHtml(ord.locationName)}</b>`
+          : `⚠️ <b>Chưa rõ địa điểm</b> (${this.escapeHtml(ord.rawLocationText || 'trống')})`;
+        lines.push(`<b>${idx + 1}. 📍 ${locTitle}</b> — Ngày: ${dateDisp}`);
+        if (ord.regionName) {
+          lines.push(`   • Khu vực giá: ${this.escapeHtml(ord.regionName)}${ord.applyVat ? ' (Có VAT)' : ''}`);
+        }
+        if (ord.note) {
+          lines.push(`   • Ghi chú: <i>${this.escapeHtml(ord.note)}</i>`);
+        }
+
+        let validItems = 0;
+        ord.items.forEach((it) => {
+          if (it.productId && it.productName) {
+            validItems++;
+            const warnTag = it.confidence === 'needs_review' ? ' ⚠️' : '';
+            lines.push(
+              `   - ${this.escapeHtml(it.productName)} × <b>${it.qty}</b> (${this.formatVnd(it.unitPrice)})${warnTag}`,
+            );
+          } else {
+            lines.push(
+              `   - ⚠️ <i>${this.escapeHtml(it.rawText)} × ${it.qty} (chưa khớp danh mục)</i>`,
+            );
+          }
+        });
+
+        lines.push(`   💰 Tạm tính: <b>${this.formatVnd(ord.totalAmount)}</b>`);
+        if (ord.warning) {
+          lines.push(`   ⚠️ <i>${this.escapeHtml(ord.warning)}</i>`);
+        }
+        lines.push('');
+
+        if (ord.locationId && ord.customerId && validItems > 0) {
+          validOrderCount++;
+        }
+      });
+
+      const keyboard = {
+        inline_keyboard: [
+          [
+            ...(validOrderCount > 0
+              ? [
+                  {
+                    text: `✅ Duyệt & Tạo ${validOrderCount} PGH`,
+                    callback_data: `aidon:approve:${draftId}`,
+                  },
+                ]
+              : []),
+            { text: '❌ Hủy bỏ', callback_data: `aidon:cancel:${draftId}` },
+          ],
+        ],
+      };
+
+      if (validOrderCount === 0) {
+        lines.push(
+          '⚠️ <i>Chưa đủ thông tin địa điểm/món khớp danh mục để tạo tự động. Bạn có thể dạy từ viết tắt bằng <code>/viettat từ = tên món</code> hoặc dùng nút ✨ Nhập đơn AI trên Web ERP!</i>',
+        );
+      }
+
+      await this.sendMessage(chatId, lines.join('\n'), keyboard);
+    } catch (err: any) {
+      await this.sendMessage(
+        chatId,
+        `❌ <b>Lỗi phân tích AI:</b> ${this.escapeHtml(err?.message || 'Không xác định')}`,
+      );
+    }
+  }
+
+  private async approveAiOrderDraft(draftId: string, actor: string): Promise<string> {
+    const draft = this.pendingAiOrders.get(draftId);
+    if (!draft) {
+      return '⚠️ Đơn nháp AI đã hết hạn hoặc đã được xử lý trước đó.';
+    }
+    if (!this.ordersService) {
+      return '⚠️ Không thể kết nối dịch vụ tạo đơn.';
+    }
+
+    this.pendingAiOrders.delete(draftId);
+    const adminUser = await this.prisma.user.findFirst({
+      where: { isHidden: false, status: 'active' },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    const userId = adminUser?.id ?? 1;
+
+    const createdLines: string[] = [];
+    const skippedLines: string[] = [];
+
+    for (const ord of draft.orders) {
+      const validItems = ord.items.filter((it) => it.productId && it.qty > 0);
+      if (!ord.locationId || !ord.customerId || validItems.length === 0) {
+        skippedLines.push(
+          ord.locationName || ord.rawLocationText || 'Đơn thiếu địa điểm/sản phẩm',
+        );
+        continue;
+      }
+
+      try {
+        const created = await this.ordersService.createOrder(
+          {
+            customerId: ord.customerId,
+            locationId: ord.locationId,
+            orderDate: ord.orderDate,
+            deliveryAt: `${ord.orderDate}T08:00:00.000Z`,
+            shipperName: ord.shipperName || undefined,
+            note: ord.note || undefined,
+            items: validItems.map((it) => ({
+              productId: it.productId!,
+              qtyOrdered: String(it.qty),
+              unitPrice: String(it.unitPrice),
+              vatRate: String(it.vatRate),
+            })),
+          } as any,
+          userId,
+        );
+        createdLines.push(
+          `• <b>#${created.code}</b> — ${this.escapeHtml(ord.locationName || '')} (${validItems.length} món • ${this.formatVnd(Number(created.totalAmount ?? ord.totalAmount))})`,
+        );
+      } catch (err: any) {
+        skippedLines.push(
+          `${ord.locationName || 'Đơn lỗi'}: ${err?.message || 'Lỗi tạo đơn'}`,
+        );
+      }
+    }
+
+    const out: string[] = [
+      `✅ <b>ĐÃ DUYỆT &amp; TẠO ${createdLines.length} PHIẾU GIAO HÀNG</b>`,
+      `• Người duyệt: <b>${this.escapeHtml(actor)}</b>`,
+      '',
+      ...createdLines,
+    ];
+    if (skippedLines.length > 0) {
+      out.push(
+        '',
+        `⚠️ <b>Bỏ qua ${skippedLines.length} đơn chưa đủ thông tin:</b>`,
+        ...skippedLines.map((s) => `• ${this.escapeHtml(s)}`),
+      );
+    }
+    return out.join('\n');
+  }
+
+  private async handleAliasCommand(chatId: number, rawText: string): Promise<void> {
+    if (!this.orderAiParser) return;
+    const body = rawText.replace(/^\/viettat(?:@\w+)?\s*/i, '').trim();
+    if (!body) {
+      const detailed = await this.orderAiParser.getAliasesDetailed();
+      const lines: string[] = [`📚 <b>TỪ ĐIỂN VIẾT TẮT AI (LƯU TRONG MYSQL)</b>`, ''];
+      if (detailed.products.length === 0 && detailed.locations.length === 0) {
+        lines.push('Chưa có từ viết tắt nào. Dạy nhanh bằng cú pháp:');
+        lines.push('<code>/viettat ngô = Sữa Ngô</code>');
+      } else {
+        if (detailed.products.length > 0) {
+          lines.push('<b>Sản phẩm:</b>');
+          detailed.products.slice(0, 25).forEach((a: any) => {
+            lines.push(`• <code>${this.escapeHtml(a.phrase)}</code> → <b>${this.escapeHtml(a.targetName)}</b>`);
+          });
+        }
+        if (detailed.locations.length > 0) {
+          lines.push('', '<b>Địa điểm:</b>');
+          detailed.locations.slice(0, 25).forEach((a: any) => {
+            lines.push(`• <code>${this.escapeHtml(a.phrase)}</code> → <b>${this.escapeHtml(a.targetName)}</b>`);
+          });
+        }
+      }
+      await this.sendMessage(chatId, lines.join('\n'));
+      return;
+    }
+
+    const eqIdx = body.indexOf('=');
+    if (eqIdx === -1) {
+      await this.sendMessage(
+        chatId,
+        '⚠️ Sai cú pháp. Dùng dạng: <code>/viettat ngô = Sữa Ngô 250ml</code>',
+      );
+      return;
+    }
+
+    const phrase = body.slice(0, eqIdx).trim();
+    const targetQuery = body.slice(eqIdx + 1).trim();
+    if (!phrase || !targetQuery) {
+      await this.sendMessage(
+        chatId,
+        '⚠️ Vui lòng nhập đầy đủ cả từ viết tắt và tên sản phẩm/địa điểm.',
+      );
+      return;
+    }
+
+    const matchedProd = await this.prisma.product.findFirst({
+      where: {
+        isHidden: false,
+        OR: [
+          { name: { contains: targetQuery } },
+          { code: { contains: targetQuery } },
+        ],
+      },
+      select: { id: true, name: true, code: true },
+    });
+
+    if (matchedProd) {
+      await this.orderAiParser.saveAliases([
+        { kind: 'product', phrase, targetId: matchedProd.id },
+      ]);
+      await this.sendMessage(
+        chatId,
+        `✅ Đã lưu từ viết tắt vào MySQL:\n<code>${this.escapeHtml(phrase)}</code> → <b>${this.escapeHtml(matchedProd.name)}</b> (${matchedProd.code})`,
+      );
+      return;
+    }
+
+    const matchedLoc = await this.prisma.customerLocation.findFirst({
+      where: {
+        isHidden: false,
+        name: { contains: targetQuery },
+      },
+      select: { id: true, name: true },
+    });
+
+    if (matchedLoc) {
+      await this.orderAiParser.saveAliases([
+        { kind: 'location', phrase, targetId: matchedLoc.id },
+      ]);
+      await this.sendMessage(
+        chatId,
+        `✅ Đã lưu từ viết tắt địa điểm vào MySQL:\n<code>${this.escapeHtml(phrase)}</code> → <b>${this.escapeHtml(matchedLoc.name)}</b>`,
+      );
+      return;
+    }
+
+    await this.sendMessage(
+      chatId,
+      `⚠️ Không tìm thấy sản phẩm hoặc địa điểm nào khớp với "<b>${this.escapeHtml(targetQuery)}</b>" trong MySQL.`,
+    );
+  }
+
+  private async handleIncomingMessage(
+    chatId: number,
+    rawText: string,
+    photoFileId?: string,
+  ): Promise<void> {
     // Chỉ trả lời đúng nhóm/chat đã cấu hình trong TELEGRAM_CHAT_ID (nếu có đặt)
     if (this.allowedChatId && String(chatId) !== this.allowedChatId) {
       return;
@@ -1067,6 +1433,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     const text = rawText.trim();
     const lower = text.toLowerCase();
+
+    // Lệnh dạy / xem từ viết tắt cho AI
+    if (/^\/viettat(?:@\w+)?(?:\s|$)/i.test(text)) {
+      await this.handleAliasCommand(chatId, text);
+      return;
+    }
+
+    // Lệnh tạo đơn AI từ tin nhắn hoặc ảnh chụp: /datdon ... (hỗ trợ cả /datdon@BotName từ menu / trong nhóm)
+    if (/^\/datdon(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const bodyText = text.replace(/^\/datdon(?:@\w+)?\s*/i, '').trim();
+      await this.handleAiOrderFromTelegram(chatId, bodyText, photoFileId);
+      return;
+    }
+
     const target = this.parseTargetDate(text);
 
     if (

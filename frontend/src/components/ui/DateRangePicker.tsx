@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
+import { DatePicker as MuiDatePicker } from '@mui/x-date-pickers/DatePicker';
 import { DateRangePicker as MuiDateRangePicker } from '@mui/x-date-pickers-pro/DateRangePicker';
 import { SingleInputDateRangeField } from '@mui/x-date-pickers-pro/SingleInputDateRangeField';
 import type { DateRange } from '@mui/x-date-pickers-pro/models';
@@ -285,6 +286,89 @@ export const DateRangePicker: React.FC<DateRangePickerProps> = ({
                       </svg>
                     </div>
                   ),
+                },
+              },
+            },
+          }}
+        />
+      </div>
+    </LocalizationProvider>
+  );
+};
+
+export interface SingleDatePickerProps {
+  value?: string; // YYYY-MM-DD
+  onChange?: (nextIso: string) => void;
+  disabled?: boolean;
+  className?: string;
+}
+
+export const SingleDatePicker: React.FC<SingleDatePickerProps> = ({
+  value,
+  onChange,
+  disabled,
+  className = '',
+}) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="vi">
+      <div className={`w-full block ${className}`}>
+        <MuiDatePicker
+          value={value ? dayjs(value) : null}
+          onChange={(newVal) => {
+            if (newVal && newVal.isValid()) {
+              onChange?.(newVal.format('YYYY-MM-DD'));
+            }
+          }}
+          open={open}
+          onOpen={() => !disabled && setOpen(true)}
+          onClose={() => setOpen(false)}
+          disabled={disabled}
+          format="DD/MM/YYYY"
+          dayOfWeekFormatter={(date: Dayjs) => {
+            const days = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+            return days[date.day()];
+          }}
+          slots={{
+            calendarHeader: CustomRangeCalendarHeader as any,
+          }}
+          slotProps={{
+            popper: {
+              sx: {
+                zIndex: 1700,
+                '& .MuiPaper-root': {
+                  borderRadius: '14px',
+                  boxShadow: '0 12px 32px rgba(15, 23, 42, 0.18)',
+                  border: '1px solid #e2e8f0',
+                },
+              },
+            },
+            textField: {
+              fullWidth: true,
+              size: 'small',
+              onClick: () => !disabled && setOpen(true),
+              sx: {
+                width: '100% !important',
+                '& .MuiOutlinedInput-root, & .MuiPickersOutlinedInput-root': {
+                  height: '40px',
+                  borderRadius: '12px !important',
+                  backgroundColor: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: '#0f172a',
+                  width: '100% !important',
+                  '& fieldset, & .MuiPickersOutlinedInput-notchedOutline': {
+                    borderColor: '#cbd5e1',
+                    borderRadius: '12px !important',
+                  },
+                  '&:hover fieldset, &:hover .MuiPickersOutlinedInput-notchedOutline': {
+                    borderColor: '#94a3b8',
+                  },
+                  '&.Mui-focused fieldset, &.Mui-focused .MuiPickersOutlinedInput-notchedOutline': {
+                    borderColor: '#2563eb',
+                    borderWidth: '1.5px',
+                  },
                 },
               },
             },
