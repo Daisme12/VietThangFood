@@ -741,7 +741,82 @@ export class OrderAiParserService {
 
     const rawOrders = Array.isArray(parsedJson.orders) ? parsedJson.orders : [];
 
-    // 2. Hậu kiểm chặt chẽ với MySQL + tự tính giá khu vực, VAT, Shipper
+    // 2. Hậu kiểm chặt chẽ với MySQL + fallback khớp từ khóa thông minh + tự tính giá khu vực, VAT, Shipper
+    const normalizeVn = (str: string) =>
+      (str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .replace(/\bo\s+long\b/g, 'olong')
+        .replace(/\bnhai\b/g, 'lai')
+        .replace(/\bcafe\b/g, 'ca phe')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    // Đếm độ phổ biến của từng sản phẩm trong 150 đơn gần nhất để ưu tiên size bán chạy nhất khi khách không ghi ml
+    const globalProdCounts = new Map<number, number>();
+    for (const ord of recentOrders) {
+      for (const it of ord.items) {
+        globalProdCounts.set(it.productId, (globalProdCounts.get(it.productId) ?? 0) + 1);
+      }
+    }
+
+    const fallbackMatchLocation = (rawLoc: string) => {
+      const cleaned = normalizeVn(rawLoc);
+      if (!cleaned || cleaned.length < 2) return null;
+      for (const [phrase, lid] of Object.entries(aliases.locations)) {
+        if (normalizeVn(phrase) === cleaned && locationMap.has(Number(lid))) {
+          return locationMap.get(Number(lid))!;
+        }
+      }
+      const candidates = locations.filter((l) => {
+        const lName = normalizeVn(l.name);
+        return lName.includes(cleaned) || cleaned.includes(lName);
+      });
+      return candidates.length === 1 ? candidates[0] : null;
+    };
+
+    const fallbackMatchProduct = (rawItemText: string, locId: number | null) => {
+      const stripped = normalizeVn(
+        (rawItemText || '')
+          .replace(/\b\d+\s*(chai|cốc|ly|hộp|túi|bịch|kg|lít|l)?\b(?!\s*ml)/gi, ' ')
+          .replace(/[+\-:,.;()×x]/g, ' '),
+      );
+      if (!stripped || stripped.length < 2) return null;
+
+      // Ưu tiên 1: Khớp chính xác từ điển viết tắt (Lớp 2)
+      for (const [phrase, pid] of Object.entries(aliases.products)) {
+        if (normalizeVn(phrase) === stripped && productMap.has(Number(pid))) {
+          return { prod: productMap.get(Number(pid))!, uncertainSize: false };
+        }
+      }
+
+      const tokens = stripped.split(' ').filter((t) => t.length >= 2);
+      if (tokens.length === 0) return null;
+
+      const matches = products.filter((p) => {
+        const pNorm = normalizeVn(`${p.name} ${p.code}`);
+        return tokens.every((tk) => pNorm.includes(tk));
+      });
+      if (matches.length === 0) return null;
+
+      const locCounts = locId ? locHabitCounts.get(locId) : undefined;
+      matches.sort((a, b) => {
+        const locDiff = (locCounts?.get(b.id) ?? 0) - (locCounts?.get(a.id) ?? 0);
+        if (locDiff !== 0) return locDiff;
+        const popDiff = (globalProdCounts.get(b.id) ?? 0) - (globalProdCounts.get(a.id) ?? 0);
+        if (popDiff !== 0) return popDiff;
+        return a.id - b.id;
+      });
+
+      return {
+        prod: matches[0],
+        uncertainSize: matches.length > 1 && !/\d+\s*ml/i.test(rawItemText),
+      };
+    };
+
     const validatedOrders: ParsedAiOrderCard[] = rawOrders
       .filter((o) => Array.isArray(o.items) && o.items.length > 0)
       .map((o) => {
@@ -751,10 +826,13 @@ export class OrderAiParserService {
             : dto.defaultLocationId
               ? Number(dto.defaultLocationId)
               : null;
-        const loc =
+        let loc =
           candidateLocId && locationMap.has(candidateLocId)
             ? locationMap.get(candidateLocId)!
             : null;
+        if (!loc && o.rawLocationText) {
+          loc = fallbackMatchLocation(o.rawLocationText);
+        }
 
         const orderDate =
           o.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(o.orderDate.trim())
@@ -776,10 +854,21 @@ export class OrderAiParserService {
               it.productId !== null && it.productId !== undefined
                 ? Number(it.productId)
                 : null;
-            const prod =
+            let prod =
               candidateProdId && productMap.has(candidateProdId)
                 ? productMap.get(candidateProdId)!
                 : null;
+
+            let autoMatchedWarning: string | null = null;
+            if (!prod && it.rawText) {
+              const fallback = fallbackMatchProduct(it.rawText, loc?.id ?? null);
+              if (fallback) {
+                prod = fallback.prod;
+                if (fallback.uncertainSize) {
+                  autoMatchedWarning = 'Khớp theo tên viết tắt (thiếu ml) — vui lòng kiểm tra lại size';
+                }
+              }
+            }
 
             let unitPrice = 0;
             let vatRate = 0;
@@ -798,7 +887,8 @@ export class OrderAiParserService {
             subtotal += lineSub;
             totalVat += lineVat;
 
-            const needsReview = !prod || it.confidence === 'needs_review';
+            const needsReview =
+              !prod || it.confidence === 'needs_review' || Boolean(autoMatchedWarning);
             if (needsReview) anyItemNeedsReview = true;
 
             return {
@@ -813,7 +903,7 @@ export class OrderAiParserService {
               confidence: needsReview ? 'needs_review' : 'high',
               warning: !prod
                 ? it.warning || 'Không khớp sản phẩm trong danh mục — vui lòng chọn thủ công'
-                : it.warning || null,
+                : autoMatchedWarning || it.warning || null,
             };
           });
 

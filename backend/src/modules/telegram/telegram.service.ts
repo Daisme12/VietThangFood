@@ -1041,8 +1041,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         resultMsg = `❌ <b>ĐÃ HỦY ĐƠN NHÁP AI</b>\n• Người hủy: ${this.escapeHtml(actor)}`;
         toastText = 'Đã hủy đơn nháp!';
       } else if (action === 'approve') {
-        resultMsg = await this.approveAiOrderDraft(draftId, actor);
-        toastText = 'Đã xử lý duyệt đơn!';
+        if (!this.pendingAiOrders.has(draftId)) {
+          // Tránh ghi đè tin nhắn thành công nếu bấm đúp hoặc đã xử lý trước đó
+          toastText = 'Đơn nháp này đã được xử lý trước đó!';
+        } else {
+          resultMsg = await this.approveAiOrderDraft(draftId, actor);
+          toastText = 'Đã duyệt & tạo phiếu giao hàng!';
+        }
       }
     } else if (data.startsWith('reject:')) {
       const [, idStr] = data.split(':');
@@ -1062,7 +1067,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         text: resultMsg,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
-        ...(nextKeyboard ? { reply_markup: nextKeyboard } : {}),
+        reply_markup: nextKeyboard ?? { inline_keyboard: [] },
       });
     }
   }
@@ -1140,7 +1145,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    await this.sendMessage(chatId, '✨ Đang phân tích đơn hàng bằng Gemini AI...');
+    await this.sendMessage(chatId, '✨ Đang phân tích đơn hàng bằng AI...');
 
     let imageBase64: string | undefined;
     let mimeType: string | undefined;
