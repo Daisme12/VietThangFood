@@ -108,22 +108,34 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
   const [isExcelBusy, setIsExcelBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Ghi nhớ key URL form đang mở (create / edit:<id>) để khi dữ liệu nền (p.rows) refresh từ SSE/API
+  // (ví dụ lúc tạo nhanh Nguyên vật liệu ngay trong form Sản phẩm) KHÔNG bị reset toàn bộ form đang nhập!
+  const lastOpenedKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     const action = searchParams.get('action');
     const editId = searchParams.get('edit');
     if (action === 'create' || action === 'add') {
+      const key = 'create';
+      if (lastOpenedKeyRef.current === key) return;
+      lastOpenedKeyRef.current = key;
       setEditing(null);
       setForm(p.toForm(null));
       p.onOpenForm?.(null);
       setOpen(true);
     } else if (editId) {
+      const key = `edit:${editId}`;
+      if (lastOpenedKeyRef.current === key) return;
       const found = p.rows.find((r) => r.id === editId);
       if (found) {
+        lastOpenedKeyRef.current = key;
         setEditing(found);
         setForm(p.toForm(found));
         p.onOpenForm?.(found);
         setOpen(true);
       }
+    } else {
+      lastOpenedKeyRef.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, p.rows]);
@@ -154,6 +166,7 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
   const pageRows = filtered.slice(start, start + pageSize);
 
   const openForm = (row: T | null) => {
+    lastOpenedKeyRef.current = row ? `edit:${row.id}` : 'create';
     setEditing(row);
     setForm(p.toForm(row));
     p.onOpenForm?.(row);
@@ -166,6 +179,7 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
   };
 
   const closeForm = () => {
+    lastOpenedKeyRef.current = null;
     setOpen(false);
     setEditing(null);
     setSearchParams({});
