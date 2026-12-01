@@ -369,10 +369,10 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     const targetYear = Number(yearStr);
     const targetMonth = Number(monthStr); // 1..12
 
-    const onlyPxk = allOrders.filter(
+    // Chỉ lấy đúng các Phiếu Xuất Kho (PXK) đang hiển thị — không fallback sang PGH khi đã ẩn hết PXK
+    const baseOrders = allOrders.filter(
       (o) => o.kind === 'pxk' || o.code.startsWith('PXK'),
     );
-    const baseOrders = onlyPxk.length > 0 ? onlyPxk : allOrders;
 
     return baseOrders.filter((ord) => {
       const ts = parseOrderDate(ord.dateStr);

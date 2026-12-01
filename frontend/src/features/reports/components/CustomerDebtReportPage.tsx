@@ -22,6 +22,7 @@ import {
 import {
   SharedApprovedOrderRecord,
   getUnifiedOrdersList,
+  syncOrdersFromBackend,
   KITCHEN_PRODUCTION_EVENT,
 } from '../../../lib/kitchenProductionStore';
 import {
@@ -101,6 +102,7 @@ export const CustomerDebtReportPage: React.FC = () => {
   const [batchRecipes, setBatchRecipes] = useState(() => getAllBatchRecipes());
 
   useEffect(() => {
+    void syncOrdersFromBackend();
     const reload = () => {
       setAllOrders(getUnifiedOrdersList());
       setMasterProducts(readMasterList<MasterProduct>(MASTER_KEYS.products));
@@ -116,12 +118,11 @@ export const CustomerDebtReportPage: React.FC = () => {
     };
   }, []);
 
-  // Lấy danh sách các Phiếu Xuất Kho (PXK)
+  // Chỉ lấy đúng các Phiếu Xuất Kho (PXK) đang hiển thị — tuyệt đối không fallback sang PGH khi đã ẩn hết PXK
   const pxkOrders = useMemo(() => {
-    const onlyPxk = allOrders.filter(
+    return allOrders.filter(
       (o) => o.kind === 'pxk' || o.code.startsWith('PXK'),
     );
-    return onlyPxk.length > 0 ? onlyPxk : allOrders;
   }, [allOrders]);
 
   // Map tra cứu Giá Cost 1 sản phẩm từ Danh sách sản phẩm & Công thức 1 mẻ
