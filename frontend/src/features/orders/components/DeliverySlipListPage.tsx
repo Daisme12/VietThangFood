@@ -1,7 +1,11 @@
 import React, { useState, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { Select, MenuItem, FormControl, ListSubheader } from "@mui/material";
+import { Select, MenuItem, FormControl } from "@mui/material";
 import { commonSelectSx, commonMenuProps } from "../../../styles/commonUiTheme";
+import {
+  SearchableFilterSelect,
+  useMasterFilterOptions,
+} from "../../../components/ui/SearchableFilterSelect";
 import {
   SearchOutlined,
   EyeOutlined,
@@ -20,9 +24,11 @@ import {
   ShoppingOutlined,
   PlusCircleOutlined,
   ThunderboltOutlined,
+  TableOutlined,
 } from "@ant-design/icons";
 import { DeliverySlipModal, DeliverySlipData } from "./DeliverySlipModal";
 import { KitchenReportModal } from "./KitchenReportModal";
+import { DeliveryBoardModal } from "./DeliveryBoardModal";
 import {
   getSystemToday,
   getTodayDateStr,
@@ -239,6 +245,9 @@ export const DeliverySlipListPage: React.FC = () => {
 
   // Modal xem đơn bếp (Tổng lượng hàng cần sản xuất)
   const [isKitchenModalOpen, setIsKitchenModalOpen] = useState(false);
+  const [isDeliveryBoardOpen, setIsDeliveryBoardOpen] = useState(false);
+  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [kitchenModalOrders, setKitchenModalOrders] = useState<
     ApprovedOrderRecord[] | null
   >(null);
@@ -303,78 +312,8 @@ export const DeliverySlipListPage: React.FC = () => {
   // Hover đồng bộ cả 2 dòng của 1 đơn hàng (tránh bị hover 2 lần)
   const [hoveredOrderId, setHoveredOrderId] = useState<string | null>(null);
 
-  // Search nhanh trong popup dropdown khách hàng & địa điểm (giống các trang khác)
-  const [customerSearch, setCustomerSearch] = useState("");
-  const [locationSearch, setLocationSearch] = useState("");
-
-  const filteredCustomersList = useMemo(() => {
-    return DEFAULT_CUSTOMERS.filter(
-      (c) =>
-        c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
-        c.location.toLowerCase().includes(customerSearch.toLowerCase()) ||
-        (c.address &&
-          c.address.toLowerCase().includes(customerSearch.toLowerCase())),
-    );
-  }, [DEFAULT_CUSTOMERS, customerSearch]);
-
-  // Lọc danh sách địa điểm: Khi đã chọn khách hàng -> Chỉ lọc ra các địa điểm của khách hàng đó
-  const filteredLocationsList = useMemo(() => {
-    let list = DEFAULT_LOCATIONS;
-    if (filterCustomer) {
-      const targetCustomer = filterCustomer.toLowerCase();
-      // 1. Lọc theo danh mục địa điểm trung tâm
-      const matchedFromCatalog = list.filter((l) => {
-        if (
-          l.customerId &&
-          (l.customerId === filterCustomer ||
-            l.customerId.toLowerCase() === targetCustomer)
-        ) {
-          return true;
-        }
-        if (
-          l.customerName &&
-          (l.customerName.toLowerCase().includes(targetCustomer) ||
-            targetCustomer.includes(l.customerName.toLowerCase()))
-        ) {
-          return true;
-        }
-        return false;
-      });
-
-      // 2. Lọc thêm các địa điểm xuất hiện trong đơn hàng của khách hàng này (nếu có)
-      const customerOrders = orders.filter((o) =>
-        o.customerName.toLowerCase().includes(targetCustomer),
-      );
-      const orderLocNames = new Set(
-        customerOrders.map((o) => o.locationName.toLowerCase()),
-      );
-
-      const combined = [
-        ...matchedFromCatalog,
-        ...list.filter(
-          (l) =>
-            orderLocNames.has(l.name.toLowerCase()) ||
-            (l.note && orderLocNames.has(l.note.toLowerCase())) ||
-            orderLocNames.has(`${l.name} (${l.note})`.toLowerCase()),
-        ),
-      ];
-
-      const seen = new Set<string>();
-      list = combined.filter((l) => {
-        if (seen.has(l.id)) return false;
-        seen.add(l.id);
-        return true;
-      });
-    }
-
-    return list.filter(
-      (l) =>
-        l.name.toLowerCase().includes(locationSearch.toLowerCase()) ||
-        l.note.toLowerCase().includes(locationSearch.toLowerCase()) ||
-        (l.address &&
-          l.address.toLowerCase().includes(locationSearch.toLowerCase())),
-    );
-  }, [locationSearch, filterCustomer, orders]);
+  // Lấy toàn bộ danh mục Khách hàng / Địa điểm / Ship dùng chung từ Master Store
+  const orderFilterOptions = useMasterFilterOptions(filterCustomer);
 
   // Xử lý chọn tuần (theo ngày hệ thống thực tế)
   const handleSelectWeekPreset = (weekId: string) => {
@@ -444,6 +383,35 @@ export const DeliverySlipListPage: React.FC = () => {
         `Không xóa được phiếu ${target.code}: ${err?.message || "Lỗi kết nối cơ sở dữ liệu"}`,
       );
     }
+  };
+
+  // 1b. Thao tác XÓA (ẨN) NHANH hàng loạt các phiếu đã tích chọn — dùng chung markOrderDeleted (PATCH /orders/:id/hide)
+  const handleConfirmBulkDelete = async () => {
+    if (isBulkDeleting || selectedOrders.length === 0) return;
+    setIsBulkDeleting(true);
+    const deletedIds = new Set<string>();
+    const failedCodes: string[] = [];
+
+    for (const ord of selectedOrders) {
+      try {
+        await markOrderDeleted(ord.id, ord.code);
+        deletedIds.add(ord.id);
+      } catch {
+        failedCodes.push(ord.code);
+      }
+    }
+
+    if (deletedIds.size > 0) {
+      setOrders((prev) => prev.filter((o) => !deletedIds.has(o.id)));
+      setSelectedOrderIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      showNotify("success", `Đã xóa (ẩn) ${deletedIds.size} phiếu đã chọn thành công!`);
+    }
+    if (failedCodes.length > 0) {
+      showNotify("error", `Không thể xóa ${failedCodes.length} phiếu: ${failedCodes.join(", ")}`);
+    }
+
+    setIsBulkDeleting(false);
+    setIsBulkDeleteConfirmOpen(false);
   };
 
   // 3. Thao tác COPY đơn: sang trang /orders/add để tạo phiếu có sản phẩm giống hệt
@@ -569,11 +537,14 @@ export const DeliverySlipListPage: React.FC = () => {
       }
 
       // 4. Lọc theo Khách hàng
-      if (
-        filterCustomer &&
-        !o.customerName.toLowerCase().includes(filterCustomer.toLowerCase())
-      ) {
-        return false;
+      if (filterCustomer) {
+        const foundCust = DEFAULT_CUSTOMERS.find(
+          (c) => c.id === filterCustomer || c.name === filterCustomer,
+        );
+        const targetCustName = (foundCust?.name || filterCustomer).trim().toLowerCase();
+        if (!o.customerName.toLowerCase().includes(targetCustName)) {
+          return false;
+        }
       }
 
       // 5. Lọc theo Địa điểm
@@ -582,31 +553,34 @@ export const DeliverySlipListPage: React.FC = () => {
           (l) => l.id === filterLocation || l.name === filterLocation,
         );
         if (foundLoc) {
-          const matchNote = foundLoc.note
-            ? o.locationName.toLowerCase().includes(foundLoc.note.toLowerCase())
-            : false;
-          const matchName = o.locationName
-            .toLowerCase()
-            .includes(foundLoc.name.toLowerCase());
-          if (foundLoc.note ? !matchNote : !matchName) {
+          const ordLocName = (o.locationName || "").trim().toLowerCase();
+          const targetLocName = foundLoc.name.trim().toLowerCase();
+          const matchName =
+            ordLocName === targetLocName || ordLocName.includes(targetLocName);
+          if (!matchName) {
             return false;
           }
         } else if (
-          !o.locationName.toLowerCase().includes(filterLocation.toLowerCase())
+          !(o.locationName || "")
+            .toLowerCase()
+            .includes(filterLocation.trim().toLowerCase())
         ) {
           return false;
         }
       }
 
       // 6. Lọc theo Shipper
-      if (filterShipper && o.shipperName) {
+      if (filterShipper) {
+        const ordShip = (o.shipperName || "").trim().toLowerCase();
+        if (!ordShip) return false;
         const foundShip = DEFAULT_SHIPPING_METHODS.find(
-          (s) => s.id === filterShipper,
+          (s) => s.id === filterShipper || s.label === filterShipper,
         );
-        if (
-          foundShip &&
-          !o.shipperName.toLowerCase().includes(foundShip.label.toLowerCase())
-        ) {
+        const baseShipName = (foundShip?.label || filterShipper)
+          .replace(/\s*\([^)]*\)\s*$/, "")
+          .trim()
+          .toLowerCase();
+        if (!ordShip.includes(baseShipName)) {
           return false;
         }
       }
@@ -993,6 +967,17 @@ export const DeliverySlipListPage: React.FC = () => {
             <span>Tổng bếp</span>
           </button>
 
+          {/* NÚT BẢNG GIAO HÀNG (POPUP GỘP Ô ĐỊA ĐIỂM - ĐỊA CHỈ - SẢN PHẨM - SL) */}
+          <button
+            type="button"
+            onClick={() => setIsDeliveryBoardOpen(true)}
+            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-emerald-500 uppercase tracking-wide"
+            title="Xem bảng tổng hợp Địa điểm - Địa chỉ - Sản phẩm - Số lượng của các PGH theo bộ lọc"
+          >
+            <TableOutlined />
+            <span>Bảng giao hàng</span>
+          </button>
+
           {/* NÚT XEM TỔNG ĐƠN HÀNG (MÀU ĐỎ NỔI BẬT) */}
           <button
             type="button"
@@ -1162,334 +1147,52 @@ export const DeliverySlipListPage: React.FC = () => {
           </div>
         </div>
 
-        {/* HÀNG 2: Chọn khách hàng (có search), Chọn địa điểm (có search), Chọn ship */}
+        {/* HÀNG 2: Chọn khách hàng, Chọn địa điểm, Chọn ship (dùng component chung có search nhanh & chỉ hiện điểm đang có đơn) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {/* Ô Khách hàng có search nhanh chuẩn ảnh 2 */}
-          <div className="w-full">
-            <FormControl fullWidth size="small">
-              <Select
-                value={filterCustomer}
-                onChange={(e) => {
-                  setFilterCustomer(e.target.value);
-                  setFilterLocation("");
-                }}
-                onClose={() => setCustomerSearch("")}
-                displayEmpty
-                renderValue={(selected) => {
-                  if (!selected) {
-                    return (
-                      <span className="text-slate-500 font-medium flex items-center gap-2">
-                        <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
-                          <UserOutlined className="text-xs" />
-                        </div>
-                        <span>Chọn khách hàng (Tất cả)</span>
-                      </span>
-                    );
-                  }
-                  const found = DEFAULT_CUSTOMERS.find(
-                    (c) => c.name === selected || c.id === selected,
-                  );
-                  return (
-                    <span className="font-semibold text-slate-800 truncate flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
-                        <UserOutlined className="text-xs" />
-                      </div>
-                      <span>
-                        {found
-                          ? `${found.name}${found.location ? ` (${found.location})` : ""}`
-                          : selected}
-                      </span>
-                    </span>
-                  );
-                }}
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                {/* Search nhanh khách hàng */}
-                <ListSubheader
-                  disableSticky={false}
-                  sx={{
-                    p: 1.5,
-                    pb: 1,
-                    backgroundColor: "#ffffff",
-                    borderBottom: "1px solid #f1f5f9",
-                    lineHeight: "normal",
-                  }}
-                >
-                  <div
-                    className="relative"
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                  >
-                    <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
-                    <input
-                      type="text"
-                      placeholder="Tìm nhanh khách hàng (tên, trường)..."
-                      value={customerSearch}
-                      onChange={(e) => setCustomerSearch(e.target.value)}
-                      className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
-                      autoFocus
-                    />
-                    {customerSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setCustomerSearch("")}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                </ListSubheader>
+          <SearchableFilterSelect
+            value={filterCustomer}
+            onChange={(val) => {
+              setFilterCustomer(val);
+              setFilterLocation("");
+            }}
+            options={orderFilterOptions.customers}
+            placeholder="Chọn khách hàng (Tất cả)"
+            searchPlaceholder="Tìm nhanh khách hàng..."
+            emptyText="Không có khách hàng nào trong khoảng ngày này"
+            icon={
+              <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
+                <UserOutlined className="text-xs" />
+              </div>
+            }
+          />
 
-                <MenuItem
-                  value=""
-                  sx={{
-                    py: 1.25,
-                    px: 2,
-                    my: 0.75,
-                    mx: 1,
-                    borderRadius: "8px",
-                    bgcolor: "#f1f5f9",
-                    fontWeight: 600,
-                    color: "#334155",
-                    fontSize: "13px",
-                    "&:hover": { bgcolor: "#e2e8f0" },
-                    "&.Mui-selected": { bgcolor: "#e2e8f0" },
-                  }}
-                >
-                  Chọn khách hàng (Tất cả)
-                </MenuItem>
+          <SearchableFilterSelect
+            value={filterLocation}
+            onChange={setFilterLocation}
+            options={orderFilterOptions.locations}
+            placeholder="Chọn địa điểm (Tất cả)"
+            searchPlaceholder="Tìm nhanh địa điểm, địa chỉ..."
+            emptyText="Không có địa điểm nào trong khoảng ngày này"
+            icon={
+              <div className="w-5 h-5 rounded-md bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500">
+                <EnvironmentOutlined className="text-xs" />
+              </div>
+            }
+          />
 
-                {filteredCustomersList.length > 0 ? (
-                  filteredCustomersList.map((c) => (
-                    <MenuItem
-                      key={c.id}
-                      value={c.name}
-                      sx={{
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "flex-start",
-                        justifyContent: "center",
-                        py: 1.25,
-                        px: 2,
-                        mx: 0.5,
-                        my: 0.25,
-                        borderRadius: "6px",
-                        whiteSpace: "normal",
-                        borderBottom: "1px solid #f8fafc",
-                        "&:last-child": { borderBottom: "none" },
-                        "&:hover": { bgcolor: "#f8fafc" },
-                        "&.Mui-selected": {
-                          bgcolor: "#eff6ff",
-                          "&:hover": { bgcolor: "#dbeafe" },
-                        },
-                      }}
-                    >
-                      <div className="font-bold text-slate-900 text-[13.5px] leading-tight">
-                        {c.name}
-                      </div>
-                      <div className="text-[11.5px] text-slate-500 font-normal leading-tight mt-0.5 line-clamp-1">
-                        {c.address ||
-                          (c.location ? `Cơ sở: ${c.location}` : "") ||
-                          "Khách hàng"}
-                      </div>
-                    </MenuItem>
-                  ))
-                ) : (
-                  <div className="py-4 text-center text-xs text-slate-400">
-                    Không tìm thấy khách hàng phù hợp
-                  </div>
-                )}
-              </Select>
-            </FormControl>
-          </div>
-
-          {/* Ô Địa điểm có search nhanh */}
-          <div className="w-full">
-            <FormControl fullWidth size="small">
-              <Select
-                value={filterLocation}
-                onChange={(e) => setFilterLocation(e.target.value)}
-                onClose={() => setLocationSearch("")}
-                displayEmpty
-                renderValue={(selected) => {
-                  if (!selected) {
-                    return (
-                      <span className="text-slate-500 font-medium flex items-center gap-2">
-                        <div className="w-5 h-5 rounded-md bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500 shrink-0">
-                          <EnvironmentOutlined className="text-xs" />
-                        </div>
-                        <span>Chọn địa điểm (Tất cả)</span>
-                      </span>
-                    );
-                  }
-                  const found = DEFAULT_LOCATIONS.find(
-                    (l) => l.name === selected || l.id === selected,
-                  );
-                  return (
-                    <span className="font-semibold text-slate-800 truncate flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-md bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500 shrink-0">
-                        <EnvironmentOutlined className="text-xs" />
-                      </div>
-                      <span>
-                        {found
-                          ? `${found.name}${found.note && found.note !== found.name ? ` (${found.note})` : ""}`
-                          : selected}
-                      </span>
-                    </span>
-                  );
-                }}
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                {/* Search nhanh địa điểm */}
-                <ListSubheader
-                  disableSticky={false}
-                  sx={{
-                    p: 1.5,
-                    pb: 1,
-                    backgroundColor: "#ffffff",
-                    borderBottom: "1px solid #f1f5f9",
-                    lineHeight: "normal",
-                  }}
-                >
-                  <div
-                    className="relative"
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                  >
-                    <SearchOutlined className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
-                    <input
-                      type="text"
-                      placeholder="Tìm địa điểm..."
-                      value={locationSearch}
-                      onChange={(e) => setLocationSearch(e.target.value)}
-                      className="w-full pl-8 pr-7 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none transition shadow-2xs"
-                      autoFocus
-                    />
-                    {locationSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setLocationSearch("")}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                </ListSubheader>
-
-                <MenuItem
-                  value=""
-                  sx={{
-                    py: 1.25,
-                    px: 2,
-                    my: 0.75,
-                    mx: 1,
-                    borderRadius: "8px",
-                    bgcolor: "#f1f5f9",
-                    fontWeight: 600,
-                    color: "#334155",
-                    fontSize: "13px",
-                    "&:hover": { bgcolor: "#e2e8f0" },
-                    "&.Mui-selected": { bgcolor: "#e2e8f0" },
-                  }}
-                >
-                  Chọn địa điểm (Tất cả)
-                </MenuItem>
-
-                {filteredLocationsList.length > 0 ? (
-                  filteredLocationsList.map((l) => (
-                    <MenuItem
-                      key={l.id}
-                      value={l.id}
-                      sx={{
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "flex-start",
-                        justifyContent: "center",
-                        py: 1.25,
-                        px: 2,
-                        mx: 0.5,
-                        my: 0.25,
-                        borderRadius: "6px",
-                        whiteSpace: "normal",
-                        borderBottom: "1px solid #f8fafc",
-                        "&:last-child": { borderBottom: "none" },
-                        "&:hover": { bgcolor: "#f8fafc" },
-                        "&.Mui-selected": {
-                          bgcolor: "#eff6ff",
-                          "&:hover": { bgcolor: "#dbeafe" },
-                        },
-                      }}
-                    >
-                      <div className="font-bold text-slate-900 text-[13.5px] leading-tight">
-                        {l.name}
-                        {l.note && l.note !== l.name && (
-                          <span className="font-semibold text-slate-700 ml-1">
-                            ({l.note})
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11.5px] text-slate-500 font-normal leading-tight mt-0.5 line-clamp-1">
-                        {l.address || l.note || "Địa chỉ đang cập nhật"}
-                      </div>
-                    </MenuItem>
-                  ))
-                ) : (
-                  <div className="py-4 text-center text-xs text-slate-400">
-                    Không tìm thấy địa điểm phù hợp
-                  </div>
-                )}
-              </Select>
-            </FormControl>
-          </div>
-
-          {/* Ô Chọn Ship */}
-          <div className="w-full">
-            <FormControl fullWidth size="small">
-              <Select
-                value={filterShipper}
-                onChange={(e) => setFilterShipper(e.target.value)}
-                displayEmpty
-                renderValue={(val) => {
-                  const found = DEFAULT_SHIPPING_METHODS.find(
-                    (s) => s.id === val,
-                  );
-                  if (found) {
-                    return (
-                      <span className="font-normal text-slate-800 truncate flex items-center gap-1.5">
-                        <CarOutlined className="text-slate-400" />
-                        <span>{found.label}</span>
-                      </span>
-                    );
-                  }
-                  return (
-                    <span className="text-slate-600 font-normal flex items-center gap-1.5">
-                      <CarOutlined className="text-slate-400" />
-                      <span>Chọn ship (Tất cả)</span>
-                    </span>
-                  );
-                }}
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                <MenuItem value="">
-                  <em className="text-slate-400 font-normal">
-                    Chọn ship (Tất cả)
-                  </em>
-                </MenuItem>
-                {DEFAULT_SHIPPING_METHODS.map((s) => (
-                  <MenuItem key={s.id} value={s.id}>
-                    <span className="font-normal text-slate-800">
-                      {s.label}
-                    </span>
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </div>
+          <SearchableFilterSelect
+            value={filterShipper}
+            onChange={setFilterShipper}
+            options={orderFilterOptions.shippers}
+            placeholder="Chọn ship (Tất cả)"
+            searchPlaceholder="Tìm nhanh ship giao hàng..."
+            emptyText="Không có ship nào trong khoảng ngày này"
+            icon={
+              <div className="w-5 h-5 rounded-md bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
+                <CarOutlined className="text-xs" />
+              </div>
+            }
+          />
         </div>
 
         {/* HÀNG 3: DẢI NÚT TUẦN (CHỮ ĐẬM FONT-BOLD THEO YÊU CẦU) */}
@@ -2048,6 +1751,50 @@ export const DeliverySlipListPage: React.FC = () => {
         </div>
       )}
 
+      {/* POPUP XÁC NHẬN XÓA (ẨN) HÀNG LOẠT CÁC PHIẾU ĐÃ TÍCH CHỌN */}
+      {isBulkDeleteConfirmOpen && selectedOrders.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
+          onClick={() => !isBulkDeleting && setIsBulkDeleteConfirmOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 text-center space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center text-2xl">
+              <ExclamationCircleOutlined />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Xác nhận xóa {selectedOrders.length} phiếu đã chọn?
+              </h3>
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                Bạn có chắc chắn muốn xóa (ẩn) nhanh{" "}
+                <strong>{selectedOrders.length} phiếu</strong> đã tích chọn? Thao tác này giống nút xóa từng phiếu và sẽ loại bỏ các phiếu khỏi danh sách.
+              </p>
+            </div>
+            <div className="pt-2 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                disabled={isBulkDeleting}
+                onClick={() => setIsBulkDeleteConfirmOpen(false)}
+                className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-xl transition cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isBulkDeleting}
+                onClick={() => void handleConfirmBulkDelete()}
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer"
+              >
+                {isBulkDeleting ? "Đang xóa..." : `Xác nhận xóa (${selectedOrders.length})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* POPUP XÁC NHẬN TẠO THÊM PXK NẾU ĐÃ CÓ PXK */}
       {confirmingPXK && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
@@ -2162,7 +1909,18 @@ export const DeliverySlipListPage: React.FC = () => {
               <span>In đã chọn</span>
             </button>
 
-            {/* 4. NÚT ĐÓNG / BỎ CHỌN */}
+            {/* 4. XÓA (ẨN) NHANH CÁC ĐƠN ĐÃ CHỌN */}
+            <button
+              type="button"
+              onClick={() => setIsBulkDeleteConfirmOpen(true)}
+              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title="Xóa (ẩn) nhanh tất cả các phiếu đã tích chọn"
+            >
+              <DeleteOutlined className="text-xs" />
+              <span>Xóa đã chọn</span>
+            </button>
+
+            {/* 5. NÚT ĐÓNG / BỎ CHỌN */}
             <button
               type="button"
               onClick={() => setSelectedOrderIds([])}
@@ -2186,6 +1944,20 @@ export const DeliverySlipListPage: React.FC = () => {
         order={viewingSlipData}
         batchOrders={viewingBatchSlipData || undefined}
         autoPrint={autoPrintSlip}
+      />
+
+      {/* POPUP BẢNG GIAO HÀNG THEO ĐỊA ĐIỂM (PGH THEO BỘ LỌC) */}
+      <DeliveryBoardModal
+        isOpen={isDeliveryBoardOpen}
+        onClose={() => setIsDeliveryBoardOpen(false)}
+        orders={filteredOrders}
+        dateLabel={
+          dateRange.from && dateRange.to
+            ? formatDisplayDate(dateRange.from) === formatDisplayDate(dateRange.to)
+              ? formatDisplayDate(dateRange.from)
+              : `${formatDisplayDate(dateRange.from)} - ${formatDisplayDate(dateRange.to)}`
+            : undefined
+        }
       />
     </div>
   );

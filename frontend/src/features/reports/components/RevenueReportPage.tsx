@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { httpRequest } from '../../../lib/httpClient';
-import { Select, MenuItem, FormControl } from '@mui/material';
 import {
   LineChartOutlined,
   SearchOutlined,
@@ -21,6 +20,10 @@ import {
   DateRangePicker,
   DateRangePickerValue,
 } from '../../../components/ui/DateRangePicker';
+import {
+  SearchableFilterSelect,
+  useMasterFilterOptions,
+} from '../../../components/ui/SearchableFilterSelect';
 import {
   getSystemToday,
   getTodayDateStr,
@@ -48,10 +51,6 @@ import {
   exportDebtWorkbook,
   exportDebtReconciliationWorkbook,
 } from '../utils/debtExcelExport';
-import {
-  commonSelectSx,
-  commonMenuProps,
-} from '../../../styles/commonUiTheme';
 import { showNotify } from '../../../lib/notify';
 
 type WeekTabKey = 'w_minus_4' | 'w_minus_3' | 'w_minus_2' | 'w_minus_1' | 'w_current' | 'w_next';
@@ -423,31 +422,8 @@ export const RevenueReportPage: React.FC = () => {
     return allOrders.filter((o) => o.kind === 'pxk' || o.code.startsWith('PXK'));
   }, [allOrders]);
 
-  // Danh sách tùy chọn cho 3 dropdown lọc
-  const customerOptions = useMemo(() => {
-    const set = new Set<string>();
-    pghOrders.forEach((o) => {
-      if (o.customerName) set.add(o.customerName);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [pghOrders]);
-
-  const locationOptions = useMemo(() => {
-    const set = new Set<string>();
-    pghOrders.forEach((o) => {
-      if (filterCustomer && o.customerName !== filterCustomer) return;
-      if (o.locationName) set.add(o.locationName);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [pghOrders, filterCustomer]);
-
-  const shipperOptions = useMemo(() => {
-    const set = new Set<string>();
-    pghOrders.forEach((o) => {
-      if (o.shipperName) set.add(o.shipperName);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [pghOrders]);
+  // Danh sách toàn bộ Khách hàng / Địa điểm / Ship dùng chung từ Master Store
+  const masterFilterOptions = useMasterFilterOptions(filterCustomer);
 
   // Xử lý chọn tuần
   const handleSelectWeekTab = (key: WeekTabKey, offset: number) => {
@@ -933,92 +909,50 @@ export const RevenueReportPage: React.FC = () => {
             className="w-full"
           />
 
-          {/* Ô 2: Chọn khách hàng */}
-          <FormControl fullWidth size="small">
-            <Select
-              value={filterCustomer}
-              onChange={(e) => {
-                setFilterCustomer(e.target.value);
-                setFilterLocation('');
-              }}
-              displayEmpty
-              renderValue={(val) => (
-                <span className="inline-flex items-center gap-2 text-xs">
-                  <UserOutlined className="text-slate-500" />
-                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    {val || 'Chọn khách hàng'}
-                  </span>
-                </span>
-              )}
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="">
-                <em className="text-slate-400 not-italic">-- Tất cả khách hàng --</em>
-              </MenuItem>
-              {customerOptions.map((c) => (
-                <MenuItem key={c} value={c}>
-                  {c}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          {/* Ô 2: Chọn khách hàng (toàn bộ danh mục, có search nhanh) */}
+          <SearchableFilterSelect
+            value={filterCustomer}
+            onChange={(val) => {
+              setFilterCustomer(val);
+              setFilterLocation('');
+            }}
+            options={masterFilterOptions.customers}
+            placeholder="Chọn khách hàng (Tất cả)"
+            searchPlaceholder="Tìm nhanh khách hàng..."
+            icon={
+              <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
+                <UserOutlined className="text-xs" />
+              </div>
+            }
+          />
 
-          {/* Ô 3: Chọn địa điểm */}
-          <FormControl fullWidth size="small">
-            <Select
-              value={filterLocation}
-              onChange={(e) => setFilterLocation(e.target.value)}
-              displayEmpty
-              renderValue={(val) => (
-                <span className="inline-flex items-center gap-2 text-xs">
-                  <EnvironmentOutlined className="text-rose-500" />
-                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    {val || 'Chọn địa điểm'}
-                  </span>
-                </span>
-              )}
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="">
-                <em className="text-slate-400 not-italic">-- Tất cả địa điểm --</em>
-              </MenuItem>
-              {locationOptions.map((loc) => (
-                <MenuItem key={loc} value={loc}>
-                  {loc}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          {/* Ô 3: Chọn địa điểm (toàn bộ danh mục, có search nhanh) */}
+          <SearchableFilterSelect
+            value={filterLocation}
+            onChange={setFilterLocation}
+            options={masterFilterOptions.locations}
+            placeholder="Chọn địa điểm (Tất cả)"
+            searchPlaceholder="Tìm nhanh địa điểm, địa chỉ..."
+            icon={
+              <div className="w-5 h-5 rounded-md bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500">
+                <EnvironmentOutlined className="text-xs" />
+              </div>
+            }
+          />
 
-          {/* Ô 4: Chọn ship */}
-          <FormControl fullWidth size="small">
-            <Select
-              value={filterShipper}
-              onChange={(e) => setFilterShipper(e.target.value)}
-              displayEmpty
-              renderValue={(val) => (
-                <span className="inline-flex items-center gap-2 text-xs">
-                  <CarOutlined className="text-sky-500" />
-                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    {val || 'Chọn ship'}
-                  </span>
-                </span>
-              )}
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="">
-                <em className="text-slate-400 not-italic">-- Tất cả đơn vị ship --</em>
-              </MenuItem>
-              {shipperOptions.map((s) => (
-                <MenuItem key={s} value={s}>
-                  {s}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          {/* Ô 4: Chọn ship (toàn bộ danh mục, có search nhanh) */}
+          <SearchableFilterSelect
+            value={filterShipper}
+            onChange={setFilterShipper}
+            options={masterFilterOptions.shippers}
+            placeholder="Chọn ship (Tất cả)"
+            searchPlaceholder="Tìm nhanh ship giao hàng..."
+            icon={
+              <div className="w-5 h-5 rounded-md bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
+                <CarOutlined className="text-xs" />
+              </div>
+            }
+          />
         </div>
 
         {/* 6 Nút chọn nhanh Tuần */}

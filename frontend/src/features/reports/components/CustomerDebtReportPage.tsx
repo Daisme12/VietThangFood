@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Select, MenuItem, FormControl } from '@mui/material';
 import {
   PieChartOutlined,
   SearchOutlined,
@@ -12,6 +11,10 @@ import {
   DateRangePicker,
   DateRangePickerValue,
 } from '../../../components/ui/DateRangePicker';
+import {
+  SearchableFilterSelect,
+  useMasterFilterOptions,
+} from '../../../components/ui/SearchableFilterSelect';
 import {
   getSystemToday,
   getTodayDateStr,
@@ -34,10 +37,6 @@ import {
   getAllBatchRecipes,
   getBatchRecipeForProduct,
 } from '../../../lib/batchConversionStore';
-import {
-  commonSelectSx,
-  commonMenuProps,
-} from '../../../styles/commonUiTheme';
 import { showNotify } from '../../../lib/notify';
 
 type WeekTabKey = 'w_minus_4' | 'w_minus_3' | 'w_minus_2' | 'w_minus_1' | 'w_current' | 'w_next';
@@ -147,23 +146,8 @@ export const CustomerDebtReportPage: React.FC = () => {
     return map;
   }, [masterProducts, batchRecipes]);
 
-  // Danh sách tùy chọn bộ lọc
-  const customerOptions = useMemo(() => {
-    const set = new Set<string>();
-    pxkOrders.forEach((o) => {
-      if (o.customerName) set.add(o.customerName);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [pxkOrders]);
-
-  const locationOptions = useMemo(() => {
-    const set = new Set<string>();
-    pxkOrders.forEach((o) => {
-      if (filterCustomer && o.customerName !== filterCustomer) return;
-      if (o.locationName) set.add(o.locationName);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [pxkOrders, filterCustomer]);
+  // Toàn bộ danh mục Khách hàng / Địa điểm dùng chung từ Master Store
+  const masterFilterOptions = useMasterFilterOptions(filterCustomer);
 
   const categoryOptions = useMemo(() => {
     const set = new Set<string>();
@@ -172,7 +156,9 @@ export const CustomerDebtReportPage: React.FC = () => {
         if (it.category) set.add(it.category);
       });
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+    return Array.from(set)
+      .sort((a, b) => a.localeCompare(b, 'vi'))
+      .map((cat) => ({ value: cat, label: cat }));
   }, [pxkOrders]);
 
   const handleSelectWeekTab = (key: WeekTabKey, offset: number) => {
@@ -491,89 +477,47 @@ export const CustomerDebtReportPage: React.FC = () => {
             className="w-full"
           />
 
-          <FormControl fullWidth size="small">
-            <Select
-              value={filterCustomer}
-              onChange={(e) => {
-                setFilterCustomer(e.target.value);
-                setFilterLocation('');
-              }}
-              displayEmpty
-              renderValue={(val) => (
-                <span className="inline-flex items-center gap-2 text-xs">
-                  <UserOutlined className="text-slate-500" />
-                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    {val || 'Chọn khách hàng'}
-                  </span>
-                </span>
-              )}
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="">
-                <em className="text-slate-400 not-italic">-- Tất cả khách hàng --</em>
-              </MenuItem>
-              {customerOptions.map((c) => (
-                <MenuItem key={c} value={c}>
-                  {c}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          <SearchableFilterSelect
+            value={filterCustomer}
+            onChange={(val) => {
+              setFilterCustomer(val);
+              setFilterLocation('');
+            }}
+            options={masterFilterOptions.customers}
+            placeholder="Chọn khách hàng (Tất cả)"
+            searchPlaceholder="Tìm nhanh khách hàng..."
+            icon={
+              <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
+                <UserOutlined className="text-xs" />
+              </div>
+            }
+          />
 
-          <FormControl fullWidth size="small">
-            <Select
-              value={filterLocation}
-              onChange={(e) => setFilterLocation(e.target.value)}
-              displayEmpty
-              renderValue={(val) => (
-                <span className="inline-flex items-center gap-2 text-xs">
-                  <EnvironmentOutlined className="text-rose-500" />
-                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    {val || 'Chọn địa điểm'}
-                  </span>
-                </span>
-              )}
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="">
-                <em className="text-slate-400 not-italic">-- Tất cả địa điểm --</em>
-              </MenuItem>
-              {locationOptions.map((loc) => (
-                <MenuItem key={loc} value={loc}>
-                  {loc}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          <SearchableFilterSelect
+            value={filterLocation}
+            onChange={setFilterLocation}
+            options={masterFilterOptions.locations}
+            placeholder="Chọn địa điểm (Tất cả)"
+            searchPlaceholder="Tìm nhanh địa điểm, địa chỉ..."
+            icon={
+              <div className="w-5 h-5 rounded-md bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500">
+                <EnvironmentOutlined className="text-xs" />
+              </div>
+            }
+          />
 
-          <FormControl fullWidth size="small">
-            <Select
-              value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value)}
-              displayEmpty
-              renderValue={(val) => (
-                <span className="inline-flex items-center gap-2 text-xs">
-                  <AppstoreOutlined className="text-blue-500" />
-                  <span className={val ? 'font-bold text-slate-900' : 'text-slate-400'}>
-                    {val || 'Chọn danh mục sản phẩm'}
-                  </span>
-                </span>
-              )}
-              sx={commonSelectSx}
-              MenuProps={commonMenuProps}
-            >
-              <MenuItem value="">
-                <em className="text-slate-400 not-italic">-- Tất cả danh mục --</em>
-              </MenuItem>
-              {categoryOptions.map((cat) => (
-                <MenuItem key={cat} value={cat}>
-                  {cat}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          <SearchableFilterSelect
+            value={filterCategory}
+            onChange={setFilterCategory}
+            options={categoryOptions}
+            placeholder="Chọn danh mục sản phẩm (Tất cả)"
+            searchPlaceholder="Tìm nhanh danh mục..."
+            icon={
+              <div className="w-5 h-5 rounded-md bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+                <AppstoreOutlined className="text-xs" />
+              </div>
+            }
+          />
         </div>
 
         {/* 6 Nút chọn nhanh Tuần */}
