@@ -159,34 +159,52 @@ export async function syncBatchRecipesFromBackend(): Promise<Record<string, Prod
 
 export function saveBatchRecipeForProduct(recipe: ProductBatchRecipe): void {
   try {
+    // Tự động gộp các dòng trùng cùng materialCode (cộng dồn định lượng/mẻ) trước khi lưu
+    const mergedIngMap = new Map<string, BatchIngredientLine>();
+    for (const ing of recipe.ingredients || []) {
+      const key = (ing.materialCode || ing.materialName || '').trim();
+      if (!key) continue;
+      const existing = mergedIngMap.get(key);
+      if (existing) {
+        existing.qtyPerBatch = Number(
+          ((Number(existing.qtyPerBatch) || 0) + (Number(ing.qtyPerBatch) || 0)).toFixed(4),
+        );
+      } else {
+        mergedIngMap.set(key, { ...ing });
+      }
+    }
+    const normalizedRecipe: ProductBatchRecipe = {
+      ...recipe,
+      ingredients: Array.from(mergedIngMap.values()),
+    };
+
     const raw = localStorage.getItem(STORAGE_KEY_BATCH_RECIPES);
     const saved = raw ? (JSON.parse(raw) as Record<string, ProductBatchRecipe>) : {};
-    saved[recipe.sku] = recipe;
+    saved[normalizedRecipe.sku] = normalizedRecipe;
     localStorage.setItem(STORAGE_KEY_BATCH_RECIPES, JSON.stringify(saved));
     window.dispatchEvent(new Event(KITCHEN_PRODUCTION_EVENT));
 
     // Đồng bộ công thức với Backend API /recipes nếu tìm thấy ID số của sản phẩm & nguyên liệu
     const materials = getMaterialsFromMasterStore();
     const products = readMasterList<{ id: string; code: string }>(MASTER_KEYS.products);
-    const prod = products.find((p) => p.code === recipe.sku);
+    const prod = products.find((p) => p.code === normalizedRecipe.sku);
     const numProdId = prod ? Number(prod.id) : NaN;
     if (!Number.isNaN(numProdId) && numProdId > 0) {
-      const safeBatchSize = Math.max(1, Number(recipe.batchSize) || 50);
-      const itemsPayload = recipe.ingredients
-        .map((ing) => {
-          const mat = materials.find((m) => m.code === ing.materialCode);
-          const numMatId = mat ? Number(mat.id) : NaN;
-          if (!Number.isNaN(numMatId) && numMatId > 0) {
-            const qBatch = Math.max(0, Number(ing.qtyPerBatch) || 0);
-            return {
-              materialId: numMatId,
-              qty: Number((qBatch / safeBatchSize).toFixed(4)),
-              qtyPerBatch: Number(qBatch.toFixed(4)),
-            };
-          }
-          return null;
-        })
-        .filter(Boolean);
+      const safeBatchSize = Math.max(1, Number(normalizedRecipe.batchSize) || 50);
+      const mergedByMatId = new Map<number, number>();
+      for (const ing of normalizedRecipe.ingredients) {
+        const mat = materials.find((m) => m.code === ing.materialCode);
+        const numMatId = mat ? Number(mat.id) : NaN;
+        if (!Number.isNaN(numMatId) && numMatId > 0) {
+          const qBatch = Math.max(0, Number(ing.qtyPerBatch) || 0);
+          mergedByMatId.set(numMatId, (mergedByMatId.get(numMatId) ?? 0) + qBatch);
+        }
+      }
+      const itemsPayload = Array.from(mergedByMatId.entries()).map(([materialId, qBatch]) => ({
+        materialId,
+        qty: Number((qBatch / safeBatchSize).toFixed(4)),
+        qtyPerBatch: Number(qBatch.toFixed(4)),
+      }));
 
       void httpRequest(`/recipes/products/${numProdId}`, {
         method: 'PUT',

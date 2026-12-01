@@ -119,17 +119,39 @@ export class RecipesService {
         );
       }
 
-      const uniqueMaterialIds = new Set(
-        dto.ingredients.map((i) => i.materialId),
-      );
-      if (uniqueMaterialIds.size !== dto.ingredients.length) {
-        throw new BadRequestException(
-          'Không được khai báo trùng lặp cùng một nguyên vật liệu trong một công thức BOM.',
-        );
-      }
-
       const effectiveBatchSize =
         dto.batchSize && dto.batchSize >= 1 ? dto.batchSize : product.batchSize || 50;
+
+      // Tự động gộp các dòng bị chọn trùng cùng một nguyên vật liệu (cộng dồn định lượng)
+      // thay vì báo lỗi 400 khiến công thức BOM không lưu được xuống MySQL
+      const mergedMap = new Map<
+        number,
+        { materialId: number; qty: number; qtyPerBatch: number }
+      >();
+      for (const item of dto.ingredients) {
+        const qtyPerBatchVal =
+          item.qtyPerBatch !== undefined && item.qtyPerBatch >= 0
+            ? Number(item.qtyPerBatch)
+            : Number((Number(item.qty) * effectiveBatchSize).toFixed(4));
+        const qtyPerUnitVal =
+          Number(item.qty) > 0
+            ? Number(item.qty)
+            : Number((qtyPerBatchVal / Math.max(1, effectiveBatchSize)).toFixed(4));
+        const existing = mergedMap.get(item.materialId);
+        if (existing) {
+          existing.qtyPerBatch = Number((existing.qtyPerBatch + qtyPerBatchVal).toFixed(4));
+          existing.qty = Number(
+            (existing.qtyPerBatch / Math.max(1, effectiveBatchSize)).toFixed(4),
+          );
+        } else {
+          mergedMap.set(item.materialId, {
+            materialId: item.materialId,
+            qty: qtyPerUnitVal,
+            qtyPerBatch: qtyPerBatchVal,
+          });
+        }
+      }
+      const mergedIngredients = Array.from(mergedMap.values());
 
       if (dto.batchSize && dto.batchSize >= 1 && dto.batchSize !== product.batchSize) {
         await tx.product.update({
@@ -142,24 +164,14 @@ export class RecipesService {
         where: { productId },
       });
 
-      if (dto.ingredients.length > 0) {
+      if (mergedIngredients.length > 0) {
         await tx.recipeItem.createMany({
-          data: dto.ingredients.map((item) => {
-            const qtyPerBatchVal =
-              item.qtyPerBatch !== undefined && item.qtyPerBatch >= 0
-                ? item.qtyPerBatch
-                : Number((item.qty * effectiveBatchSize).toFixed(4));
-            const qtyPerUnitVal =
-              item.qty > 0
-                ? item.qty
-                : Number((qtyPerBatchVal / Math.max(1, effectiveBatchSize)).toFixed(4));
-            return {
-              productId,
-              materialId: item.materialId,
-              qty: new Prisma.Decimal(qtyPerUnitVal).toDecimalPlaces(4),
-              qtyPerBatch: new Prisma.Decimal(qtyPerBatchVal).toDecimalPlaces(4),
-            };
-          }),
+          data: mergedIngredients.map((item) => ({
+            productId,
+            materialId: item.materialId,
+            qty: new Prisma.Decimal(item.qty).toDecimalPlaces(4),
+            qtyPerBatch: new Prisma.Decimal(item.qtyPerBatch).toDecimalPlaces(4),
+          })),
         });
       }
 
@@ -167,7 +179,7 @@ export class RecipesService {
         productId,
         productCode: product.code,
         productName: product.name,
-        ingredientsCount: dto.ingredients.length,
+        ingredientsCount: mergedIngredients.length,
         message: `Đã lưu công thức định mức nguyên liệu (BOM) cho sản phẩm ${product.name}.`,
       };
     });

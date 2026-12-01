@@ -62,18 +62,34 @@ export class MaterialsService {
    * Trang 19: Tạo mới nguyên vật liệu (số lượng Decimal(15,3) cho min_stock).
    */
   async createMaterial(dto: CreateMaterialDto) {
+    const cleanCode = dto.code.trim();
     const existing = await this.prisma.material.findUnique({
-      where: { code: dto.code.trim() },
+      where: { code: cleanCode },
     });
     if (existing) {
+      if (existing.isHidden) {
+        // Nếu mã này thuộc NVL đã xóa mềm (ẩn) trước đó → khôi phục & cập nhật lại thông tin mới
+        return this.prisma.material.update({
+          where: { id: existing.id },
+          data: {
+            isHidden: false,
+            name: dto.name.trim(),
+            unit: this.normalizeUnit(dto.unit),
+            unitPrice: new Prisma.Decimal(dto.unitPrice ?? 0).toDecimalPlaces(2),
+            minStock: new Prisma.Decimal(dto.minStock).toDecimalPlaces(3),
+            currentStock: new Prisma.Decimal(dto.currentStock ?? 0).toDecimalPlaces(3),
+            note: dto.note?.trim() ?? null,
+          },
+        });
+      }
       throw new BadRequestException(
-        `Mã nguyên vật liệu '${dto.code}' đã tồn tại trong hệ thống.`,
+        `Mã nguyên vật liệu '${cleanCode}' đã tồn tại (${existing.name}). Vui lòng chọn mã khác.`,
       );
     }
 
     const created = await this.prisma.material.create({
       data: {
-        code: dto.code.trim(),
+        code: cleanCode,
         name: dto.name.trim(),
         unit: this.normalizeUnit(dto.unit),
         unitPrice: new Prisma.Decimal(dto.unitPrice ?? 0).toDecimalPlaces(2),
