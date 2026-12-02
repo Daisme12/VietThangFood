@@ -596,14 +596,17 @@ export class OrderAiParserService {
         });
       }
 
-      const buildGeminiBody = (disableThinking: boolean) => {
+      const buildGeminiBody = (modelName: string, disableThinking: boolean) => {
         const generationConfig: Record<string, unknown> = {
           temperature: 0.1,
           responseMimeType: 'application/json',
           maxOutputTokens: 4096,
         };
         if (disableThinking) {
-          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+          // Gemini 3.x dùng thinkingLevel: 'minimal'; Gemini 2.5 dùng thinkingBudget: 0
+          generationConfig.thinkingConfig = /^gemini-3/i.test(modelName)
+            ? { thinkingLevel: 'minimal' }
+            : { thinkingBudget: 0 };
         }
         return JSON.stringify({
           system_instruction: {
@@ -625,7 +628,7 @@ export class OrderAiParserService {
         return this.fetchJsonWithTimeout(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: buildGeminiBody(useNoThinking),
+          body: buildGeminiBody(modelName, useNoThinking),
         });
       };
 
@@ -636,6 +639,7 @@ export class OrderAiParserService {
       if (!response.ok) {
         const errMsg: string = json?.error?.message || `HTTP ${response.status}`;
         if (/thinking/i.test(errMsg) && useNoThinking) {
+          this.logger.warn(`Gemini (${modelName}) không hỗ trợ thinkingConfig (${errMsg}), thử lại không kèm thinkingConfig...`);
           useNoThinking = false;
           ({ response, json } = await callGemini(modelName));
         }
@@ -674,6 +678,13 @@ export class OrderAiParserService {
           );
         }
         throw new Error(`Gemini API lỗi: ${errMsg}`);
+      }
+
+      const usage = json?.usageMetadata;
+      if (usage) {
+        this.logger.log(
+          `Gemini (${modelName}) tokens: input=${usage.promptTokenCount ?? 0}, output=${usage.candidatesTokenCount ?? 0}, thoughts=${usage.thoughtsTokenCount ?? 0}, total=${usage.totalTokenCount ?? 0}`,
+        );
       }
 
       const content =
