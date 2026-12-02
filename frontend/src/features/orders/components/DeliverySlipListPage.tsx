@@ -57,6 +57,7 @@ import {
 import { useOperationalOptions } from "../../../components/ui/OperationalFilterBar";
 import {
   MASTER_KEYS,
+  MasterLocation,
   MasterRegion,
   useMasterList,
 } from "../../../lib/masterDataStore";
@@ -103,10 +104,22 @@ export const DeliverySlipListPage: React.FC = () => {
   const { list: masterRegions } = useMasterList<MasterRegion>(
     MASTER_KEYS.regions,
   );
+  const { list: masterLocations } = useMasterList<MasterLocation>(
+    MASTER_KEYS.locations,
+  );
   const activeRegions = useMemo(
     () => masterRegions.filter((r) => r.active !== false),
     [masterRegions],
   );
+  const locationRegionMap = useMemo(() => {
+    const map = new Map<string, string>();
+    masterLocations.forEach((loc) => {
+      if (loc.name && loc.regionId !== undefined && loc.regionId !== null && String(loc.regionId).trim() !== "") {
+        map.set(loc.name.trim().toLowerCase(), String(loc.regionId));
+      }
+    });
+    return map;
+  }, [masterLocations]);
 
   // Dữ liệu đơn hàng đồng bộ 100% giữa Danh sách đơn hàng và Tổng bếp sản xuất
   const [orders, setOrders] = useState<ApprovedOrderRecord[]>(() =>
@@ -224,6 +237,8 @@ export const DeliverySlipListPage: React.FC = () => {
     selectedWeek,
     filterType,
     filterRegion,
+    activeRegions,
+    locationRegionMap,
     filterCustomer,
     filterLocation,
     filterShipper,
@@ -515,23 +530,33 @@ export const DeliverySlipListPage: React.FC = () => {
         }
       }
 
-      // 3. Lọc theo Khu vực (đồng bộ động 100% theo danh mục Khu vực giao hàng trong DB)
+      // 3. Lọc theo Khu vực (ưu tiên khớp chính xác regionId của Điểm giao hàng trong MySQL)
       if (filterRegion) {
-        const haystack = `${o.locationName} ${o.locationAddress}`.toLowerCase();
         const regionObj = activeRegions.find(
           (r) =>
-            r.id === filterRegion ||
+            String(r.id) === String(filterRegion) ||
             r.code === filterRegion ||
             r.name === filterRegion,
         );
         if (regionObj) {
-          const rawTokens = `${regionObj.name},${regionObj.description || ""}`
-            .split(/[,;\-/&]+/)
-            .map((t) => t.replace(/^khu vực\s+/i, "").trim().toLowerCase())
-            .filter((t) => t.length >= 2 && t !== "các tỉnh" && t !== "vùng lân cận");
-          const tokens = Array.from(new Set(rawTokens));
-          if (tokens.length > 0 && !tokens.some((tok) => haystack.includes(tok))) {
-            return false;
+          const ordLocRegionId = locationRegionMap.get(
+            (o.locationName || "").trim().toLowerCase(),
+          );
+          if (ordLocRegionId !== undefined) {
+            if (ordLocRegionId !== String(regionObj.id)) {
+              return false;
+            }
+          } else {
+            // Fallback cho đơn cũ chưa có điểm giao trong danh mục
+            const haystack = `${o.locationName} ${o.locationAddress}`.toLowerCase();
+            const rawTokens = `${regionObj.name},${regionObj.description || ""}`
+              .split(/[,;\-/&]+/)
+              .map((t) => t.replace(/^khu vực\s+/i, "").trim().toLowerCase())
+              .filter((t) => t.length >= 2 && t !== "các tỉnh" && t !== "vùng lân cận");
+            const tokens = Array.from(new Set(rawTokens));
+            if (tokens.length > 0 && !tokens.some((tok) => haystack.includes(tok))) {
+              return false;
+            }
           }
         }
       }
@@ -598,6 +623,8 @@ export const DeliverySlipListPage: React.FC = () => {
     filterType,
     dateRange,
     filterRegion,
+    activeRegions,
+    locationRegionMap,
     filterCustomer,
     filterLocation,
     filterShipper,
@@ -611,6 +638,8 @@ export const DeliverySlipListPage: React.FC = () => {
     filterType,
     dateRange,
     filterRegion,
+    activeRegions,
+    locationRegionMap,
     filterCustomer,
     filterLocation,
     filterShipper,
