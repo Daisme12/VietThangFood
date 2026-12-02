@@ -86,6 +86,7 @@ export interface ApprovedOrderRecord {
   locationAddress: string;
   contactPerson?: string;
   salesPerson?: string;
+  shipperId?: string;
   shipperName?: string;
   note?: string;
   hasTagE?: boolean;
@@ -583,19 +584,25 @@ export const DeliverySlipListPage: React.FC = () => {
         }
       }
 
-      // 6. Lọc theo Shipper
+      // 6. Lọc theo Shipper (khớp chính xác theo shipperId trước, fallback khớp chính xác tên)
       if (filterShipper) {
-        const ordShip = (o.shipperName || "").trim().toLowerCase();
-        if (!ordShip) return false;
+        const ordShipId = (o.shipperId || "").trim();
+        const ordShipName = (o.shipperName || "").trim();
+        if (!ordShipId && !ordShipName) return false;
         const foundShip = DEFAULT_SHIPPING_METHODS.find(
-          (s) => s.id === filterShipper || s.label === filterShipper,
+          (s) => String(s.id) === String(filterShipper) || s.label === filterShipper,
         );
-        const baseShipName = (foundShip?.label || filterShipper)
-          .replace(/\s*\([^)]*\)\s*$/, "")
-          .trim()
-          .toLowerCase();
-        if (!ordShip.includes(baseShipName)) {
-          return false;
+        if (ordShipId && foundShip) {
+          if (String(ordShipId) !== String(foundShip.id)) {
+            return false;
+          }
+        } else {
+          const baseShipName = (foundShip?.label || filterShipper)
+            .replace(/\s*\([^)]*\)\s*$/, "")
+            .trim();
+          if (ordShipName !== baseShipName) {
+            return false;
+          }
         }
       }
 
@@ -1176,7 +1183,7 @@ export const DeliverySlipListPage: React.FC = () => {
             options={orderFilterOptions.customers}
             placeholder="Chọn khách hàng (Tất cả)"
             searchPlaceholder="Tìm nhanh khách hàng..."
-            emptyText="Không có khách hàng nào trong khoảng ngày này"
+            emptyText="Chưa có khách hàng nào trong danh mục"
             icon={
               <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
                 <UserOutlined className="text-xs" />
@@ -1190,7 +1197,7 @@ export const DeliverySlipListPage: React.FC = () => {
             options={orderFilterOptions.locations}
             placeholder="Chọn địa điểm (Tất cả)"
             searchPlaceholder="Tìm nhanh địa điểm, địa chỉ..."
-            emptyText="Không có địa điểm nào trong khoảng ngày này"
+            emptyText="Chưa có địa điểm nào trong danh mục"
             icon={
               <div className="w-5 h-5 rounded-md bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500">
                 <EnvironmentOutlined className="text-xs" />
@@ -1204,7 +1211,7 @@ export const DeliverySlipListPage: React.FC = () => {
             options={orderFilterOptions.shippers}
             placeholder="Chọn ship (Tất cả)"
             searchPlaceholder="Tìm nhanh ship giao hàng..."
-            emptyText="Không có ship nào trong khoảng ngày này"
+            emptyText="Chưa có đơn vị ship nào trong danh mục"
             icon={
               <div className="w-5 h-5 rounded-md bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
                 <CarOutlined className="text-xs" />

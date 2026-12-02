@@ -89,7 +89,10 @@ export class OrdersService {
       locationId: o.locationId,
       locationName: o.location.name,
       locationAddress: o.location.address,
+      shipperId: o.shipperId ?? null,
       shipperName: o.shipperName,
+      shipFeeType: o.shipFeeType ?? null,
+      shippingFee: Number(o.shippingFee ?? 0).toFixed(2),
       isPaid: o.isPaid,
       orderDate: o.orderDate.toISOString().slice(0, 10),
       deliveryAt: o.deliveryAt.toISOString(),
@@ -282,6 +285,76 @@ export class OrdersService {
   }
 
   /**
+   * Tính toán phí ship cho PXK theo 2 loại:
+   * - fixed (Khoán): lấy fixedShipFee của Điểm giao hàng (mỗi PXK = 1 chuyến)
+   * - per_qty (Theo số lượng): lấy unitFee của Shipper × Tổng SL giao (không trừ SL trả)
+   */
+  private async resolveOrderShippingFee(
+    tx: Prisma.TransactionClient,
+    params: {
+      shipperId?: number | null;
+      shipperName?: string | null;
+      locationId: number;
+      totalDeliveredQty: number;
+    },
+  ): Promise<{
+    shipperId: number | null;
+    shipperName: string | null;
+    shipFeeType: 'fixed' | 'per_qty';
+    shippingFee: Prisma.Decimal;
+  }> {
+    const location = await tx.customerLocation.findUnique({
+      where: { id: params.locationId },
+      include: { shipper: true },
+    });
+
+    let shipper =
+      params.shipperId
+        ? await tx.shipper.findUnique({ where: { id: params.shipperId } })
+        : null;
+
+    if (!shipper && params.shipperName?.trim()) {
+      const cleanName = params.shipperName.trim();
+      shipper = await tx.shipper.findFirst({
+        where: { name: cleanName, isHidden: false },
+      });
+    }
+
+    if (!shipper && !params.shipperName?.trim() && location?.shipper) {
+      shipper = location.shipper;
+    }
+
+    const resolvedShipperId = shipper?.id ?? params.shipperId ?? null;
+    const resolvedShipperName =
+      params.shipperName?.trim() || shipper?.name || null;
+
+    if (shipper?.feeType === 'per_qty') {
+      const unitFee = Number(shipper.unitFee ?? 0);
+      const qty = Math.max(0, Number(params.totalDeliveredQty) || 0);
+      const fee = new Prisma.Decimal(unitFee * qty).toDecimalPlaces(
+        2,
+        Prisma.Decimal.ROUND_HALF_UP,
+      );
+      return {
+        shipperId: resolvedShipperId,
+        shipperName: resolvedShipperName,
+        shipFeeType: 'per_qty',
+        shippingFee: fee,
+      };
+    }
+
+    const fixedFee = new Prisma.Decimal(
+      Number(location?.fixedShipFee ?? 0),
+    ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    return {
+      shipperId: resolvedShipperId,
+      shipperName: resolvedShipperName,
+      shipFeeType: 'fixed',
+      shippingFee: fixedFee,
+    };
+  }
+
+  /**
    * Tạo Phiếu xuất kho (PXK) trực tiếp từ Phiếu giao hàng (PGH) và lưu vào DB.
    */
   async createPxkFromOrder(
@@ -301,6 +374,17 @@ export class OrdersService {
       }
 
       const finalCode = requestedCode?.trim() || parent.code;
+      // Chỉ tính tổng số lượng giao (qtyOrdered), KHÔNG trừ số lượng trả hàng
+      const totalDeliveredQty = parent.items.reduce(
+        (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
+        0,
+      );
+      const shipCalc = await this.resolveOrderShippingFee(tx, {
+        shipperId: parent.shipperId,
+        shipperName: parent.shipperName,
+        locationId: parent.locationId,
+        totalDeliveredQty,
+      });
 
       const created = await tx.order.create({
         data: {
@@ -310,8 +394,10 @@ export class OrdersService {
           parentOrderId: parent.id,
           customerId: parent.customerId,
           locationId: parent.locationId,
-          shipperId: parent.shipperId,
-          shipperName: parent.shipperName,
+          shipperId: shipCalc.shipperId,
+          shipperName: shipCalc.shipperName,
+          shipFeeType: shipCalc.shipFeeType,
+          shippingFee: shipCalc.shippingFee,
           orderDate: parent.orderDate,
           deliveryAt: parent.deliveryAt,
           status: OrderStatus.delivered,
@@ -499,6 +585,57 @@ export class OrdersService {
         totalAmount = totalBeforeVat.add(totalVat);
       }
 
+      let pxkShipUpdate:
+        | {
+            shipperId?: number | null;
+            shipperName?: string | null;
+            shipFeeType: 'fixed' | 'per_qty';
+            shippingFee: Prisma.Decimal;
+          }
+        | undefined;
+
+      if (dto.shippingFee !== undefined) {
+        pxkShipUpdate = {
+          shipFeeType:
+            order.shipFeeType === 'per_qty' ? 'per_qty' : 'fixed',
+          shippingFee: new Prisma.Decimal(
+            Math.max(0, Number(dto.shippingFee) || 0),
+          ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
+        };
+      } else if (
+        order.kind === 'pxk' &&
+        (dto.items !== undefined ||
+          dto.locationId !== undefined ||
+          dto.shipperId !== undefined ||
+          dto.shipperName !== undefined)
+      ) {
+        const nextLocationId = dto.locationId ?? order.locationId;
+        const nextShipperId =
+          dto.shipperId !== undefined ? dto.shipperId : order.shipperId;
+        const nextShipperName =
+          dto.shipperName !== undefined ? dto.shipperName : order.shipperName;
+        const nextItems = await tx.orderItem.findMany({
+          where: { orderId: orderBigIntId },
+          select: { qtyOrdered: true },
+        });
+        const totalDeliveredQty = nextItems.reduce(
+          (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
+          0,
+        );
+        const shipCalc = await this.resolveOrderShippingFee(tx, {
+          shipperId: nextShipperId,
+          shipperName: nextShipperName,
+          locationId: nextLocationId,
+          totalDeliveredQty,
+        });
+        pxkShipUpdate = {
+          shipperId: shipCalc.shipperId,
+          shipperName: shipCalc.shipperName,
+          shipFeeType: shipCalc.shipFeeType,
+          shippingFee: shipCalc.shippingFee,
+        };
+      }
+
       const updated = await tx.order.update({
         where: { id: orderBigIntId },
         data: {
@@ -514,6 +651,7 @@ export class OrdersService {
           ...(dto.shipperName !== undefined
             ? { shipperName: dto.shipperName }
             : {}),
+          ...(pxkShipUpdate ?? {}),
           ...(dto.orderDate !== undefined
             ? { orderDate: new Date(dto.orderDate) }
             : {}),

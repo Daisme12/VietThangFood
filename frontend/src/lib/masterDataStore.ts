@@ -80,6 +80,8 @@ export interface MasterShipper {
   name: string;
   phone: string;
   vehicleType: string;
+  feeType: 'fixed' | 'per_qty';
+  unitFee: number;
   note: string;
   active: boolean;
 }
@@ -99,6 +101,7 @@ export interface MasterLocation {
   copies: number;
   print: number;
   applyVat?: boolean;
+  fixedShipFee?: number;
   active: boolean;
 }
 
@@ -326,6 +329,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
             copies: Number(loc.printCopies ?? 2),
             print: Number(loc.printCopies ?? 2),
             applyVat: loc.applyVat !== false,
+            fixedShipFee: Number(loc.fixedShipFee ?? 0),
             active: !loc.isHidden,
           });
         });
@@ -358,6 +362,8 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         name: s.name,
         phone: s.phone ?? '',
         vehicleType: s.vehicleType ?? '',
+        feeType: s.feeType === 'per_qty' ? 'per_qty' : 'fixed',
+        unitFee: Number(s.unitFee ?? 0),
         note: s.note ?? '',
         active: !s.isHidden,
       }));
@@ -562,6 +568,7 @@ async function pushUpsertToBackend(
         shipperId: item.shipperId ? Number(item.shipperId) : null,
         printCopies: Number(item.print ?? item.copies ?? 2),
         applyVat: item.applyVat !== false,
+        fixedShipFee: Math.max(0, Number(item.fixedShipFee ?? 0) || 0),
         ...hiddenPatch,
       };
       if (hasValidNumId) {
@@ -600,6 +607,8 @@ async function pushUpsertToBackend(
         name: item.name,
         phone: item.phone,
         vehicleType: item.vehicleType,
+        feeType: item.feeType === 'per_qty' ? 'per_qty' : 'fixed',
+        unitFee: Math.max(0, Number(item.unitFee ?? 0) || 0),
         note: item.note,
         ...hiddenPatch,
       };

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ExperimentOutlined, ApartmentOutlined, ReloadOutlined } from '@ant-design/icons';
 import { MasterDataListPage } from './MasterDataListPage';
 import {
@@ -14,6 +14,92 @@ import {
 import { httpRequest } from '../../lib/httpClient';
 import { showNotify } from '../../lib/notify';
 import { formatQuantity, formatCurrencyVnd } from '../../lib/formatters';
+
+const InlineStockInput: React.FC<{
+  row: MasterMaterial;
+  onUpdated: () => Promise<void>;
+}> = ({ row, onUpdated }) => {
+  const currentVal = Number(row.currentStock ?? 0);
+  const [draft, setDraft] = useState<string>(String(currentVal));
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setDraft(String(Number(row.currentStock ?? 0)));
+  }, [row.currentStock, row.id]);
+
+  const commit = async () => {
+    const normalized = draft.trim().replace(',', '.');
+    if (normalized === '' || normalized === '-') {
+      setDraft(String(currentVal));
+      return;
+    }
+    const parsed = Number(normalized);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(currentVal));
+      return;
+    }
+    const rounded = Math.max(0, Math.round(parsed * 1000) / 1000);
+    if (Math.abs(rounded - currentVal) < 0.0001) {
+      setDraft(String(currentVal));
+      return;
+    }
+
+    try {
+      setSaving(true);
+      await httpRequest(`/materials/${row.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ currentStock: rounded }),
+      });
+      await onUpdated();
+      showNotify('success', `Đã cập nhật tồn kho ${row.name}: ${formatQuantity(rounded)} ${row.unit}`);
+    } catch (err: any) {
+      setDraft(String(currentVal));
+      showNotify('error', err?.message || 'Không thể cập nhật tồn kho!');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const parsedPreview = Number(draft.trim().replace(',', '.'));
+  const displayVal = Number.isFinite(parsedPreview) ? parsedPreview : currentVal;
+  const isLow = displayVal < Number(row.minStock ?? 0);
+
+  return (
+    <div
+      className="inline-flex items-center justify-end"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <input
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        disabled={saving}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          const val = e.target.value;
+          if (/^-?\d*[.,]?\d*$/.test(val)) {
+            setDraft(val);
+          }
+        }}
+        onBlur={() => void commit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            setDraft(String(currentVal));
+            e.currentTarget.blur();
+          }
+        }}
+        title="Bấm vào để sửa tồn kho trực tiếp (Enter hoặc bấm ra ngoài để lưu)"
+        className={`w-24 px-2 py-1 text-right text-xs font-extrabold rounded-lg border transition outline-none ${
+          saving
+            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-wait'
+            : 'bg-white/70 border-slate-200 hover:border-blue-400 focus:border-blue-600 focus:bg-white focus:ring-2 focus:ring-blue-100'
+        } ${isLow ? 'text-rose-600' : 'text-emerald-700'}`}
+      />
+    </div>
+  );
+};
 
 export const MaterialListPage: React.FC = () => {
   const mats = useMasterList<MasterMaterial>(MASTER_KEYS.materials);
@@ -105,14 +191,14 @@ export const MaterialListPage: React.FC = () => {
         {
           header: 'Tồn kho',
           align: 'right',
-          render: (r) => {
-            const isLow = Number(r.currentStock ?? 0) < Number(r.minStock ?? 0);
-            return (
-              <span className={`font-extrabold ${isLow ? 'text-rose-600' : 'text-emerald-700'}`}>
-                {formatQuantity(r.currentStock ?? 0)}
-              </span>
-            );
-          },
+          render: (r) => (
+            <InlineStockInput
+              row={r}
+              onUpdated={async () => {
+                await refreshMasterList<MasterMaterial>(MASTER_KEYS.materials);
+              }}
+            />
+          ),
         },
         { header: 'Tồn tối thiểu', align: 'right', render: (r) => <span className="font-semibold text-amber-700">{formatQuantity(r.minStock)}</span> },
         { header: 'NCC mặc định', render: (r) => <span className="text-slate-700">{supName(r.supplierId)}</span> },

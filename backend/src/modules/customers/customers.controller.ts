@@ -125,6 +125,8 @@ export class CustomersController {
       name: string;
       phone?: string;
       vehicleType?: string;
+      feeType?: string;
+      unitFee?: number;
       note?: string;
     },
   ) {
@@ -140,6 +142,8 @@ export class CustomersController {
       name?: string;
       phone?: string;
       vehicleType?: string;
+      feeType?: string;
+      unitFee?: number;
       note?: string;
       isHidden?: boolean;
     },

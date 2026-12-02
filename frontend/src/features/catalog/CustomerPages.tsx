@@ -1,6 +1,7 @@
 import React from 'react';
 import { ContactsOutlined, EnvironmentOutlined } from '@ant-design/icons';
 import { MasterDataListPage } from './MasterDataListPage';
+import { formatCurrencyVnd } from '../../lib/formatters';
 import {
   MASTER_KEYS,
   MasterCustomer,
@@ -144,12 +145,26 @@ export const LocationListPage: React.FC = () => {
         { header: 'Khách hàng', render: (r) => <span className="font-semibold text-slate-800 uppercase">{cusName(r.customerId)}</span> },
         {
           header: 'Khu vực / Ship',
-          render: (r) => (
-            <div className="text-[11px]">
-              <div className="font-semibold text-slate-700">{regionName(r.regionId)}</div>
-              <div className="text-slate-500">Ship: {shipperName(r.shipperId)}</div>
-            </div>
-          ),
+          render: (r) => {
+            const ship = shippers.list.find((s) => s.id === r.shipperId);
+            return (
+              <div className="text-[11px]">
+                <div className="font-semibold text-slate-700">{regionName(r.regionId)}</div>
+                <div className="text-slate-500">
+                  Ship: {shipperName(r.shipperId)}
+                  {ship?.feeType === 'per_qty' ? (
+                    <span className="ml-1 text-emerald-700 font-bold">
+                      ({formatCurrencyVnd(ship.unitFee ?? 0)}/chai)
+                    </span>
+                  ) : Number(r.fixedShipFee ?? 0) > 0 ? (
+                    <span className="ml-1 text-blue-700 font-bold">
+                      (Khoán {formatCurrencyVnd(r.fixedShipFee ?? 0)})
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            );
+          },
         },
         {
           header: 'Liên hệ & Phụ trách BH',
@@ -184,7 +199,30 @@ export const LocationListPage: React.FC = () => {
           placeholder: 'VD: Nguyễn Văn A - 0912.345.678',
         },
         { key: 'regionId', label: 'Khu vực giao hàng', type: 'select', options: regionOptions },
-        { key: 'shipperId', label: 'Đơn vị ship mặc định', type: 'select', options: shipperOptions },
+        {
+          key: 'shipperId',
+          label: 'Đơn vị ship mặc định',
+          type: 'select',
+          options: shipperOptions,
+          helperText: (v) => {
+            const ship = shippers.list.find((s) => s.id === v.shipperId);
+            if (!ship) return null;
+            return ship.feeType === 'per_qty'
+              ? `Ship "${ship.name}" tính theo số lượng: ${formatCurrencyVnd(ship.unitFee ?? 0)}/chai (nhân với SL giao trên PXK).`
+              : `Ship "${ship.name}" tính theo hình thức Khoán — nhập phí ship cố định cho điểm này ở ô bên cạnh.`;
+          },
+        },
+        {
+          key: 'fixedShipFee',
+          label: 'Phí ship khoán cố định (VNĐ/chuyến)',
+          type: 'number',
+          placeholder: 'VD: 35000',
+          visibleWhen: (v) => {
+            const ship = shippers.list.find((s) => s.id === v.shipperId);
+            return !ship || ship.feeType !== 'per_qty';
+          },
+          helperText: 'Áp dụng khi Ship là loại Khoán (mỗi PXK của điểm này tính 1 chuyến cố định).',
+        },
         {
           key: 'warehouseName',
           label: 'Tên kho hàng',
@@ -200,6 +238,7 @@ export const LocationListPage: React.FC = () => {
         print: String(r?.print ?? r?.copies ?? 2),
         regionId: r?.regionId ?? '',
         shipperId: r?.shipperId ?? '',
+        fixedShipFee: String(r?.fixedShipFee ?? 0),
         contactName: r?.contactName ?? '',
         salesPerson: r?.salesPerson ?? '',
         warehouseName: r?.warehouseName ?? '',
@@ -215,6 +254,7 @@ export const LocationListPage: React.FC = () => {
         copies: Number(v.print) || 2,
         regionId: v.regionId || '',
         shipperId: v.shipperId || '',
+        fixedShipFee: Math.max(0, Number(v.fixedShipFee) || 0),
         contactName: v.contactName.trim(),
         phone: '',
         salesPerson: v.salesPerson.trim(),

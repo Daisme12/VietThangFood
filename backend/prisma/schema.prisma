@@ -189,6 +189,8 @@ model Shipper {
   name        String  @db.VarChar(150)
   phone       String? @db.VarChar(30)
   vehicleType String? @map("vehicle_type") @db.VarChar(150)
+  feeType     String  @default("fixed") @map("fee_type") @db.VarChar(20)
+  unitFee     Decimal @default(0.00) @map("unit_fee") @db.Decimal(15, 2)
   note        String? @db.VarChar(255)
   isHidden    Boolean            @default(false) @map("is_hidden")
   orders      Order[]
@@ -230,6 +232,7 @@ model CustomerLocation {
   salesPerson   String?  @map("sales_person") @db.VarChar(150)
   printCopies   Int      @default(2) @map("print_copies")
   applyVat      Boolean  @default(true) @map("apply_vat")
+  fixedShipFee  Decimal  @default(0.00) @map("fixed_ship_fee") @db.Decimal(15, 2)
   isHidden      Boolean  @default(false) @map("is_hidden")
   customer      Customer @relation(fields: [customerId], references: [id])
   region        Region?  @relation(fields: [regionId], references: [id])
@@ -252,6 +255,8 @@ model Order {
   locationId         Int              @map("location_id")
   shipperId          Int?             @map("shipper_id")
   shipperName        String?          @map("shipper_name") @db.VarChar(100)
+  shipFeeType        String?          @map("ship_fee_type") @db.VarChar(20)
+  shippingFee        Decimal          @default(0.00) @map("shipping_fee") @db.Decimal(15, 2)
   orderDate          DateTime         @map("order_date") @db.Date
   deliveryAt         DateTime         @map("delivery_at") @db.DateTime(0)
   status             OrderStatus      @default(draft)

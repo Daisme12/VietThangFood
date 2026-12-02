@@ -89,7 +89,10 @@ export interface SharedApprovedOrderRecord {
   locationAddress: string;
   contactPerson?: string;
   salesPerson?: string;
+  shipperId?: string;
   shipperName?: string;
+  shipFeeType?: 'fixed' | 'per_qty' | null;
+  shippingFee?: number;
   note?: string;
   hasTagE?: boolean;
   totalAmount: number;
@@ -229,7 +232,10 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
       locationName: o.location?.name ?? o.locationName ?? '',
       locationAddress: o.location?.address ?? o.locationAddress ?? '',
       contactPerson: o.location?.receiverName ?? '',
+      shipperId: o.shipperId ? String(o.shipperId) : '',
       shipperName: o.shipperName ?? '',
+      shipFeeType: o.shipFeeType === 'per_qty' ? 'per_qty' : o.shipFeeType === 'fixed' ? 'fixed' : null,
+      shippingFee: Number(o.shippingFee ?? 0),
       note: o.note ?? '',
       totalAmount: Number(o.totalAmount ?? 0),
       items: (o.items ?? []).map((it: any) => ({

@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   Min,
@@ -69,6 +70,12 @@ export class CreateCustomerLocationDto {
   @IsOptional()
   @IsBoolean()
   applyVat?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  fixedShipFee?: number;
 }
 
 export class UpdateCustomerLocationDto {
@@ -119,6 +126,12 @@ export class UpdateCustomerLocationDto {
   @IsOptional()
   @IsBoolean()
   applyVat?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  fixedShipFee?: number;
 
   @IsOptional()
   @IsBoolean()

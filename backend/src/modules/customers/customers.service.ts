@@ -165,6 +165,7 @@ export class CustomersService {
         shipperId: dto.shipperId ?? null,
         printCopies: dto.printCopies ?? 2,
         applyVat: dto.applyVat ?? true,
+        fixedShipFee: dto.fixedShipFee ?? 0,
         isHidden: false,
       },
     });
@@ -210,6 +211,9 @@ export class CustomersService {
           ? { printCopies: dto.printCopies }
           : {}),
         ...(dto.applyVat !== undefined ? { applyVat: dto.applyVat } : {}),
+        ...(dto.fixedShipFee !== undefined
+          ? { fixedShipFee: Math.max(0, Number(dto.fixedShipFee) || 0) }
+          : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },
     });
@@ -377,14 +381,19 @@ export class CustomersService {
     name: string;
     phone?: string;
     vehicleType?: string;
+    feeType?: string;
+    unitFee?: number;
     note?: string;
   }) {
+    const normalizedFeeType = body.feeType === 'per_qty' ? 'per_qty' : 'fixed';
     return this.prisma.shipper.create({
       data: {
         code: body.code.trim(),
         name: body.name.trim(),
         phone: body.phone?.trim() ?? null,
         vehicleType: body.vehicleType?.trim() ?? null,
+        feeType: normalizedFeeType,
+        unitFee: Math.max(0, Number(body.unitFee) || 0),
         note: body.note?.trim() ?? null,
         isHidden: false,
       },
@@ -398,6 +407,8 @@ export class CustomersService {
       name?: string;
       phone?: string;
       vehicleType?: string;
+      feeType?: string;
+      unitFee?: number;
       note?: string;
       isHidden?: boolean;
     },
@@ -409,6 +420,12 @@ export class CustomersService {
         ...(body.name !== undefined ? { name: body.name.trim() } : {}),
         ...(body.phone !== undefined ? { phone: body.phone } : {}),
         ...(body.vehicleType !== undefined ? { vehicleType: body.vehicleType } : {}),
+        ...(body.feeType !== undefined
+          ? { feeType: body.feeType === 'per_qty' ? 'per_qty' : 'fixed' }
+          : {}),
+        ...(body.unitFee !== undefined
+          ? { unitFee: Math.max(0, Number(body.unitFee) || 0) }
+          : {}),
         ...(body.note !== undefined ? { note: body.note } : {}),
         ...(body.isHidden !== undefined ? { isHidden: body.isHidden } : {}),
       },

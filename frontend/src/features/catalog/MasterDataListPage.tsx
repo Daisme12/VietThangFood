@@ -21,11 +21,13 @@ import {
 export interface FieldDef {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'select' | 'textarea';
+  type: 'text' | 'number' | 'select' | 'textarea' | 'radio';
   required?: boolean;
   placeholder?: string;
   options?: Array<{ value: string; label: string }>;
   half?: boolean;
+  visibleWhen?: (values: Record<string, string>) => boolean;
+  helperText?: string | ((values: Record<string, string>) => string | null);
 }
 
 export interface ColumnDef<T> {
@@ -575,13 +577,42 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {p.fields.map((f) => {
+                if (f.visibleWhen && !f.visibleWhen(form)) return null;
                 const isDupField = Boolean(duplicateRow && f.key === codeFieldKey);
+                const resolvedHelper =
+                  typeof f.helperText === 'function' ? f.helperText(form) : f.helperText;
                 return (
                 <div key={f.key} className={f.half === false || f.type === 'textarea' ? 'md:col-span-2' : ''}>
                   <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-700">
                     {f.label} {f.required && <span className="text-rose-500 font-black">*</span>}
                   </label>
-                  {f.type === 'select' ? (
+                  {f.type === 'radio' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(f.options ?? []).map((o) => {
+                        const checked = (form[f.key] ?? '') === o.value;
+                        return (
+                          <label
+                            key={o.value}
+                            className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition select-none ${
+                              checked
+                                ? 'border-blue-600 bg-blue-50/70 text-blue-900 ring-2 ring-blue-100'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={f.key}
+                              value={o.value}
+                              checked={checked}
+                              onChange={() => setForm((s) => ({ ...s, [f.key]: o.value }))}
+                              className="h-4 w-4 accent-blue-600 cursor-pointer shrink-0"
+                            />
+                            <span>{o.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : f.type === 'select' ? (
                     <FormControl fullWidth size="small">
                       <Select
                         value={form[f.key] ?? ''}
@@ -629,6 +660,11 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
                         </p>
                       )}
                     </>
+                  )}
+                  {resolvedHelper && (
+                    <p className="mt-1.5 text-[11px] font-medium text-slate-500">
+                      {resolvedHelper}
+                    </p>
                   )}
                 </div>
                 );

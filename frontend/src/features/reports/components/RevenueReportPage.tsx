@@ -484,8 +484,17 @@ export const RevenueReportPage: React.FC = () => {
       // 3. Lọc theo Địa điểm
       if (filterLocation && o.locationName !== filterLocation) return false;
 
-      // 4. Lọc theo Ship
-      if (filterShipper && (o.shipperName || '') !== filterShipper) return false;
+      // 4. Lọc theo Ship (khớp chính xác theo shipperId trước, fallback theo tên ship)
+      if (filterShipper) {
+        const selectedOpt = masterFilterOptions.shippers.find(
+          (s) => String(s.value) === String(filterShipper),
+        );
+        if (o.shipperId) {
+          if (String(o.shipperId) !== String(filterShipper)) return false;
+        } else if ((o.shipperName || '').trim() !== (selectedOpt?.label || filterShipper).trim()) {
+          return false;
+        }
+      }
 
       return true;
     });

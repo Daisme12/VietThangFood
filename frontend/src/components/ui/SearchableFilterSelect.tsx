@@ -83,9 +83,9 @@ export function useMasterFilterOptions(selectedCustomer?: string): {
     const shippers: FilterSelectOption[] = masterShippers
       .filter((s) => s.active !== false)
       .map((s) => ({
-        value: s.name,
+        value: String(s.id),
         label: s.name,
-        subLabel: s.vehicleType || undefined,
+        subLabel: s.vehicleType || s.code || undefined,
       }))
       .sort(sortByVi);
 
