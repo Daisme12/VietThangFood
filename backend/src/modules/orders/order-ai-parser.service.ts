@@ -330,112 +330,68 @@ export class OrderAiParserService {
       }
     }
 
+    // Nén gọn Lớp 3 theo dạng locId:[prodId1,prodId2,...] (AI đã có tên ở Lớp 1) để giảm mạnh input tokens
     const locationHabitsLines: string[] = [];
-    for (const [locId, prodCounts] of locHabitCounts.entries()) {
-      const loc = locationMap.get(locId);
-      if (!loc) continue;
-      const topProds = Array.from(prodCounts.entries())
+    for (const [locId, prodCounts] of Array.from(locHabitCounts.entries()).slice(0, 25)) {
+      if (!locationMap.has(locId)) continue;
+      const topProdIds = Array.from(prodCounts.entries())
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 10)
-        .map(([pid]) => {
-          const p = productMap.get(pid);
-          return p ? `${p.id}:${p.name}` : null;
-        })
-        .filter(Boolean);
-      if (topProds.length > 0) {
-        locationHabitsLines.push(`- Địa điểm #${loc.id} (${loc.name}) hay đặt: ${topProds.join(', ')}`);
+        .slice(0, 6)
+        .map(([pid]) => pid)
+        .filter((pid) => productMap.has(pid));
+      if (topProdIds.length > 0) {
+        locationHabitsLines.push(`${locId}:[${topProdIds.join(',')}]`);
       }
     }
 
-    // Danh sách Lớp 1 (Khóa cứng danh mục — giữ đủ mã, đơn vị, khách hàng & địa chỉ để AI khớp chính xác khi khách chỉ nhắn địa chỉ)
+    // Danh sách Lớp 1 (Khóa cứng danh mục — bỏ khoảng trắng/nhãn thừa nhưng giữ đủ mã, đơn vị, KH & địa chỉ)
     const productCatalogText = products
-      .map((p) => `${p.id} | ${p.code} | ${p.name} (${p.unit})`)
+      .map((p) => `${p.id}|${p.code}|${p.name}(${p.unit})`)
       .join('\n');
 
     const locationCatalogText = locations
-      .map(
-        (l) =>
-          `${l.id} | ${l.name} | KH: ${l.customer?.name ?? ''} | ĐC: ${l.address ?? ''}`,
-      )
+      .map((l) => `${l.id}|${l.name}|${l.customer?.name ?? ''}|${l.address ?? ''}`)
       .join('\n');
 
-    // Danh sách Lớp 2 (Từ điển viết tắt tự học)
+    // Danh sách Lớp 2 (Từ điển viết tắt tự học — định dạng gọn)
     const aliasLines: string[] = [];
     for (const [phrase, pid] of Object.entries(aliases.products)) {
-      const p = productMap.get(Number(pid));
-      if (p) aliasLines.push(`- Từ "${phrase}" => productId=${p.id} (${p.name})`);
+      if (productMap.has(Number(pid))) aliasLines.push(`p:"${phrase}"=${pid}`);
     }
     for (const [phrase, lid] of Object.entries(aliases.locations)) {
-      const l = locationMap.get(Number(lid));
-      if (l) aliasLines.push(`- Địa điểm "${phrase}" => locationId=${l.id} (${l.name})`);
+      if (locationMap.has(Number(lid))) aliasLines.push(`l:"${phrase}"=${lid}`);
     }
 
     const defaultLoc = dto.defaultLocationId
       ? locationMap.get(Number(dto.defaultLocationId))
       : undefined;
 
+    // Prompt tiếng Anh ngắn gọn để giảm ~65% token hướng dẫn (model vẫn đọc & trả warning/summary tiếng Việt chuẩn)
     const systemPrompt = [
-      `Bạn là trợ lý tách đơn hàng ERP chuyên nghiệp cho công ty VietThangFood (đồ uống đóng chai: trà sữa, cà phê, trà hoa quả, sữa ngô, panna cotta...).`,
-      `NHIỆM VỤ: Đọc tin nhắn văn bản, dữ liệu bảng Excel hoặc hình ảnh chụp bảng đơn hàng rồi trích xuất ra danh sách các Phiếu Giao Hàng (JSON chuẩn).`,
-      ``,
-      `QUY TẮC BẮT BUỘC (KHÓA CỨNG DỮ LIỆU):`,
-      `1. CHỈ được phép chọn productId từ DANH MỤC SẢN PHẨM bên dưới. TUYỆT ĐỐI KHÔNG tự bịa productId không có trong danh sách. Nếu không khớp chắc chắn với bất kỳ sản phẩm nào -> đặt productId = null, confidence = "needs_review", ghi rõ warning.`,
-      `2. CHỈ được phép chọn locationId từ DANH MỤC ĐỊA ĐIỂM bên dưới. Nếu không tìm thấy địa điểm khớp -> đặt locationId = null (trừ khi có Địa điểm mặc định được chọn sẵn bên dưới).`,
-      `3. Phải hiểu đúng các kiểu đặt hàng tự nhiên tiếng Việt:`,
-      `   - Kiểu chia đều: VD "Lấy 60 trà sữa chia đều 6 loại trên + 20 cafe" => mỗi loại trong 6 loại là qty = 10, cafe là qty = 20.`,
-      `   - Kiểu viết tắt / gần nghĩa: "nhài" = "lài", "ô long" = "olong", "nướng" = "trà sữa nướng", "matcha" = "trà sữa matcha", "ngô" = "sữa ngô".`,
-      `   - Ảnh bảng Excel gộp ô (merged cells): 1 tên địa điểm bên trái áp dụng cho TẤT CẢ các dòng sản phẩm bên phải cho đến khi sang địa điểm tiếp theo. Mỗi địa điểm tách thành 1 phần tử riêng trong mảng "orders".`,
-      `   - Ghi chú gửi hàng (VD: "GỬI NGÕ 168 KIM GIANG", "giao sáng trước 9h") đưa vào trường "note" của đơn đó.`,
-      `4. Quy tắc chọn size (250ml / 330ml / 500ml / 1000ml) khi khách không ghi rõ ml:`,
-      `   - Ưu tiên 1: Dùng TỪ ĐIỂN VIẾT TẮT TỰ HỌC bên dưới nếu khớp.`,
-      `   - Ưu tiên 2: Dùng THÓI QUEN ĐẶT HÀNG CỦA ĐỊA ĐIỂM đó bên dưới (VD: nếu điểm đó toàn lấy 330ml thì chọn 330ml và confidence = "high").`,
-      `   - Ưu tiên 3: Nếu sản phẩm có nhiều size khác nhau trong danh mục mà không có gợi ý nào rõ -> vẫn chọn 1 productId hợp lý nhất NHƯNG bắt buộc đặt confidence = "needs_review" và warning = "Thiếu dung tích (ml), vui lòng kiểm tra lại size".`,
-      `5. Ngày giao mặc định nếu không nhắc đến ngày trong tin nhắn: "${defaultOrderDate}" (định dạng YYYY-MM-DD). Nếu nhắc "ngày mai" thì cộng 1 ngày so với "${todayVn}".`,
+      `ERP order parser for VietThangFood (Vietnamese bottled drinks). Extract delivery orders from text, Excel rows, or table images into minified JSON.`,
+      `RULES:`,
+      `1. ONLY pick productId from PRODUCTS and locationId from LOCATIONS. Never invent IDs. If uncertain -> null + confidence:"needs_review" + short Vietnamese warning.`,
+      `2. Understand Vietnamese orders: even splits (e.g. "60 chia đều 6 loại" -> qty 10 each); synonyms: nhài=lài, ô long=olong, nướng=trà sữa nướng, matcha=trà sữa matcha, ngô=sữa ngô; merged table cells (1 left location applies to all right product rows until next location -> split into separate orders); delivery notes (e.g. "GỬI NGÕ 168 KIM GIANG") -> order "note".`,
+      `3. Missing size(ml) priority: (1) ALIASES, (2) HABITS for that locationId, (3) best-fit productId with confidence:"needs_review", warning:"Thiếu ml, kiểm tra size".`,
+      `4. Default orderDate="${defaultOrderDate}" (YYYY-MM-DD). "ngày mai" = ${todayVn} + 1 day.`,
       defaultLoc
-        ? `6. Người dùng đã chọn sẵn ĐỊA ĐIỂM MẶC ĐỊNH: locationId = ${defaultLoc.id} (${defaultLoc.name}). Nếu tin nhắn không nêu tên địa điểm khác, hãy dùng locationId = ${defaultLoc.id}.`
-        : `6. Nếu tin nhắn không nêu tên địa điểm nào -> đặt locationId = null, rawLocationText = "".`,
-      ``,
-      `=== LỚP 1: DANH MỤC SẢN PHẨM THẬT (id | code | name) ===`,
-      productCatalogText || '(Trống)',
-      ``,
-      `=== LỚP 1: DANH MỤC ĐỊA ĐIỂM GIAO HÀNG THẬT (id | name | KH | ĐC) ===`,
-      locationCatalogText || '(Trống)',
-      ``,
-      `=== LỚP 2: TỪ ĐIỂN VIẾT TẮT TỰ HỌC CỦA SHOP ===`,
-      aliasLines.length > 0 ? aliasLines.join('\n') : '(Chưa có quy ước riêng)',
-      ``,
-      `=== LỚP 3: THÓI QUEN ĐẶT HÀNG GẦN ĐÂY THEO ĐỊA ĐIỂM ===`,
-      locationHabitsLines.length > 0
-        ? locationHabitsLines.join('\n')
-        : '(Chưa có lịch sử)',
-      ``,
-      `TRẢ VỀ DUY NHẤT 1 OBJECT JSON HỢP LỆ THEO SCHEMA SAU (không kèm markdown \`\`\`json):`,
-      `{`,
-      `  "rawSummary": "Tóm tắt ngắn 1 câu kết quả phân tích",`,
-      `  "orders": [`,
-      `    {`,
-      `      "rawLocationText": "Tên địa điểm gốc trong tin nhắn/ảnh (hoặc rỗng)",`,
-      `      "locationId": 8 | null,`,
-      `      "orderDate": "YYYY-MM-DD",`,
-      `      "note": "Ghi chú giao hàng nếu có (VD: Gửi ngõ 168 Kim Giang)",`,
-      `      "warning": "Cảnh báo ở cấp đơn hàng nếu có hoặc null",`,
-      `      "items": [`,
-      `        {`,
-      `          "rawText": "Tên món gốc khách nhắn (VD: Nướng 100)",`,
-      `          "productId": 1 | null,`,
-      `          "qty": 100,`,
-      `          "confidence": "high" | "needs_review",`,
-      `          "warning": "Lý do cần kiểm tra lại hoặc null"`,
-      `        }`,
-      `      ]`,
-      `    }`,
-      `  ]`,
-      `}`,
-    ].join('\n');
+        ? `5. Default locationId=${defaultLoc.id} (${defaultLoc.name}) if no location mentioned.`
+        : `5. If no location mentioned -> locationId:null, rawLocationText:"". `,
+      `PRODUCTS(id|code|name(unit)):`,
+      productCatalogText || 'none',
+      `LOCATIONS(id|name|customer|address):`,
+      locationCatalogText || 'none',
+      aliasLines.length > 0 ? `ALIASES(p=productId,l=locationId): ${aliasLines.join(' ')}` : '',
+      locationHabitsLines.length > 0 ? `HABITS(locId:[prodIds]): ${locationHabitsLines.join(' ')}` : '',
+      `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit empty note/warning, omit confidence if "high"; rawSummary/warning in Vietnamese):`,
+      `{"rawSummary":"...","orders":[{"rawLocationText":"...","locationId":8,"orderDate":"YYYY-MM-DD","note":"...","warning":"...","items":[{"rawText":"...","productId":1,"qty":10,"confidence":"needs_review","warning":"..."}]}]}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const userPromptText = cleanText
-      ? `Nội dung đơn hàng cần phân tích:\n${cleanText}`
-      : `Hãy đọc toàn bộ hình ảnh bảng/tin nhắn đơn hàng đính kèm và tách thành danh sách đơn hàng JSON chuẩn.`;
+      ? `Parse orders:\n${cleanText}`
+      : `Parse all orders from the attached image into minified JSON.`;
 
     let resolvedMime = (dto.mimeType || 'image/jpeg').trim();
     let base64Data = cleanImg;
