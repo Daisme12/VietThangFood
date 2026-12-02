@@ -89,13 +89,14 @@ export class OrdersController {
    */
   @Post('rollover-unfulfilled')
   async rolloverUnfulfilledPgh(
-    @Body() body?: { sourceDate?: string },
+    @Body() body?: { sourceDate?: string; targetDate?: string },
     @Headers('x-user-id') headerUserId?: string,
   ) {
     const userId = await resolveActorUserId(this.prisma, headerUserId);
     return this.ordersService.rolloverUnfulfilledPghToNextDay(
       userId,
       body?.sourceDate,
+      body?.targetDate,
     );
   }
 

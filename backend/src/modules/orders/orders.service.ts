@@ -1497,12 +1497,21 @@ export class OrdersService {
   async rolloverUnfulfilledPghToNextDay(
     userId: number,
     sourceDateIso?: string,
+    targetDateIso?: string,
   ) {
     const sourceIso =
       sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
         ? sourceDateIso.trim()
         : this.getVnTodayIso();
-    const targetIso = this.addDaysIso(sourceIso, 1);
+    const targetIso =
+      targetDateIso && /^\d{4}-\d{2}-\d{2}$/.test(targetDateIso.trim())
+        ? targetDateIso.trim()
+        : this.addDaysIso(sourceIso, 1);
+    if (sourceIso === targetIso) {
+      throw new BadRequestException(
+        'Ngày chuyển và ngày copy sang không được trùng nhau.',
+      );
+    }
     const dayStart = new Date(`${sourceIso}T00:00:00.000Z`);
     const dayEnd = new Date(`${sourceIso}T23:59:59.999Z`);
     const targetDateObj = new Date(`${targetIso}T00:00:00.000Z`);

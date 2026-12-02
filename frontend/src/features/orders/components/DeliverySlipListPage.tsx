@@ -53,6 +53,7 @@ import {
 import {
   DateRangePicker,
   DateRangePickerValue,
+  SingleDatePicker,
 } from "../../../components/ui/DateRangePicker";
 import { useOperationalOptions } from "../../../components/ui/OperationalFilterBar";
 import {
@@ -266,6 +267,22 @@ export const DeliverySlipListPage: React.FC = () => {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isRolloverModalOpen, setIsRolloverModalOpen] = useState(false);
   const [isRollingOver, setIsRollingOver] = useState(false);
+  const toIsoDateLocal = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+      d.getDate(),
+    ).padStart(2, "0")}`;
+  const isoToDisplayDate = (iso: string) => {
+    const parts = (iso || "").split("-");
+    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
+  };
+  const [rolloverSourceIso, setRolloverSourceIso] = useState<string>(() =>
+    toIsoDateLocal(getSystemToday()),
+  );
+  const [rolloverTargetIso, setRolloverTargetIso] = useState<string>(() => {
+    const d = getSystemToday();
+    d.setDate(d.getDate() + 1);
+    return toIsoDateLocal(d);
+  });
   const [kitchenModalOrders, setKitchenModalOrders] = useState<
     ApprovedOrderRecord[] | null
   >(null);
@@ -664,9 +681,9 @@ export const DeliverySlipListPage: React.FC = () => {
     [filteredOrders, startIndex, pageSize],
   );
 
-  // Danh sách PGH của NGÀY HÔM NAY chưa có PXK nào (dùng cho nút "Chuyển → Mai")
-  const todayUnfulfilledPghs = useMemo(() => {
-    const todayStr = getTodayDateStr();
+  // Danh sách PGH chưa có PXK của ngày nguồn đang chọn trong popup CLONE PGH
+  const rolloverUnfulfilledPghs = useMemo(() => {
+    const sourceDisplay = isoToDisplayDate(rolloverSourceIso);
     const pxkCodes = new Set<string>();
     const pxkParentCodes = new Set<string>();
     orders.forEach((o) => {
@@ -679,13 +696,30 @@ export const DeliverySlipListPage: React.FC = () => {
     return orders.filter((o) => {
       const isPXK = o.kind === "pxk" || o.code.startsWith("PXK");
       if (isPXK) return false;
-      if (o.dateStr !== todayStr) return false;
+      if (o.dateStr !== sourceDisplay) return false;
       return !pxkCodes.has(o.code) && !pxkParentCodes.has(o.code);
     });
-  }, [orders]);
+  }, [orders, rolloverSourceIso]);
+
+  const handleOpenRolloverModal = () => {
+    const baseDate = dateRange.from ? new Date(dateRange.from) : getSystemToday();
+    const nextDate = new Date(baseDate);
+    nextDate.setDate(nextDate.getDate() + 1);
+    setRolloverSourceIso(toIsoDateLocal(baseDate));
+    setRolloverTargetIso(toIsoDateLocal(nextDate));
+    setIsRolloverModalOpen(true);
+  };
 
   const handleConfirmRolloverToTomorrow = async () => {
     if (isRollingOver) return;
+    if (!rolloverSourceIso || !rolloverTargetIso) {
+      showNotify("warning", "Vui lòng chọn đầy đủ ngày chuyển và ngày copy sang!");
+      return;
+    }
+    if (rolloverSourceIso === rolloverTargetIso) {
+      showNotify("warning", "Ngày chuyển và ngày copy sang không được trùng nhau!");
+      return;
+    }
     try {
       setIsRollingOver(true);
       const res = await httpRequest<{
@@ -694,7 +728,10 @@ export const DeliverySlipListPage: React.FC = () => {
         movedCount: number;
       }>("/orders/rollover-unfulfilled", {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          sourceDate: rolloverSourceIso,
+          targetDate: rolloverTargetIso,
+        }),
       });
       await syncOrdersFromBackend();
       setOrders(getUnifiedOrdersList());
@@ -702,15 +739,18 @@ export const DeliverySlipListPage: React.FC = () => {
       if (res.movedCount > 0) {
         showNotify(
           "success",
-          `Đã copy ${res.movedCount} PGH sang ngày mai và ẩn ${res.movedCount} phiếu gốc của hôm nay!`,
+          `Đã clone ${res.movedCount} PGH từ ${isoToDisplayDate(rolloverSourceIso)} sang ${isoToDisplayDate(rolloverTargetIso)} và ẩn phiếu gốc!`,
         );
       } else {
-        showNotify("info", "Không còn PGH nào của hôm nay chưa có PXK.");
+        showNotify(
+          "info",
+          `Không còn PGH nào của ngày ${isoToDisplayDate(rolloverSourceIso)} chưa có PXK.`,
+        );
       }
     } catch (err: any) {
       showNotify(
         "error",
-        err?.message || "Không thể chuyển PGH chưa có PXK sang ngày mai!",
+        err?.message || "Không thể clone PGH chưa có PXK sang ngày đã chọn!",
       );
     } finally {
       setIsRollingOver(false);
@@ -1083,20 +1123,15 @@ export const DeliverySlipListPage: React.FC = () => {
             <span>In all đơn</span>
           </button>
 
-          {/* NÚT CHUYỂN PGH HÔM NAY CHƯA CÓ PXK SANG NGÀY MAI */}
+          {/* NÚT CLONE PGH CHƯA CÓ PXK SANG NGÀY KHÁC */}
           <button
             type="button"
-            onClick={() => setIsRolloverModalOpen(true)}
+            onClick={handleOpenRolloverModal}
             className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-amber-400 uppercase tracking-wide whitespace-nowrap"
-            title="Copy toàn bộ PGH hôm nay chưa tạo PXK sang ngày mai và tự động ẩn phiếu hôm nay"
+            title="Chọn ngày nguồn & ngày đích để clone toàn bộ PGH chưa có PXK và tự động ẩn phiếu gốc"
           >
             <CopyOutlined />
-            <span>
-              Chuyển → Mai
-              {todayUnfulfilledPghs.length > 0
-                ? ` (${todayUnfulfilledPghs.length})`
-                : ""}
-            </span>
+            <span>CLONE PGH</span>
           </button>
 
           {/* Nút toggle HÔM NAY / NGÀY MAI TRÊN NỀN TỐI */}
@@ -2042,7 +2077,7 @@ export const DeliverySlipListPage: React.FC = () => {
         autoPrint={autoPrintSlip}
       />
 
-      {/* POPUP XÁC NHẬN CHUYỂN PGH HÔM NAY CHƯA CÓ PXK SANG NGÀY MAI */}
+      {/* POPUP CLONE PGH CHƯA CÓ PXK SANG NGÀY KHÁC */}
       {isRolloverModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-4"
@@ -2055,10 +2090,10 @@ export const DeliverySlipListPage: React.FC = () => {
             <div className="bg-[#0b1329] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
               <div>
                 <h3 className="text-sm sm:text-base font-black tracking-wide uppercase">
-                  Chuyển PGH hôm nay chưa có PXK sang ngày mai
+                  CLONE PGH chưa có PXK sang ngày khác
                 </h3>
                 <p className="text-[11px] text-slate-300 mt-0.5">
-                  Ngày hôm nay ({getTodayDateStr()}) → Ngày mai ({getTomorrowDateStr()})
+                  Chọn ngày chuyển (lấy PGH chưa có PXK) và ngày copy sang — tự động ẩn phiếu gốc
                 </p>
               </div>
               <button
@@ -2071,22 +2106,51 @@ export const DeliverySlipListPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-3 flex-1">
-              {todayUnfulfilledPghs.length === 0 ? (
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Chọn ngày nguồn & ngày đích */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 bg-slate-50 rounded-xl border border-slate-200 p-3.5">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-extrabold uppercase text-slate-700">
+                    Ngày chuyển (lấy PGH chưa có PXK)
+                  </label>
+                  <SingleDatePicker
+                    value={rolloverSourceIso}
+                    onChange={(iso) => setRolloverSourceIso(iso)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-extrabold uppercase text-slate-700">
+                    Ngày copy sang
+                  </label>
+                  <SingleDatePicker
+                    value={rolloverTargetIso}
+                    onChange={(iso) => setRolloverTargetIso(iso)}
+                  />
+                </div>
+              </div>
+
+              {rolloverSourceIso === rolloverTargetIso && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700">
+                  ⚠️ Ngày chuyển và ngày copy sang không được trùng nhau. Vui lòng chọn ngày khác!
+                </div>
+              )}
+
+              {rolloverUnfulfilledPghs.length === 0 ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center space-y-1.5">
                   <div className="text-sm font-extrabold text-emerald-800">
-                    ✅ Tất cả PGH của hôm nay ({getTodayDateStr()}) đã tạo đủ PXK!
+                    ✅ Không còn PGH chưa có PXK trong ngày {isoToDisplayDate(rolloverSourceIso)}!
                   </div>
                   <div className="text-xs text-emerald-700">
-                    Không còn phiếu giao hàng nào cần chuyển sang ngày mai.
+                    Hãy chọn ngày chuyển khác nếu bạn muốn clone PGH của ngày khác.
                   </div>
                 </div>
               ) : (
                 <>
                   <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
-                    Tìm thấy <strong>{todayUnfulfilledPghs.length} PGH</strong> của hôm nay chưa tạo PXK. Khi bấm xác nhận, hệ thống sẽ{" "}
-                    <strong>copy toàn bộ sang ngày mai ({getTomorrowDateStr()})</strong> (giữ nguyên ghi chú cũ) và{" "}
-                    <strong>tự động ẩn {todayUnfulfilledPghs.length} phiếu gốc của hôm nay</strong>.
+                    Tìm thấy <strong>{rolloverUnfulfilledPghs.length} PGH</strong> ngày{" "}
+                    <strong>{isoToDisplayDate(rolloverSourceIso)}</strong> chưa tạo PXK. Khi xác nhận, hệ thống sẽ{" "}
+                    <strong>copy toàn bộ sang ngày {isoToDisplayDate(rolloverTargetIso)}</strong> (giữ nguyên ghi chú cũ) và{" "}
+                    <strong>tự động ẩn {rolloverUnfulfilledPghs.length} phiếu gốc</strong>.
                   </div>
 
                   <div className="rounded-xl border border-slate-200 overflow-hidden">
@@ -2100,7 +2164,7 @@ export const DeliverySlipListPage: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {todayUnfulfilledPghs.map((o, idx) => {
+                        {rolloverUnfulfilledPghs.map((o, idx) => {
                           const totalQty = (o.items || []).reduce(
                             (s, it) => s + Math.max(0, Number(it.quantity) || 0),
                             0,
@@ -2141,16 +2205,18 @@ export const DeliverySlipListPage: React.FC = () => {
               >
                 Đóng
               </button>
-              {todayUnfulfilledPghs.length > 0 && (
+              {rolloverUnfulfilledPghs.length > 0 && (
                 <button
                   type="button"
-                  disabled={isRollingOver}
+                  disabled={
+                    isRollingOver || rolloverSourceIso === rolloverTargetIso
+                  }
                   onClick={() => void handleConfirmRolloverToTomorrow()}
                   className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 text-xs font-extrabold cursor-pointer shadow-xs"
                 >
                   {isRollingOver
-                    ? "Đang chuyển phiếu..."
-                    : `Xác nhận chuyển (${todayUnfulfilledPghs.length} PGH)`}
+                    ? "Đang clone phiếu..."
+                    : `Xác nhận CLONE (${rolloverUnfulfilledPghs.length} PGH)`}
                 </button>
               )}
             </div>
