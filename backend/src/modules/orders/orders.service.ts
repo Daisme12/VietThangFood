@@ -361,6 +361,7 @@ export class OrdersService {
     orderId: number,
     userId: number,
     requestedCode?: string,
+    preventDuplicate = false,
   ) {
     const parentId = BigInt(orderId);
     return this.prisma.$transaction(async (tx) => {
@@ -371,6 +372,34 @@ export class OrdersService {
 
       if (!parent) {
         throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
+      }
+
+      if (preventDuplicate) {
+        const existingPxk = await tx.order.findFirst({
+          where: {
+            kind: 'pxk',
+            isHidden: false,
+            status: { not: OrderStatus.cancelled },
+            OR: [{ parentOrderId: parent.id }, { code: parent.code }],
+          },
+          include: { items: true },
+        });
+        if (existingPxk) {
+          return {
+            ...existingPxk,
+            id: existingPxk.id.toString(),
+            parentOrderId: existingPxk.parentOrderId?.toString() ?? null,
+            alreadyExisted: true,
+            items: existingPxk.items.map((i) => ({
+              ...i,
+              id: i.id.toString(),
+              orderId: i.orderId.toString(),
+              makeUpOrderId: i.makeUpOrderId?.toString() ?? null,
+            })),
+            _syncDate: existingPxk.orderDate,
+            _syncUserId: existingPxk.createdBy,
+          };
+        }
       }
 
       const finalCode = requestedCode?.trim() || parent.code;
@@ -1498,6 +1527,7 @@ export class OrdersService {
     userId: number,
     sourceDateIso?: string,
     targetDateIso?: string,
+    qtyOverrides?: Record<string, Record<string, number>>,
   ) {
     const sourceIso =
       sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
@@ -1596,6 +1626,56 @@ export class OrdersService {
       }> = [];
 
       for (const pgh of unfulfilled) {
+        const orderOv = qtyOverrides?.[pgh.id.toString()];
+        const clonedItems: Array<{
+          productId: number;
+          qtyOrdered: Prisma.Decimal;
+          qtyReturned: Prisma.Decimal;
+          unitPrice: Prisma.Decimal;
+          vatRate: Prisma.Decimal;
+          note: string | null;
+        }> = [];
+
+        let totalBeforeVat = ZERO_DEC;
+        let totalVat = ZERO_DEC;
+        let clonedTotalQty = 0;
+
+        for (const it of pgh.items) {
+          const overrideVal = orderOv?.[it.id.toString()];
+          const finalQtyNum =
+            overrideVal !== undefined
+              ? Math.max(0, Number(overrideVal) || 0)
+              : Math.max(0, Number(it.qtyOrdered ?? 0));
+          if (finalQtyNum <= 0) continue;
+
+          const qtyDec = new Prisma.Decimal(finalQtyNum).toDecimalPlaces(3);
+          const lineBefore = qtyDec.mul(it.unitPrice);
+          const lineVat = lineBefore.mul(it.vatRate).div(HUNDRED_DEC);
+          totalBeforeVat = totalBeforeVat.add(lineBefore);
+          totalVat = totalVat.add(lineVat);
+          clonedTotalQty += finalQtyNum;
+
+          clonedItems.push({
+            productId: it.productId,
+            qtyOrdered: qtyDec,
+            qtyReturned: ZERO_DEC,
+            unitPrice: it.unitPrice,
+            vatRate: it.vatRate,
+            note: it.note ?? null,
+          });
+        }
+
+        if (clonedItems.length === 0) {
+          continue;
+        }
+
+        totalBeforeVat = totalBeforeVat.toDecimalPlaces(
+          2,
+          Prisma.Decimal.ROUND_HALF_UP,
+        );
+        totalVat = totalVat.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        const totalAmount = totalBeforeVat.add(totalVat);
+
         const nextCode = await this.generateNextOrderCode(tx, targetIso);
         await tx.order.create({
           data: {
@@ -1610,19 +1690,12 @@ export class OrdersService {
             deliveryAt: targetDateObj,
             status: OrderStatus.pending,
             note: pgh.note ?? null,
-            totalBeforeVat: pgh.totalBeforeVat,
-            totalVat: pgh.totalVat,
-            totalAmount: pgh.totalAmount,
+            totalBeforeVat,
+            totalVat,
+            totalAmount,
             createdBy: userId,
             items: {
-              create: pgh.items.map((it) => ({
-                productId: it.productId,
-                qtyOrdered: it.qtyOrdered,
-                qtyReturned: ZERO_DEC,
-                unitPrice: it.unitPrice,
-                vatRate: it.vatRate,
-                note: it.note ?? null,
-              })),
+              create: clonedItems,
             },
           },
         });
@@ -1636,10 +1709,7 @@ export class OrdersService {
           oldCode: pgh.code,
           newCode: nextCode,
           locationName: pgh.location?.name ?? '',
-          totalQty: pgh.items.reduce(
-            (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
-            0,
-          ),
+          totalQty: clonedTotalQty,
         });
       }
 

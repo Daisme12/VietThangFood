@@ -89,7 +89,12 @@ export class OrdersController {
    */
   @Post('rollover-unfulfilled')
   async rolloverUnfulfilledPgh(
-    @Body() body?: { sourceDate?: string; targetDate?: string },
+    @Body()
+    body?: {
+      sourceDate?: string;
+      targetDate?: string;
+      qtyOverrides?: Record<string, Record<string, number>>;
+    },
     @Headers('x-user-id') headerUserId?: string,
   ) {
     const userId = await resolveActorUserId(this.prisma, headerUserId);
@@ -97,6 +102,7 @@ export class OrdersController {
       userId,
       body?.sourceDate,
       body?.targetDate,
+      body?.qtyOverrides,
     );
   }
 
@@ -159,7 +165,7 @@ export class OrdersController {
   @Post(':orderId/create-pxk')
   async createPxkFromOrder(
     @Param() params: ApproveOrderParamDto,
-    @Body() body?: { code?: string },
+    @Body() body?: { code?: string; preventDuplicate?: boolean },
     @Headers('authorization') authHeader?: string,
   ) {
     const userId = await resolveActorUserId(this.prisma, authHeader);
@@ -167,6 +173,7 @@ export class OrdersController {
       params.orderId,
       userId,
       body?.code,
+      Boolean(body?.preventDuplicate),
     );
   }
 

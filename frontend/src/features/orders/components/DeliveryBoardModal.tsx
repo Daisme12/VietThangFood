@@ -1,11 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  CheckCircleOutlined,
   CloseOutlined,
   FileExcelOutlined,
+  LoadingOutlined,
   PrinterOutlined,
   TableOutlined,
 } from '@ant-design/icons';
-import { SharedApprovedOrderRecord } from '../../../lib/kitchenProductionStore';
+import {
+  SharedApprovedOrderRecord,
+  syncOrdersFromBackend,
+} from '../../../lib/kitchenProductionStore';
+import { httpRequest } from '../../../lib/httpClient';
 import {
   MASTER_KEYS,
   MasterLocation,
@@ -17,12 +23,18 @@ interface DeliveryBoardModalProps {
   isOpen: boolean;
   onClose: () => void;
   orders: SharedApprovedOrderRecord[];
+  allOrders?: SharedApprovedOrderRecord[];
   dateLabel?: string;
+  onPxkCreated?: () => void;
 }
 
 interface DeliveryBoardGroup {
+  key: string;
   locationName: string;
   address: string;
+  pghOrders: Array<{ id: string; code: string; hasPxk: boolean }>;
+  pendingPghOrders: Array<{ id: string; code: string }>;
+  isDelivered: boolean;
   items: Array<{
     productName: string;
     qty: number;
@@ -33,10 +45,16 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
   isOpen,
   onClose,
   orders,
+  allOrders,
   dateLabel,
+  onPxkCreated,
 }) => {
   const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const [exporting, setExporting] = useState(false);
+  // Lớp 1 chống double-click: khóa đồng bộ tức thì bằng Ref (0ms) + state hiển thị loading
+  const inFlightKeysRef = useRef<Set<string>>(new Set());
+  const [creatingKeys, setCreatingKeys] = useState<Record<string, boolean>>({});
+  const [locallyDeliveredKeys, setLocallyDeliveredKeys] = useState<Record<string, boolean>>({});
 
   const locationAddressMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -49,7 +67,18 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
   }, [masterLocations]);
 
   // Chỉ lấy Phiếu Giao Hàng (PGH) đang hiển thị (không lấy PGH đã xóa/ẩn hoặc đã hủy) theo bộ lọc hiện tại
-  const { groups, grandTotalQty, pghOrderCount } = useMemo(() => {
+  const { groups, grandTotalQty, pghOrderCount, deliveredGroupCount } = useMemo(() => {
+    const sourceForPxkCheck = allOrders && allOrders.length > 0 ? allOrders : orders;
+    const pxkCodes = new Set<string>();
+    const pxkParentCodes = new Set<string>();
+    for (const o of sourceForPxkCheck) {
+      const isPXK = o.kind === 'pxk' || String(o.code || '').toUpperCase().startsWith('PXK');
+      if (isPXK && (o as any).isHidden !== true && (o as any).status !== 'cancelled') {
+        if (o.code) pxkCodes.add(o.code);
+        if (o.parentCode) pxkParentCodes.add(o.parentCode);
+      }
+    }
+
     const pghOrders = orders.filter(
       (o) =>
         o.kind !== 'pxk' &&
@@ -61,8 +90,10 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
     const groupMap = new Map<
       string,
       {
+        key: string;
         locationName: string;
         address: string;
+        pghOrders: Array<{ id: string; code: string; hasPxk: boolean }>;
         itemsMap: Map<string, { productName: string; qty: number }>;
       }
     >();
@@ -72,17 +103,24 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
       const key = locName.toLowerCase();
       const resolvedAddr =
         (ord.locationAddress || '').trim() || locationAddressMap.get(key) || '';
+      const hasPxk = pxkCodes.has(ord.code) || pxkParentCodes.has(ord.code);
 
       let entry = groupMap.get(key);
       if (!entry) {
         entry = {
+          key,
           locationName: locName,
           address: resolvedAddr,
+          pghOrders: [],
           itemsMap: new Map(),
         };
         groupMap.set(key, entry);
       } else if (!entry.address && resolvedAddr) {
         entry.address = resolvedAddr;
+      }
+
+      if (!entry.pghOrders.some((p) => p.id === ord.id)) {
+        entry.pghOrders.push({ id: ord.id, code: ord.code, hasPxk });
       }
 
       for (const it of ord.items || []) {
@@ -101,13 +139,22 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
 
     const list: DeliveryBoardGroup[] = [];
     let totalQty = 0;
+    let deliveredCount = 0;
     for (const g of groupMap.values()) {
       const items = Array.from(g.itemsMap.values());
       if (items.length === 0) continue;
       for (const it of items) totalQty += it.qty;
+      const pendingPghOrders = g.pghOrders.filter((p) => !p.hasPxk);
+      const isDelivered =
+        pendingPghOrders.length === 0 || Boolean(locallyDeliveredKeys[g.key]);
+      if (isDelivered) deliveredCount++;
       list.push({
+        key: g.key,
         locationName: g.locationName,
         address: g.address,
+        pghOrders: g.pghOrders,
+        pendingPghOrders,
+        isDelivered,
         items,
       });
     }
@@ -116,8 +163,64 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
       groups: list,
       grandTotalQty: Number(totalQty.toFixed(2)),
       pghOrderCount: pghOrders.length,
+      deliveredGroupCount: deliveredCount,
     };
-  }, [orders, locationAddressMap]);
+  }, [orders, allOrders, locationAddressMap, locallyDeliveredKeys]);
+
+  const handleConfirmDeliverAndCreatePxk = async (group: DeliveryBoardGroup) => {
+    // Lớp 1: Chặn tuyệt đối double-click bằng Ref đồng bộ (0ms)
+    if (
+      group.isDelivered ||
+      group.pendingPghOrders.length === 0 ||
+      inFlightKeysRef.current.has(group.key)
+    ) {
+      return;
+    }
+
+    inFlightKeysRef.current.add(group.key);
+    setCreatingKeys((prev) => ({ ...prev, [group.key]: true }));
+
+    try {
+      let createdCount = 0;
+      for (const pgh of group.pendingPghOrders) {
+        const res = await httpRequest<{ alreadyExisted?: boolean }>(
+          `/orders/${pgh.id}/create-pxk`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              code: pgh.code,
+              preventDuplicate: true,
+            }),
+          },
+        );
+        if (!res?.alreadyExisted) {
+          createdCount++;
+        }
+      }
+
+      setLocallyDeliveredKeys((prev) => ({ ...prev, [group.key]: true }));
+      await syncOrdersFromBackend();
+      onPxkCreated?.();
+      showNotify(
+        'success',
+        createdCount > 0
+          ? `Đã xác nhận giao & tạo ${createdCount} PXK cho ${group.locationName}!`
+          : `${group.locationName} đã được tạo PXK trước đó.`,
+      );
+    } catch (err: any) {
+      showNotify(
+        'error',
+        err?.message || `Không thể tạo PXK cho ${group.locationName}!`,
+      );
+    } finally {
+      inFlightKeysRef.current.delete(group.key);
+      setCreatingKeys((prev) => {
+        const next = { ...prev };
+        delete next[group.key];
+        return next;
+      });
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -494,7 +597,11 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
               </h3>
               <p className="text-[11px] text-slate-300">
                 {dateLabel ? `Lọc: ${dateLabel} • ` : ''}
-                {groups.length} địa điểm ({pghOrderCount} PGH) • Tổng số lượng:{' '}
+                {groups.length} địa điểm ({pghOrderCount} PGH) • Đã giao:{' '}
+                <strong className="text-amber-300">
+                  {deliveredGroupCount}/{groups.length}
+                </strong>{' '}
+                • Tổng số lượng:{' '}
                 <strong className="text-emerald-300">
                   {grandTotalQty.toLocaleString('vi-VN')}
                 </strong>
@@ -543,23 +650,31 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
               <table className="w-full border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-slate-900 text-white uppercase text-[11px] tracking-wide">
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[22%]">
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[20%]">
                       Tên địa điểm
                     </th>
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[36%]">
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[30%]">
                       Địa chỉ của địa điểm
                     </th>
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[30%]">
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[26%]">
                       Tên sản phẩm
                     </th>
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[12%]">
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[10%]">
                       Số lượng
+                    </th>
+                    <th className="border border-slate-700 px-3 py-2.5 text-center w-[14%]">
+                      Thao tác
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {groups.map((group, gIdx) => {
-                    const rowBg = gIdx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
+                    const rowBg = group.isDelivered
+                      ? 'bg-emerald-50/40'
+                      : gIdx % 2 === 1
+                        ? 'bg-slate-50'
+                        : 'bg-white';
+                    const isCreating = Boolean(creatingKeys[group.key]);
                     return group.items.map((item, iIdx) => (
                       <tr key={`${group.locationName}-${iIdx}`} className={rowBg}>
                         {iIdx === 0 && (
@@ -584,6 +699,44 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
                         <td className="border border-slate-800 px-3.5 py-2 text-center align-middle font-black text-slate-900">
                           {item.qty.toLocaleString('vi-VN')}
                         </td>
+                        {iIdx === 0 && (
+                          <td
+                            rowSpan={group.items.length}
+                            className="border border-slate-800 px-2.5 py-2 text-center align-middle"
+                          >
+                            {group.isDelivered ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-extrabold whitespace-nowrap">
+                                <CheckCircleOutlined />
+                                <span>Đã tạo PXK</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isCreating}
+                                onClick={() => void handleConfirmDeliverAndCreatePxk(group)}
+                                className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+                                title="Xác nhận đã giao hàng & tự động tạo nhanh PXK (chống tạo trùng)"
+                              >
+                                {isCreating ? (
+                                  <>
+                                    <LoadingOutlined />
+                                    <span>Đang tạo PXK...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <CheckCircleOutlined />
+                                    <span>
+                                      Xác nhận giao
+                                      {group.pendingPghOrders.length > 1
+                                        ? ` (${group.pendingPghOrders.length})`
+                                        : ''}
+                                    </span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ));
                   })}
@@ -598,6 +751,9 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
                     </td>
                     <td className="border border-slate-800 px-3.5 py-2.5 text-center text-sm">
                       {grandTotalQty.toLocaleString('vi-VN')}
+                    </td>
+                    <td className="border border-slate-800 px-3 py-2.5 text-center text-xs text-emerald-800">
+                      {deliveredGroupCount}/{groups.length} đã giao
                     </td>
                   </tr>
                 </tfoot>

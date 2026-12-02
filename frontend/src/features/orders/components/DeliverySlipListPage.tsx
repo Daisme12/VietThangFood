@@ -283,6 +283,10 @@ export const DeliverySlipListPage: React.FC = () => {
     d.setDate(d.getDate() + 1);
     return toIsoDateLocal(d);
   });
+  // Lưu số lượng chỉnh sửa nhanh trong popup CLONE PGH: { [orderId]: { [itemId]: qty } }
+  const [rolloverQtyOverrides, setRolloverQtyOverrides] = useState<
+    Record<string, Record<string, number>>
+  >({});
   const [kitchenModalOrders, setKitchenModalOrders] = useState<
     ApprovedOrderRecord[] | null
   >(null);
@@ -707,7 +711,28 @@ export const DeliverySlipListPage: React.FC = () => {
     nextDate.setDate(nextDate.getDate() + 1);
     setRolloverSourceIso(toIsoDateLocal(baseDate));
     setRolloverTargetIso(toIsoDateLocal(nextDate));
+    setRolloverQtyOverrides({});
     setIsRolloverModalOpen(true);
+  };
+
+  const getRolloverItemQty = (orderId: string, itemId: string, fallbackQty: number) => {
+    const ov = rolloverQtyOverrides[orderId]?.[itemId];
+    return ov !== undefined ? ov : fallbackQty;
+  };
+
+  const handleChangeRolloverItemQty = (
+    orderId: string,
+    itemId: string,
+    rawValue: string,
+  ) => {
+    const parsed = Math.max(0, Number(rawValue.replace(",", ".")) || 0);
+    setRolloverQtyOverrides((prev) => ({
+      ...prev,
+      [orderId]: {
+        ...(prev[orderId] || {}),
+        [itemId]: parsed,
+      },
+    }));
   };
 
   const handleConfirmRolloverToTomorrow = async () => {
@@ -731,6 +756,7 @@ export const DeliverySlipListPage: React.FC = () => {
         body: JSON.stringify({
           sourceDate: rolloverSourceIso,
           targetDate: rolloverTargetIso,
+          qtyOverrides: rolloverQtyOverrides,
         }),
       });
       await syncOrdersFromBackend();
@@ -1075,12 +1101,12 @@ export const DeliverySlipListPage: React.FC = () => {
         </div>
 
         {/* Nhóm bên phải: Nút Xem đơn bếp, In all đơn & Nút toggle HÔM NAY / NGÀY MAI */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
           {/* NÚT TỔNG BẾP SẢN XUẤT (MÀU TÍM PURPLE SANG TRỌNG) */}
           <button
             type="button"
             onClick={() => navigate("/kitchen/production")}
-            className="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-purple-500 uppercase tracking-wide"
+            className="px-2.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-purple-500 uppercase tracking-wide whitespace-nowrap"
             title="Đến trang Tổng Bếp Sản Xuất (đơn cần SX + bù định mức an toàn)"
           >
             <FireOutlined />
@@ -1091,11 +1117,11 @@ export const DeliverySlipListPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsDeliveryBoardOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-emerald-500 uppercase tracking-wide"
+            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-emerald-500 uppercase tracking-wide whitespace-nowrap"
             title="Xem bảng tổng hợp Địa điểm - Địa chỉ - Sản phẩm - Số lượng của các PGH theo bộ lọc"
           >
             <TableOutlined />
-            <span>Bảng giao hàng</span>
+            <span>Bảng GH</span>
           </button>
 
           {/* NÚT XEM TỔNG ĐƠN HÀNG (MÀU ĐỎ NỔI BẬT) */}
@@ -1105,18 +1131,18 @@ export const DeliverySlipListPage: React.FC = () => {
               setKitchenModalOrders(null);
               setIsKitchenModalOpen(true);
             }}
-            className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-red-500 uppercase tracking-wide"
+            className="px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-red-500 uppercase tracking-wide whitespace-nowrap"
             title="Xem báo cáo tổng hợp lượng hàng cần chuẩn bị (Tổng đơn hàng)"
           >
             <FireOutlined />
-            <span>Xem tổng đơn hàng</span>
+            <span>Tổng ĐH</span>
           </button>
 
           {/* NÚT IN ALL ĐƠN (MÀU XANH DƯƠNG NỔI BẬT) */}
           <button
             type="button"
             onClick={handlePrintAllOrders}
-            className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-blue-500 uppercase tracking-wide"
+            className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-blue-500 uppercase tracking-wide whitespace-nowrap"
             title="In tất cả các đơn hàng đang hiển thị"
           >
             <PrinterOutlined />
@@ -1127,7 +1153,7 @@ export const DeliverySlipListPage: React.FC = () => {
           <button
             type="button"
             onClick={handleOpenRolloverModal}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-amber-400 uppercase tracking-wide whitespace-nowrap"
+            className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold transition flex items-center gap-1 cursor-pointer shadow-xs border border-amber-400 uppercase tracking-wide whitespace-nowrap"
             title="Chọn ngày nguồn & ngày đích để clone toàn bộ PGH chưa có PXK và tự động ẩn phiếu gốc"
           >
             <CopyOutlined />
@@ -2084,7 +2110,7 @@ export const DeliverySlipListPage: React.FC = () => {
           onClick={() => !isRollingOver && setIsRolloverModalOpen(false)}
         >
           <div
-            className="w-full max-w-2xl max-h-[85vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            className="w-[95vw] max-w-[1440px] max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-[#0b1329] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
@@ -2153,43 +2179,124 @@ export const DeliverySlipListPage: React.FC = () => {
                     <strong>tự động ẩn {rolloverUnfulfilledPghs.length} phiếu gốc</strong>.
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                  <div className="rounded-xl border border-slate-200 overflow-x-auto">
                     <table className="min-w-full border-collapse text-xs">
-                      <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] border-b border-slate-200">
+                      <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] border-b border-slate-200 sticky top-0 z-10">
                         <tr>
-                          <th className="px-3 py-2 text-center w-10">STT</th>
-                          <th className="px-3 py-2 text-left">Mã PGH</th>
-                          <th className="px-3 py-2 text-left">Địa điểm giao hàng</th>
-                          <th className="px-3 py-2 text-right">Tổng SL</th>
+                          <th className="px-3 py-2.5 text-center w-10">STT</th>
+                          <th className="px-3 py-2.5 text-left whitespace-nowrap">Mã PGH</th>
+                          <th className="px-3 py-2.5 text-left min-w-[200px]">Địa điểm giao hàng</th>
+                          <th className="px-3 py-2.5 text-left min-w-[320px]">Chi tiết sản phẩm &amp; số lượng</th>
+                          <th className="px-3 py-2.5 text-right whitespace-nowrap">Tổng SL</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {rolloverUnfulfilledPghs.map((o, idx) => {
                           const totalQty = (o.items || []).reduce(
-                            (s, it) => s + Math.max(0, Number(it.quantity) || 0),
+                            (s, it) =>
+                              s +
+                              Math.max(
+                                0,
+                                getRolloverItemQty(o.id, it.id, Number(it.quantity) || 0),
+                              ),
                             0,
                           );
                           return (
-                            <tr key={o.id} className="hover:bg-slate-50">
-                              <td className="px-3 py-2 text-center text-slate-500 font-semibold">
+                            <tr key={o.id} className="hover:bg-slate-50/80 align-top">
+                              <td className="px-3 py-2.5 text-center text-slate-500 font-semibold">
                                 {idx + 1}
                               </td>
-                              <td className="px-3 py-2 font-mono font-bold text-slate-900">
+                              <td className="px-3 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
                                 {o.code}
                               </td>
-                              <td className="px-3 py-2 font-semibold text-slate-800">
+                              <td className="px-3 py-2.5 font-semibold text-slate-800">
                                 <div>{o.locationName}</div>
                                 <div className="text-[11px] text-slate-400 font-normal">
                                   {o.customerName}
                                 </div>
                               </td>
-                              <td className="px-3 py-2 text-right font-extrabold text-slate-900 whitespace-nowrap">
-                                {totalQty.toLocaleString("vi-VN")} chai
+                              <td className="px-3 py-2.5">
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(o.items || []).map((it, itemIdx) => {
+                                    const curQty = getRolloverItemQty(
+                                      o.id,
+                                      it.id,
+                                      Number(it.quantity) || 0,
+                                    );
+                                    const isEdited =
+                                      rolloverQtyOverrides[o.id]?.[it.id] !== undefined &&
+                                      rolloverQtyOverrides[o.id]?.[it.id] !==
+                                        (Number(it.quantity) || 0);
+                                    return (
+                                      <span
+                                        key={`${o.id}-${it.id || itemIdx}`}
+                                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] ${
+                                          curQty <= 0
+                                            ? "bg-rose-50/60 border-rose-200 text-rose-400 line-through"
+                                            : isEdited
+                                              ? "bg-amber-50 border-amber-300 text-slate-900"
+                                              : "bg-slate-50 border-slate-200 text-slate-700"
+                                        }`}
+                                      >
+                                        <span className="font-medium">{it.name}</span>
+                                        <span className="text-slate-400 font-bold">×</span>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          step="any"
+                                          value={curQty}
+                                          onFocus={(e) => e.currentTarget.select()}
+                                          onChange={(e) =>
+                                            handleChangeRolloverItemQty(
+                                              o.id,
+                                              it.id,
+                                              e.target.value,
+                                            )
+                                          }
+                                          title="Sửa nhanh số lượng trước khi clone (nhập 0 để bỏ món này)"
+                                          className="w-14 px-1.5 py-0.5 text-right text-xs font-black text-blue-700 bg-white border border-slate-300 rounded-md focus:border-blue-600 focus:outline-none"
+                                        />
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-extrabold text-slate-900 whitespace-nowrap">
+                                {totalQty.toLocaleString("vi-VN")}
                               </td>
                             </tr>
                           );
                         })}
                       </tbody>
+                      <tfoot className="bg-slate-900 text-white font-extrabold text-xs">
+                        <tr>
+                          <td colSpan={4} className="px-3 py-2.5 text-right uppercase">
+                            TỔNG CỘNG ({rolloverUnfulfilledPghs.length} PGH):
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-black text-amber-300 whitespace-nowrap">
+                            {rolloverUnfulfilledPghs
+                              .reduce(
+                                (sum, o) =>
+                                  sum +
+                                  (o.items || []).reduce(
+                                    (s, it) =>
+                                      s +
+                                      Math.max(
+                                        0,
+                                        getRolloverItemQty(
+                                          o.id,
+                                          it.id,
+                                          Number(it.quantity) || 0,
+                                        ),
+                                      ),
+                                    0,
+                                  ),
+                                0,
+                              )
+                              .toLocaleString("vi-VN")}
+                          </td>
+                        </tr>
+                      </tfoot>
                     </table>
                   </div>
                 </>
@@ -2229,6 +2336,8 @@ export const DeliverySlipListPage: React.FC = () => {
         isOpen={isDeliveryBoardOpen}
         onClose={() => setIsDeliveryBoardOpen(false)}
         orders={filteredOrders}
+        allOrders={orders}
+        onPxkCreated={() => setOrders(getUnifiedOrdersList())}
         dateLabel={
           dateRange.from && dateRange.to
             ? formatDisplayDate(dateRange.from) === formatDisplayDate(dateRange.to)
