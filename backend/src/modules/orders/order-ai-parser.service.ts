@@ -347,16 +347,13 @@ export class OrderAiParserService {
       }
     }
 
-    // Danh sách Lớp 1 (Khóa cứng danh mục)
+    // Danh sách Lớp 1 (Khóa cứng danh mục — rút gọn tối đa token đầu vào)
     const productCatalogText = products
-      .map((p) => `${p.id} | ${p.code} | ${p.name} (${p.unit})`)
+      .map((p) => `${p.id}|${p.name}`)
       .join('\n');
 
     const locationCatalogText = locations
-      .map(
-        (l) =>
-          `${l.id} | ${l.name} | KH: ${l.customer?.name ?? ''} | ĐC: ${l.address ?? ''}`,
-      )
+      .map((l) => `${l.id}|${l.name}`)
       .join('\n');
 
     // Danh sách Lớp 2 (Từ điển viết tắt tự học)
@@ -596,34 +593,50 @@ export class OrderAiParserService {
         });
       }
 
-      const requestBody = JSON.stringify({
-        system_instruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: userParts,
-          },
-        ],
-        generationConfig: {
+      const buildGeminiBody = (disableThinking: boolean) => {
+        const generationConfig: Record<string, unknown> = {
           temperature: 0.1,
           responseMimeType: 'application/json',
           maxOutputTokens: 4096,
-        },
-      });
+        };
+        if (disableThinking) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+        return JSON.stringify({
+          system_instruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: userParts,
+            },
+          ],
+          generationConfig,
+        });
+      };
 
+      let useNoThinking = true;
       const callGemini = (modelName: string) => {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(this.geminiApiKey)}`;
         return this.fetchJsonWithTimeout(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: requestBody,
+          body: buildGeminiBody(useNoThinking),
         });
       };
 
       let modelName = this.geminiModel;
       let { response, json } = await callGemini(modelName);
+
+      // Nếu model không hỗ trợ thinkingConfig → tự bỏ thinkingConfig và thử lại ngay
+      if (!response.ok) {
+        const errMsg: string = json?.error?.message || `HTTP ${response.status}`;
+        if (/thinking/i.test(errMsg) && useNoThinking) {
+          useNoThinking = false;
+          ({ response, json } = await callGemini(modelName));
+        }
+      }
 
       if (!response.ok) {
         const errMsg: string = json?.error?.message || `HTTP ${response.status}`;
@@ -668,9 +681,20 @@ export class OrderAiParserService {
       return { text: content, model: `gemini/${modelName}` };
     };
 
-    // Xác định thứ tự nhà cung cấp AI (có tự động fallback qua lại nếu 1 bên quá tải)
+    // Xác định thứ tự nhà cung cấp AI (tự động fallback qua lại nếu 1 bên lỗi/quá tải):
+    // - AI_PROVIDER=auto (mặc định tối ưu chi phí):
+    //   + Tin nhắn chữ / Excel → Groq miễn phí (0đ) trước, lỗi mới sang Gemini
+    //   + Ảnh chụp bảng đơn → Gemini trả phí (đọc ảnh chuẩn nhất), lỗi mới sang Groq Vision
+    // - AI_PROVIDER=gemini → luôn Gemini trước
+    // - AI_PROVIDER=groq → luôn Groq trước
     const providerOrder: Array<'groq' | 'gemini'> =
-      this.aiProvider === 'gemini' ? ['gemini', 'groq'] : ['groq', 'gemini'];
+      this.aiProvider === 'gemini'
+        ? ['gemini', 'groq']
+        : this.aiProvider === 'groq'
+          ? ['groq', 'gemini']
+          : cleanImg
+            ? ['gemini', 'groq']
+            : ['groq', 'gemini'];
     const availableProviders = providerOrder.filter((p) =>
       p === 'groq' ? Boolean(this.groqApiKey) : Boolean(this.geminiApiKey),
     );
