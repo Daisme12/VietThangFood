@@ -347,13 +347,16 @@ export class OrderAiParserService {
       }
     }
 
-    // Danh sách Lớp 1 (Khóa cứng danh mục — rút gọn tối đa token đầu vào)
+    // Danh sách Lớp 1 (Khóa cứng danh mục — giữ đủ mã, đơn vị, khách hàng & địa chỉ để AI khớp chính xác khi khách chỉ nhắn địa chỉ)
     const productCatalogText = products
-      .map((p) => `${p.id}|${p.name}`)
+      .map((p) => `${p.id} | ${p.code} | ${p.name} (${p.unit})`)
       .join('\n');
 
     const locationCatalogText = locations
-      .map((l) => `${l.id}|${l.name}`)
+      .map(
+        (l) =>
+          `${l.id} | ${l.name} | KH: ${l.customer?.name ?? ''} | ĐC: ${l.address ?? ''}`,
+      )
       .join('\n');
 
     // Danh sách Lớp 2 (Từ điển viết tắt tự học)
