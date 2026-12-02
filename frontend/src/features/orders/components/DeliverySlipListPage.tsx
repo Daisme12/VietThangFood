@@ -536,35 +536,24 @@ export const DeliverySlipListPage: React.FC = () => {
         }
       }
 
-      // 4. Lọc theo Khách hàng
+      // 4. Lọc theo Khách hàng (khớp chính xác để "Tập đoàn Aladdin" không dính "Tập đoàn Aladdin Chi nhánh Hồ Chí Minh")
       if (filterCustomer) {
         const foundCust = DEFAULT_CUSTOMERS.find(
           (c) => c.id === filterCustomer || c.name === filterCustomer,
         );
         const targetCustName = (foundCust?.name || filterCustomer).trim().toLowerCase();
-        if (!o.customerName.toLowerCase().includes(targetCustName)) {
+        if ((o.customerName || "").trim().toLowerCase() !== targetCustName) {
           return false;
         }
       }
 
-      // 5. Lọc theo Địa điểm
+      // 5. Lọc theo Địa điểm (khớp chính xác để "Tianlong 1" không dính "Tianlong 11")
       if (filterLocation) {
         const foundLoc = DEFAULT_LOCATIONS.find(
           (l) => l.id === filterLocation || l.name === filterLocation,
         );
-        if (foundLoc) {
-          const ordLocName = (o.locationName || "").trim().toLowerCase();
-          const targetLocName = foundLoc.name.trim().toLowerCase();
-          const matchName =
-            ordLocName === targetLocName || ordLocName.includes(targetLocName);
-          if (!matchName) {
-            return false;
-          }
-        } else if (
-          !(o.locationName || "")
-            .toLowerCase()
-            .includes(filterLocation.trim().toLowerCase())
-        ) {
+        const targetLocName = (foundLoc?.name || filterLocation).trim().toLowerCase();
+        if ((o.locationName || "").trim().toLowerCase() !== targetLocName) {
           return false;
         }
       }
