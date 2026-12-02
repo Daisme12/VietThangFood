@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { DeliverySlipListPage } from '../features/orders/components/DeliverySlipListPage';
 import { OrderAddPage } from '../features/orders/components/OrderAddPage';
-import { AiOrderImportPage } from '../features/orders/components/AiOrderImportModal';
+import { AiOrderImportPage, OcrExcelOrderImportPage } from '../features/orders/components/AiOrderImportModal';
 import { InventoryModuleView } from '../features/inventory/components/InventoryModuleView';
 import { PurchaseReceiptPage } from '../features/inventory/components/PurchaseReceiptPage';
 import { PurchaseReceiptAddPage } from '../features/inventory/components/PurchaseReceiptAddPage';
@@ -89,6 +89,7 @@ export const AppRouter: React.FC = () => {
           <Route path="create" element={<OrderAddPage />} />
           <Route path="edit/:id" element={<OrderAddPage />} />
           <Route path="ai-import" element={<AiOrderImportPage />} />
+          <Route path="ocr-import" element={<OcrExcelOrderImportPage />} />
         </Route>
         <Route path="order/add" element={<Navigate to="/orders/add" replace />} />
         <Route path="order/create" element={<Navigate to="/orders/add" replace />} />

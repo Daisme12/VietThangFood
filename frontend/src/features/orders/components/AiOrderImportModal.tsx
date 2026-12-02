@@ -33,6 +33,12 @@ import {
 } from '../../../lib/masterDataStore';
 import { syncOrdersFromBackend } from '../../../lib/kitchenProductionStore';
 import { commonMenuProps, commonSelectSx } from '../../../styles/commonUiTheme';
+import {
+  matchRawGroupsToOrders,
+  parseExcelToRawGroups,
+  parseTableImageWithOcr,
+  parseTextToRawGroups,
+} from '../utils/localOrderParser';
 
 interface ParsedAiItem {
   rawText: string;
@@ -393,9 +399,10 @@ const SearchableProductSelect: React.FC<SearchableProductSelectProps> = ({
 };
 
 // ============================================================================
-// TRANG CHÍNH: NHẬP ĐƠN HÀNG BẰNG AI (FULL MÀN HÌNH)
+// TRANG CHÍNH: NHẬP ĐƠN HÀNG (DÙNG CHUNG BẢNG PREVIEW CHO CẢ AI & EXCEL/OCR 0Đ)
 // ============================================================================
-export const AiOrderImportPage: React.FC = () => {
+const OrderImportPageView: React.FC<{ mode: 'ai' | 'ocr' }> = ({ mode }) => {
+  const isOcrMode = mode === 'ocr';
   const navigate = useNavigate();
   const productsMaster = useMasterList<MasterProduct>(MASTER_KEYS.products);
   const locationsMaster = useMasterList<MasterLocation>(MASTER_KEYS.locations);
@@ -437,6 +444,12 @@ export const AiOrderImportPage: React.FC = () => {
   const [imageBase64, setImageBase64] = useState<string>('');
   const [imageMimeType, setImageMimeType] = useState<string>('image/jpeg');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [excelFile, setExcelFile] = useState<File | null>(null);
+  const [excelSheets, setExcelSheets] = useState<string[]>([]);
+  const [selectedSheetIdx, setSelectedSheetIdx] = useState<number>(0);
+  const [ignoreAddressCol, setIgnoreAddressCol] = useState<boolean>(true);
+  const [ocrStatusText, setOcrStatusText] = useState<string>('');
+  const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [isParsing, setIsParsing] = useState<boolean>(false);
   const [lastAiModel, setLastAiModel] = useState<string>('');
 
@@ -557,6 +570,8 @@ export const AiOrderImportPage: React.FC = () => {
         setImageBase64(String(reader.result || ''));
         setImageMimeType(file.type || 'image/jpeg');
         setUploadedFileName(file.name);
+        setExcelFile(null);
+        setExcelSheets([]);
       };
       reader.readAsDataURL(file);
       return;
@@ -564,6 +579,26 @@ export const AiOrderImportPage: React.FC = () => {
 
     const lowerName = file.name.toLowerCase();
     if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') || lowerName.endsWith('.csv')) {
+      if (isOcrMode) {
+        try {
+          setExcelFile(file);
+          setImageBase64('');
+          setUploadedFileName(file.name);
+          setSelectedSheetIdx(0);
+          const preview = await parseExcelToRawGroups(file, {
+            ignoreAddressCol,
+            sheetIndex: 0,
+          });
+          setExcelSheets(preview.sheetNames);
+          showNotify(
+            'success',
+            `Đã nạp file "${file.name}" (${preview.sheetNames.length} sheet) — bấm "Đọc Excel / OCR" để xem trước!`,
+          );
+        } catch (err: any) {
+          showNotify('error', err?.message || 'Không thể đọc file Excel này.');
+        }
+        return;
+      }
       try {
         if (lowerName.endsWith('.csv')) {
           const txt = await file.text();
@@ -611,6 +646,97 @@ export const AiOrderImportPage: React.FC = () => {
       }
     } else {
       showNotify('warning', 'Chỉ hỗ trợ file Ảnh (.png, .jpg, .webp) hoặc Excel (.xlsx, .csv).');
+    }
+  };
+
+  const handleAnalyzeLocalOcrOrExcel = async (overrideSheetIdx?: number) => {
+    if (isParsing) return;
+    if (!excelFile && !imageBase64 && !rawText.trim()) {
+      showNotify(
+        'warning',
+        'Vui lòng dán text / tin nhắn, chọn File Excel (.xlsx/.csv) hoặc dán ảnh chụp bảng (Cmd+V) trước!',
+      );
+      return;
+    }
+
+    try {
+      setIsParsing(true);
+      setOcrProgress(5);
+      let rawGroups;
+      let label = '';
+
+      if (excelFile) {
+        const targetSheet = overrideSheetIdx ?? selectedSheetIdx;
+        setOcrStatusText('Đang đọc dữ liệu & ô gộp từ file Excel...');
+        setOcrProgress(40);
+        const res = await parseExcelToRawGroups(excelFile, {
+          ignoreAddressCol,
+          sheetIndex: targetSheet,
+        });
+        setExcelSheets(res.sheetNames);
+        setSelectedSheetIdx(res.activeSheetIndex);
+        rawGroups = res.groups;
+        label = `excel (${res.sheetNames[res.activeSheetIndex] || 'Sheet 1'})`;
+      } else if (imageBase64) {
+        rawGroups = await parseTableImageWithOcr(imageBase64, {
+          ignoreAddressCol,
+          onProgress: (msg, pct) => {
+            setOcrStatusText(msg);
+            setOcrProgress(pct);
+          },
+        });
+        label = 'ocr-tesseract';
+      } else {
+        setOcrStatusText('Đang tách dòng sản phẩm & địa điểm từ text...');
+        setOcrProgress(60);
+        rawGroups = parseTextToRawGroups(rawText, { ignoreAddressCol });
+        label = 'text-parser';
+      }
+
+      if (!rawGroups || rawGroups.length === 0) {
+        showNotify(
+          'warning',
+          'Không tách được dòng đơn hàng nào. Kiểm tra lại định dạng bảng (Cột Tên địa điểm | Tên SP | SL) hoặc thử sang trang Nhập đơn AI.',
+        );
+        return;
+      }
+
+      const matched = matchRawGroupsToOrders(
+        rawGroups,
+        {
+          products: productsMaster.list,
+          locations: locationsMaster.list,
+          customers: customersMaster.list,
+          regionPrices: regionPricesMaster.list,
+          shippers: shippersMaster.list,
+          aliases: {
+            products: aliases.products.map((a) => ({
+              phrase: a.phrase,
+              targetId: a.targetId,
+            })),
+            locations: aliases.locations.map((a) => ({
+              phrase: a.phrase,
+              targetId: a.targetId,
+            })),
+          },
+        },
+        orderDate,
+        defaultLocationId ? Number(defaultLocationId) : null,
+      );
+
+      setLastAiModel(label);
+      setParsedOrders(matched as ParsedAiOrderCard[]);
+      setStep('preview');
+      showNotify(
+        'success',
+        `Đã đọc & so khớp ${matched.length} phiếu giao hàng!`,
+      );
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không thể đọc file Excel / OCR ảnh này!');
+    } finally {
+      setIsParsing(false);
+      setOcrStatusText('');
+      setOcrProgress(0);
     }
   };
 
@@ -967,7 +1093,9 @@ export const AiOrderImportPage: React.FC = () => {
             QL PHIẾU HÀNG
           </span>
           <span>/</span>
-          <span className="font-bold text-slate-800">NHẬP ĐƠN AI</span>
+          <span className="font-bold text-slate-800">
+            {isOcrMode ? 'NHẬP EXCEL / ẢNH OCR' : 'NHẬP ĐƠN AI'}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1015,15 +1143,29 @@ export const AiOrderImportPage: React.FC = () => {
         {/* HEADER FULL WIDTH (MÀU ĐEN #0b1329 ĐỒNG BỘ CÁC TRANG) */}
         <header className="bg-[#0b1329] text-white px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-amber-300 shrink-0">
-              <ThunderboltOutlined className="text-lg" />
+            <div
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                isOcrMode
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                  : 'bg-indigo-500/20 border-indigo-400/40 text-amber-300'
+              }`}
+            >
+              {isOcrMode ? (
+                <FileExcelOutlined className="text-lg" />
+              ) : (
+                <ThunderboltOutlined className="text-lg" />
+              )}
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-black tracking-wide">
-                Nhập Phiếu Giao Hàng bằng AI
+                {isOcrMode
+                  ? 'Nhập Phiếu Giao Hàng từ Excel / Ảnh OCR'
+                  : 'Nhập Phiếu Giao Hàng bằng AI'}
               </h3>
               <p className="text-[11px] text-slate-300">
-                Dán tin nhắn Zalo, dán ảnh chụp (Cmd+V) hoặc tải Excel — tự áp giá khu vực &amp; tự học từ viết tắt
+                {isOcrMode
+                  ? 'Đọc file Excel (gộp ô, nhiều sheet) hoặc OCR ảnh bảng kẻ khung — bỏ qua cột địa chỉ, khớp danh mục MySQL'
+                  : 'Dán tin nhắn Zalo, dán ảnh chụp (Cmd+V) hoặc tải Excel — tự áp giá khu vực & tự học từ viết tắt'}
                 {lastAiModel ? (
                   <span className="ml-2 px-1.5 py-0.5 rounded bg-white/10 text-emerald-300 font-mono text-[10px]">
                     {lastAiModel}
@@ -1044,7 +1186,7 @@ export const AiOrderImportPage: React.FC = () => {
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                Tách đơn AI
+                {isOcrMode ? 'Đọc Excel / OCR' : 'Tách đơn AI'}
               </button>
               <button
                 type="button"
@@ -1227,11 +1369,168 @@ export const AiOrderImportPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* HÀNG 2: Ô DÁN ĐA NĂNG (TEXT + CMD+V ẢNH + UPLOAD EXCEL/ẢNH) */}
-              <div
-                onPaste={handlePaste}
-                className="rounded-2xl border-2 border-dashed border-indigo-200 bg-white p-5 space-y-3 focus-within:border-indigo-500 transition shadow-2xs"
-              >
+              {/* HÀNG 2: Ô DÁN ĐA NĂNG (TEXT/ẢNH/EXCEL CHO AI HOẶC DROPZONE EXCEL/OCR 0Đ) */}
+              {isOcrMode ? (
+                <div
+                  onPaste={handlePaste}
+                  tabIndex={0}
+                  className="rounded-2xl border-2 border-dashed border-emerald-300 bg-white p-6 space-y-4 focus:border-emerald-500 focus:outline-none transition shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-extrabold text-slate-900">
+                        Dán Text (Zalo / copy từ Excel), tải File Excel (.xlsx, .csv) hoặc bấm{' '}
+                        <kbd className="px-1.5 py-0.5 rounded bg-slate-200 font-mono text-xs">
+                          Cmd+V
+                        </kbd>{' '}
+                        dán ảnh chụp bảng kẻ khung
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        Định dạng chuẩn: <strong>Tên kho / Địa điểm</strong> |{' '}
+                        <span className="line-through">Địa chỉ (bỏ qua)</span> |{' '}
+                        <strong>Tên sản phẩm</strong> | <strong>Số lượng</strong>.
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={ignoreAddressCol}
+                          onChange={(e) => setIgnoreAddressCol(e.target.checked)}
+                          className="h-4 w-4 rounded accent-emerald-600 cursor-pointer"
+                        />
+                        <span>Bỏ qua cột Địa chỉ (cột 2)</span>
+                      </label>
+
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*,.xlsx,.xls,.csv"
+                        onChange={(e) => void handleFileUpload(e)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <FileExcelOutlined />
+                        <PictureOutlined />
+                        <span>Chọn File Excel / Ảnh bảng</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <textarea
+                    value={rawText}
+                    onChange={(e) => setRawText(e.target.value)}
+                    rows={8}
+                    placeholder={
+                      'Dán trực tiếp tin nhắn đặt hàng Zalo, copy-paste bảng từ Excel/Google Sheets, hoặc bấm Cmd+V dán ảnh chụp bảng...\n\nVí dụ tin nhắn:\nLONGWANG 18\nTrà dâu tằm 25\nTrà chanh leo 25\n\nHoặc copy thẳng 4 cột từ Excel (Tên kho | Địa chỉ | Tên SP | SL)'
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-emerald-500 focus:outline-none resize-y leading-relaxed"
+                  />
+
+                  {excelFile && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FileExcelOutlined className="text-2xl text-emerald-600 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-emerald-950 truncate">
+                              {uploadedFileName}
+                            </div>
+                            <div className="text-[11px] text-emerald-700">
+                              Sẵn sàng đọc trực tiếp ô gộp Excel.
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExcelFile(null);
+                            setExcelSheets([]);
+                            setUploadedFileName('');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-600 text-xs font-bold hover:bg-rose-50 cursor-pointer"
+                        >
+                          Xóa file
+                        </button>
+                      </div>
+
+                      {excelSheets.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-200/70">
+                          <span className="text-[11px] font-bold text-emerald-900 uppercase">
+                            Chọn Sheet:
+                          </span>
+                          {excelSheets.map((sName, sIdx) => (
+                            <button
+                              key={sName}
+                              type="button"
+                              onClick={() => setSelectedSheetIdx(sIdx)}
+                              className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer border transition ${
+                                selectedSheetIdx === sIdx
+                                  ? 'bg-emerald-700 text-white border-emerald-700'
+                                  : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                              }`}
+                            >
+                              {sName}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {imageBase64 && (
+                    <div className="flex items-center gap-4 rounded-xl border border-blue-200 bg-blue-50/50 p-3.5">
+                      <img
+                        src={imageBase64}
+                        alt="Preview"
+                        className="h-28 w-44 object-contain rounded-lg border border-slate-200 bg-white"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-extrabold text-blue-950 truncate">
+                          {uploadedFileName || 'Ảnh chụp bảng đã sẵn sàng'}
+                        </div>
+                        <div className="text-[11px] text-blue-700 mt-0.5">
+                          Hệ thống sẽ tự dò đường kẻ khung, tách ô gộp Cột 1 (Địa điểm) + Cột Tên SP + Cột SL và chạy OCR tiếng Việt.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageBase64('');
+                          setUploadedFileName('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-600 text-xs font-bold hover:bg-rose-50 cursor-pointer"
+                      >
+                        Xóa ảnh
+                      </button>
+                    </div>
+                  )}
+
+                  {isParsing && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-emerald-900">
+                        <span>{ocrStatusText || 'Đang xử lý OCR...'}</span>
+                        <span>{ocrProgress}%</span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-emerald-200 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 transition-all duration-200"
+                          style={{ width: `${Math.min(100, Math.max(5, ocrProgress))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div
+                  onPaste={handlePaste}
+                  className="rounded-2xl border-2 border-dashed border-indigo-200 bg-white p-5 space-y-3 focus-within:border-indigo-500 transition shadow-2xs"
+                >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-slate-800">
                     Dán tin nhắn Zalo, bấm{' '}
@@ -1295,7 +1594,8 @@ export const AiOrderImportPage: React.FC = () => {
                     </button>
                   </div>
                 )}
-              </div>
+                </div>
+              )}
             </div>
           ) : (
             /* BƯỚC 2: BẢNG PREVIEW FULL MÀN HÌNH GIỐNG MẪU */
@@ -1762,15 +2062,31 @@ export const AiOrderImportPage: React.FC = () => {
             ) : (
               <>
                 <div />
-                <button
-                  type="button"
-                  disabled={isParsing || (!rawText.trim() && !imageBase64)}
-                  onClick={() => void handleAnalyzeWithAi()}
-                  className="px-6 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5 cursor-pointer shadow-sm"
-                >
-                  <ThunderboltOutlined />
-                  <span>{isParsing ? 'AI đang phân tích...' : 'Phân tích đơn bằng AI'}</span>
-                </button>
+                {isOcrMode ? (
+                  <button
+                    type="button"
+                    disabled={isParsing || (!excelFile && !imageBase64 && !rawText.trim())}
+                    onClick={() => void handleAnalyzeLocalOcrOrExcel()}
+                    className="px-6 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  >
+                    <FileExcelOutlined />
+                    <span>
+                      {isParsing
+                        ? ocrStatusText || 'Đang đọc OCR / Excel...'
+                        : 'Đọc Text / Excel / OCR & So khớp'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isParsing || (!rawText.trim() && !imageBase64)}
+                    onClick={() => void handleAnalyzeWithAi()}
+                    className="px-6 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  >
+                    <ThunderboltOutlined />
+                    <span>{isParsing ? 'AI đang phân tích...' : 'Phân tích đơn bằng AI'}</span>
+                  </button>
+                )}
               </>
             )}
           </footer>
@@ -1779,3 +2095,7 @@ export const AiOrderImportPage: React.FC = () => {
     </div>
   );
 };
+
+export const AiOrderImportPage: React.FC = () => <OrderImportPageView mode="ai" />;
+
+export const OcrExcelOrderImportPage: React.FC = () => <OrderImportPageView mode="ocr" />;

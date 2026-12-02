@@ -20,6 +20,7 @@ import {
   ShoppingOutlined,
   PlusCircleOutlined,
   ThunderboltOutlined,
+  FileExcelOutlined,
   InboxOutlined,
   AuditOutlined,
   BarChartOutlined,
@@ -94,6 +95,7 @@ const MENU_DATA: MainMenuItem[] = [
       { label: 'TỔNG BẾP SẢN XUẤT', to: '/kitchen/production', icon: <FireOutlined /> },
       { label: 'TẠO PHIẾU GIAO HÀNG', to: '/orders/add', icon: <PlusCircleOutlined /> },
       { label: 'NHẬP ĐƠN AI', to: '/orders/ai-import', icon: <ThunderboltOutlined /> },
+      { label: 'NHẬP EXCEL / OCR', to: '/orders/ocr-import', icon: <FileExcelOutlined /> },
     ],
   },
   {
