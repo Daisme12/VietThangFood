@@ -124,7 +124,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async registerBotCommands(): Promise<void> {
     const commands = [
-      { command: 'datdon', description: 'Đặt đơn AI từ tin nhắn hoặc ảnh chụp (VD: /datdon ...)' },
+      { command: 'order', description: 'Đặt đơn AI từ tin nhắn hoặc ảnh chụp (VD: /order ...)' },
       { command: 'viettat', description: 'Xem / dạy từ viết tắt cho AI (VD: /viettat ngô = Sữa Ngô)' },
       { command: 'donhang', description: 'Tổng đơn hàng & danh sách địa điểm giao' },
       { command: 'doanhthu', description: 'Tổng doanh thu hôm nay & lũy kế tháng' },
@@ -1077,7 +1077,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `🤖 <b>HƯỚNG DẪN CÚ PHÁP TRA CỨU VIETTHANGFOOD ERP</b>`,
       '',
       `<b>📌 Danh sách lệnh nhanh:</b>`,
-      `• <code>/datdon [tin nhắn hoặc gửi ảnh]</code> — AI tự tách đơn &amp; bấm Duyệt tạo PGH`,
+      `• <code>/order [tin nhắn hoặc gửi ảnh]</code> — AI tự tách đơn &amp; bấm Duyệt tạo PGH`,
       `• <code>/viettat [từ] = [tên món/điểm]</code> — Dạy từ viết tắt cho AI nhớ vĩnh viễn`,
       `• <code>/donhang</code> — Tổng đơn hàng &amp; danh sách địa điểm giao`,
       `• <code>/doanhthu</code> — Tổng doanh thu ngày &amp; lũy kế tháng`,
@@ -1445,9 +1445,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    // Lệnh tạo đơn AI từ tin nhắn hoặc ảnh chụp: /datdon ... (hỗ trợ cả /datdon@BotName từ menu / trong nhóm)
-    if (/^\/datdon(?:@\w+)?(?:\s|$)/i.test(text)) {
-      const bodyText = text.replace(/^\/datdon(?:@\w+)?\s*/i, '').trim();
+    // Lệnh tạo đơn AI từ tin nhắn hoặc ảnh chụp: /order ... (hỗ trợ cả /order@BotName từ menu / trong nhóm)
+    if (/^\/(?:order|datdon)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const bodyText = text.replace(/^\/(?:order|datdon)(?:@\w+)?\s*/i, '').trim();
       await this.handleAiOrderFromTelegram(chatId, bodyText, photoFileId);
       return;
     }
