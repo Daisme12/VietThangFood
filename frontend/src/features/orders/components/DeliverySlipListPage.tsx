@@ -264,6 +264,8 @@ export const DeliverySlipListPage: React.FC = () => {
   const [isDeliveryBoardOpen, setIsDeliveryBoardOpen] = useState(false);
   const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isRolloverModalOpen, setIsRolloverModalOpen] = useState(false);
+  const [isRollingOver, setIsRollingOver] = useState(false);
   const [kitchenModalOrders, setKitchenModalOrders] = useState<
     ApprovedOrderRecord[] | null
   >(null);
@@ -662,6 +664,59 @@ export const DeliverySlipListPage: React.FC = () => {
     [filteredOrders, startIndex, pageSize],
   );
 
+  // Danh sách PGH của NGÀY HÔM NAY chưa có PXK nào (dùng cho nút "Chuyển → Mai")
+  const todayUnfulfilledPghs = useMemo(() => {
+    const todayStr = getTodayDateStr();
+    const pxkCodes = new Set<string>();
+    const pxkParentCodes = new Set<string>();
+    orders.forEach((o) => {
+      const isPXK = o.kind === "pxk" || o.code.startsWith("PXK");
+      if (isPXK) {
+        pxkCodes.add(o.code);
+        if (o.parentCode) pxkParentCodes.add(o.parentCode);
+      }
+    });
+    return orders.filter((o) => {
+      const isPXK = o.kind === "pxk" || o.code.startsWith("PXK");
+      if (isPXK) return false;
+      if (o.dateStr !== todayStr) return false;
+      return !pxkCodes.has(o.code) && !pxkParentCodes.has(o.code);
+    });
+  }, [orders]);
+
+  const handleConfirmRolloverToTomorrow = async () => {
+    if (isRollingOver) return;
+    try {
+      setIsRollingOver(true);
+      const res = await httpRequest<{
+        sourceDate: string;
+        targetDate: string;
+        movedCount: number;
+      }>("/orders/rollover-unfulfilled", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      await syncOrdersFromBackend();
+      setOrders(getUnifiedOrdersList());
+      setIsRolloverModalOpen(false);
+      if (res.movedCount > 0) {
+        showNotify(
+          "success",
+          `Đã copy ${res.movedCount} PGH sang ngày mai và ẩn ${res.movedCount} phiếu gốc của hôm nay!`,
+        );
+      } else {
+        showNotify("info", "Không còn PGH nào của hôm nay chưa có PXK.");
+      }
+    } catch (err: any) {
+      showNotify(
+        "error",
+        err?.message || "Không thể chuyển PGH chưa có PXK sang ngày mai!",
+      );
+    } finally {
+      setIsRollingOver(false);
+    }
+  };
+
   // Thống kê tổng hợp số liệu tự động cập nhật theo các phiếu đang lọc/hiển thị
   const totalOrdersCount = filteredOrders.length;
   const pghCount = filteredOrders.filter(
@@ -1026,6 +1081,22 @@ export const DeliverySlipListPage: React.FC = () => {
           >
             <PrinterOutlined />
             <span>In all đơn</span>
+          </button>
+
+          {/* NÚT CHUYỂN PGH HÔM NAY CHƯA CÓ PXK SANG NGÀY MAI */}
+          <button
+            type="button"
+            onClick={() => setIsRolloverModalOpen(true)}
+            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-amber-400 uppercase tracking-wide whitespace-nowrap"
+            title="Copy toàn bộ PGH hôm nay chưa tạo PXK sang ngày mai và tự động ẩn phiếu hôm nay"
+          >
+            <CopyOutlined />
+            <span>
+              Chuyển → Mai
+              {todayUnfulfilledPghs.length > 0
+                ? ` (${todayUnfulfilledPghs.length})`
+                : ""}
+            </span>
           </button>
 
           {/* Nút toggle HÔM NAY / NGÀY MAI TRÊN NỀN TỐI */}
@@ -1970,6 +2041,122 @@ export const DeliverySlipListPage: React.FC = () => {
         batchOrders={viewingBatchSlipData || undefined}
         autoPrint={autoPrintSlip}
       />
+
+      {/* POPUP XÁC NHẬN CHUYỂN PGH HÔM NAY CHƯA CÓ PXK SANG NGÀY MAI */}
+      {isRolloverModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-4"
+          onClick={() => !isRollingOver && setIsRolloverModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[85vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0b1329] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="text-sm sm:text-base font-black tracking-wide uppercase">
+                  Chuyển PGH hôm nay chưa có PXK sang ngày mai
+                </h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Ngày hôm nay ({getTodayDateStr()}) → Ngày mai ({getTomorrowDateStr()})
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isRollingOver}
+                onClick={() => setIsRolloverModalOpen(false)}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-3 flex-1">
+              {todayUnfulfilledPghs.length === 0 ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center space-y-1.5">
+                  <div className="text-sm font-extrabold text-emerald-800">
+                    ✅ Tất cả PGH của hôm nay ({getTodayDateStr()}) đã tạo đủ PXK!
+                  </div>
+                  <div className="text-xs text-emerald-700">
+                    Không còn phiếu giao hàng nào cần chuyển sang ngày mai.
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+                    Tìm thấy <strong>{todayUnfulfilledPghs.length} PGH</strong> của hôm nay chưa tạo PXK. Khi bấm xác nhận, hệ thống sẽ{" "}
+                    <strong>copy toàn bộ sang ngày mai ({getTomorrowDateStr()})</strong> (giữ nguyên ghi chú cũ) và{" "}
+                    <strong>tự động ẩn {todayUnfulfilledPghs.length} phiếu gốc của hôm nay</strong>.
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <table className="min-w-full border-collapse text-xs">
+                      <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2 text-center w-10">STT</th>
+                          <th className="px-3 py-2 text-left">Mã PGH</th>
+                          <th className="px-3 py-2 text-left">Địa điểm giao hàng</th>
+                          <th className="px-3 py-2 text-right">Tổng SL</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {todayUnfulfilledPghs.map((o, idx) => {
+                          const totalQty = (o.items || []).reduce(
+                            (s, it) => s + Math.max(0, Number(it.quantity) || 0),
+                            0,
+                          );
+                          return (
+                            <tr key={o.id} className="hover:bg-slate-50">
+                              <td className="px-3 py-2 text-center text-slate-500 font-semibold">
+                                {idx + 1}
+                              </td>
+                              <td className="px-3 py-2 font-mono font-bold text-slate-900">
+                                {o.code}
+                              </td>
+                              <td className="px-3 py-2 font-semibold text-slate-800">
+                                <div>{o.locationName}</div>
+                                <div className="text-[11px] text-slate-400 font-normal">
+                                  {o.customerName}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2 text-right font-extrabold text-slate-900 whitespace-nowrap">
+                                {totalQty.toLocaleString("vi-VN")} chai
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex items-center justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                disabled={isRollingOver}
+                onClick={() => setIsRolloverModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                Đóng
+              </button>
+              {todayUnfulfilledPghs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={isRollingOver}
+                  onClick={() => void handleConfirmRolloverToTomorrow()}
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 text-xs font-extrabold cursor-pointer shadow-xs"
+                >
+                  {isRollingOver
+                    ? "Đang chuyển phiếu..."
+                    : `Xác nhận chuyển (${todayUnfulfilledPghs.length} PGH)`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* POPUP BẢNG GIAO HÀNG THEO ĐỊA ĐIỂM (PGH THEO BỘ LỌC) */}
       <DeliveryBoardModal

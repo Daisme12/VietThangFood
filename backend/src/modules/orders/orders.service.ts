@@ -1398,4 +1398,248 @@ export class OrdersService {
     const nextSeq = String(maxSeq + 1).padStart(4, '0');
     return `${basePrefix}${nextSeq}`;
   }
+
+  private getVnTodayIso(): string {
+    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const yyyy = vnNow.getUTCFullYear();
+    const mm = String(vnNow.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(vnNow.getUTCDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  private addDaysIso(isoDate: string, days: number): string {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + days));
+    const yyyy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  /**
+   * Lấy danh sách PGH của 1 ngày (mặc định: hôm nay giờ VN) đang hiển thị và CHƯA có PXK nào.
+   */
+  async getUnfulfilledPghForDate(sourceDateIso?: string) {
+    const targetIso =
+      sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
+        ? sourceDateIso.trim()
+        : this.getVnTodayIso();
+    const dayStart = new Date(`${targetIso}T00:00:00.000Z`);
+    const dayEnd = new Date(`${targetIso}T23:59:59.999Z`);
+
+    const pghs = await this.prisma.order.findMany({
+      where: {
+        kind: 'pgh',
+        isHidden: false,
+        status: { not: OrderStatus.cancelled },
+        orderDate: { gte: dayStart, lte: dayEnd },
+      },
+      include: {
+        customer: { select: { id: true, name: true } },
+        location: { select: { id: true, name: true } },
+        items: true,
+      },
+      orderBy: [{ id: 'asc' }],
+    });
+
+    if (pghs.length === 0) {
+      return { sourceDate: targetIso, items: [] };
+    }
+
+    const pghIds = pghs.map((p) => p.id);
+    const pghCodes = pghs.map((p) => p.code);
+
+    const existingPxks = await this.prisma.order.findMany({
+      where: {
+        kind: 'pxk',
+        isHidden: false,
+        status: { not: OrderStatus.cancelled },
+        OR: [
+          { parentOrderId: { in: pghIds } },
+          { code: { in: pghCodes } },
+        ],
+      },
+      select: { parentOrderId: true, code: true },
+    });
+
+    const fulfilledParentIds = new Set(
+      existingPxks
+        .map((x) => x.parentOrderId?.toString())
+        .filter(Boolean) as string[],
+    );
+    const fulfilledCodes = new Set(existingPxks.map((x) => x.code));
+
+    const unfulfilled = pghs.filter(
+      (p) => !fulfilledParentIds.has(p.id.toString()) && !fulfilledCodes.has(p.code),
+    );
+
+    return {
+      sourceDate: targetIso,
+      items: unfulfilled.map((p) => ({
+        id: p.id.toString(),
+        code: p.code,
+        customerName: p.customer?.name ?? '',
+        locationName: p.location?.name ?? '',
+        totalQty: p.items.reduce(
+          (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
+          0,
+        ),
+        totalAmount: Number(p.totalAmount ?? 0),
+        note: p.note ?? null,
+      })),
+    };
+  }
+
+  /**
+   * Copy toàn bộ PGH chưa có PXK của 1 ngày (mặc định: hôm nay giờ VN) sang ngày hôm sau,
+   * giữ nguyên toàn bộ ghi chú cũ (note), và tự động ẩn các PGH gốc của ngày hôm nay.
+   */
+  async rolloverUnfulfilledPghToNextDay(
+    userId: number,
+    sourceDateIso?: string,
+  ) {
+    const sourceIso =
+      sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
+        ? sourceDateIso.trim()
+        : this.getVnTodayIso();
+    const targetIso = this.addDaysIso(sourceIso, 1);
+    const dayStart = new Date(`${sourceIso}T00:00:00.000Z`);
+    const dayEnd = new Date(`${sourceIso}T23:59:59.999Z`);
+    const targetDateObj = new Date(`${targetIso}T00:00:00.000Z`);
+
+    return this.prisma.$transaction(async (tx) => {
+      const pghs = await tx.order.findMany({
+        where: {
+          kind: 'pgh',
+          isHidden: false,
+          status: { not: OrderStatus.cancelled },
+          orderDate: { gte: dayStart, lte: dayEnd },
+        },
+        include: {
+          location: { select: { name: true } },
+          items: true,
+        },
+        orderBy: [{ id: 'asc' }],
+      });
+
+      if (pghs.length === 0) {
+        return {
+          sourceDate: sourceIso,
+          targetDate: targetIso,
+          movedCount: 0,
+          movedOrders: [] as Array<{
+            oldCode: string;
+            newCode: string;
+            locationName: string;
+            totalQty: number;
+          }>,
+        };
+      }
+
+      const pghIds = pghs.map((p) => p.id);
+      const pghCodes = pghs.map((p) => p.code);
+
+      const existingPxks = await tx.order.findMany({
+        where: {
+          kind: 'pxk',
+          isHidden: false,
+          status: { not: OrderStatus.cancelled },
+          OR: [
+            { parentOrderId: { in: pghIds } },
+            { code: { in: pghCodes } },
+          ],
+        },
+        select: { parentOrderId: true, code: true },
+      });
+
+      const fulfilledParentIds = new Set(
+        existingPxks
+          .map((x) => x.parentOrderId?.toString())
+          .filter(Boolean) as string[],
+      );
+      const fulfilledCodes = new Set(existingPxks.map((x) => x.code));
+
+      const unfulfilled = pghs.filter(
+        (p) =>
+          !fulfilledParentIds.has(p.id.toString()) &&
+          !fulfilledCodes.has(p.code),
+      );
+
+      if (unfulfilled.length === 0) {
+        return {
+          sourceDate: sourceIso,
+          targetDate: targetIso,
+          movedCount: 0,
+          movedOrders: [] as Array<{
+            oldCode: string;
+            newCode: string;
+            locationName: string;
+            totalQty: number;
+          }>,
+        };
+      }
+
+      const movedOrders: Array<{
+        oldCode: string;
+        newCode: string;
+        locationName: string;
+        totalQty: number;
+      }> = [];
+
+      for (const pgh of unfulfilled) {
+        const nextCode = await this.generateNextOrderCode(tx, targetIso);
+        await tx.order.create({
+          data: {
+            code: nextCode,
+            kind: 'pgh',
+            orderType: pgh.orderType,
+            customerId: pgh.customerId,
+            locationId: pgh.locationId,
+            shipperId: pgh.shipperId,
+            shipperName: pgh.shipperName,
+            orderDate: targetDateObj,
+            deliveryAt: targetDateObj,
+            status: OrderStatus.pending,
+            note: pgh.note ?? null,
+            totalBeforeVat: pgh.totalBeforeVat,
+            totalVat: pgh.totalVat,
+            totalAmount: pgh.totalAmount,
+            createdBy: userId,
+            items: {
+              create: pgh.items.map((it) => ({
+                productId: it.productId,
+                qtyOrdered: it.qtyOrdered,
+                qtyReturned: ZERO_DEC,
+                unitPrice: it.unitPrice,
+                vatRate: it.vatRate,
+                note: it.note ?? null,
+              })),
+            },
+          },
+        });
+
+        await tx.order.update({
+          where: { id: pgh.id },
+          data: { isHidden: true },
+        });
+
+        movedOrders.push({
+          oldCode: pgh.code,
+          newCode: nextCode,
+          locationName: pgh.location?.name ?? '',
+          totalQty: pgh.items.reduce(
+            (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
+            0,
+          ),
+        });
+      }
+
+      return {
+        sourceDate: sourceIso,
+        targetDate: targetIso,
+        movedCount: movedOrders.length,
+        movedOrders,
+      };
+    });
+  }
 }

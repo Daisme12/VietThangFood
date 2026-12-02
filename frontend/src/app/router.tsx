@@ -1,42 +1,121 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
-import { DeliverySlipListPage } from '../features/orders/components/DeliverySlipListPage';
-import { OrderAddPage } from '../features/orders/components/OrderAddPage';
-import { AiOrderImportPage, OcrExcelOrderImportPage } from '../features/orders/components/AiOrderImportModal';
-import { InventoryModuleView } from '../features/inventory/components/InventoryModuleView';
-import { PurchaseReceiptPage } from '../features/inventory/components/PurchaseReceiptPage';
-import { PurchaseReceiptAddPage } from '../features/inventory/components/PurchaseReceiptAddPage';
-import { ProductionReceiptPage } from '../features/inventory/components/ProductionReceiptPage';
-import { DailyStocktakePage } from '../features/inventory/components/DailyStocktakePage';
-import { InventoryReportPage } from '../features/inventory/components/InventoryReportPage';
-import { InventoryOverview } from '../features/inventory/components/InventoryOverview';
-import { ReportsModuleView } from '../features/reports/components/ReportsModuleView';
-import { RevenueReportPage } from '../features/reports/components/RevenueReportPage';
-import { CustomerDebtReportPage } from '../features/reports/components/CustomerDebtReportPage';
-import { MonthlyFinancialReportPage } from '../features/reports/components/MonthlyFinancialReportPage';
-import { CompanyConfigPage } from '../features/settings/components/CompanyConfigPage';
-import { VatConfigPage } from '../features/settings/components/VatConfigPage';
-import { KitchenProductionPage } from '../features/kitchen/KitchenProductionPage';
-import { KitchenBatchConversionPage } from '../features/kitchen/KitchenBatchConversionPage';
-import { CatalogModuleView } from '../features/catalog/CatalogModuleView';
-import { ProductListPage } from '../features/catalog/ProductListPage';
-import { CategoryListPage } from '../features/catalog/CategoryListPage';
-import { SupplierListPage } from '../features/catalog/SupplierListPage';
-import {
-  CustomersModuleView,
-  MaterialsModuleView,
-  ProductionModuleView,
-} from '../features/catalog/moduleViews';
-import { CustomerListPage, LocationListPage } from '../features/catalog/CustomerPages';
-import { RegionListPage } from '../features/catalog/RegionListPage';
-import { RegionPriceListPage } from '../features/catalog/RegionPriceListPage';
-import { ShipperListPage } from '../features/catalog/ShipperListPage';
-import { MaterialListPage, BomListPage } from '../features/catalog/MaterialBomPages';
-import { UserListPage } from '../features/catalog/UserListPage';
-import { ProductionRecordPage } from '../features/catalog/ProductionRecordPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { useAuthStore } from '../stores/useAuthStore';
+
+// Lazy-load toàn bộ các trang chức năng để giảm ~70% dung lượng tải ban đầu
+const DeliverySlipListPage = lazy(() =>
+  import('../features/orders/components/DeliverySlipListPage').then((m) => ({ default: m.DeliverySlipListPage })),
+);
+const OrderAddPage = lazy(() =>
+  import('../features/orders/components/OrderAddPage').then((m) => ({ default: m.OrderAddPage })),
+);
+const AiOrderImportPage = lazy(() =>
+  import('../features/orders/components/AiOrderImportModal').then((m) => ({ default: m.AiOrderImportPage })),
+);
+const OcrExcelOrderImportPage = lazy(() =>
+  import('../features/orders/components/AiOrderImportModal').then((m) => ({ default: m.OcrExcelOrderImportPage })),
+);
+const InventoryModuleView = lazy(() =>
+  import('../features/inventory/components/InventoryModuleView').then((m) => ({ default: m.InventoryModuleView })),
+);
+const PurchaseReceiptPage = lazy(() =>
+  import('../features/inventory/components/PurchaseReceiptPage').then((m) => ({ default: m.PurchaseReceiptPage })),
+);
+const PurchaseReceiptAddPage = lazy(() =>
+  import('../features/inventory/components/PurchaseReceiptAddPage').then((m) => ({ default: m.PurchaseReceiptAddPage })),
+);
+const ProductionReceiptPage = lazy(() =>
+  import('../features/inventory/components/ProductionReceiptPage').then((m) => ({ default: m.ProductionReceiptPage })),
+);
+const DailyStocktakePage = lazy(() =>
+  import('../features/inventory/components/DailyStocktakePage').then((m) => ({ default: m.DailyStocktakePage })),
+);
+const InventoryReportPage = lazy(() =>
+  import('../features/inventory/components/InventoryReportPage').then((m) => ({ default: m.InventoryReportPage })),
+);
+const InventoryOverview = lazy(() =>
+  import('../features/inventory/components/InventoryOverview').then((m) => ({ default: m.InventoryOverview })),
+);
+const ReportsModuleView = lazy(() =>
+  import('../features/reports/components/ReportsModuleView').then((m) => ({ default: m.ReportsModuleView })),
+);
+const RevenueReportPage = lazy(() =>
+  import('../features/reports/components/RevenueReportPage').then((m) => ({ default: m.RevenueReportPage })),
+);
+const CustomerDebtReportPage = lazy(() =>
+  import('../features/reports/components/CustomerDebtReportPage').then((m) => ({ default: m.CustomerDebtReportPage })),
+);
+const MonthlyFinancialReportPage = lazy(() =>
+  import('../features/reports/components/MonthlyFinancialReportPage').then((m) => ({ default: m.MonthlyFinancialReportPage })),
+);
+const CompanyConfigPage = lazy(() =>
+  import('../features/settings/components/CompanyConfigPage').then((m) => ({ default: m.CompanyConfigPage })),
+);
+const VatConfigPage = lazy(() =>
+  import('../features/settings/components/VatConfigPage').then((m) => ({ default: m.VatConfigPage })),
+);
+const KitchenProductionPage = lazy(() =>
+  import('../features/kitchen/KitchenProductionPage').then((m) => ({ default: m.KitchenProductionPage })),
+);
+const KitchenBatchConversionPage = lazy(() =>
+  import('../features/kitchen/KitchenBatchConversionPage').then((m) => ({ default: m.KitchenBatchConversionPage })),
+);
+const CatalogModuleView = lazy(() =>
+  import('../features/catalog/CatalogModuleView').then((m) => ({ default: m.CatalogModuleView })),
+);
+const ProductListPage = lazy(() =>
+  import('../features/catalog/ProductListPage').then((m) => ({ default: m.ProductListPage })),
+);
+const CategoryListPage = lazy(() =>
+  import('../features/catalog/CategoryListPage').then((m) => ({ default: m.CategoryListPage })),
+);
+const SupplierListPage = lazy(() =>
+  import('../features/catalog/SupplierListPage').then((m) => ({ default: m.SupplierListPage })),
+);
+const CustomersModuleView = lazy(() =>
+  import('../features/catalog/moduleViews').then((m) => ({ default: m.CustomersModuleView })),
+);
+const MaterialsModuleView = lazy(() =>
+  import('../features/catalog/moduleViews').then((m) => ({ default: m.MaterialsModuleView })),
+);
+const ProductionModuleView = lazy(() =>
+  import('../features/catalog/moduleViews').then((m) => ({ default: m.ProductionModuleView })),
+);
+const CustomerListPage = lazy(() =>
+  import('../features/catalog/CustomerPages').then((m) => ({ default: m.CustomerListPage })),
+);
+const LocationListPage = lazy(() =>
+  import('../features/catalog/CustomerPages').then((m) => ({ default: m.LocationListPage })),
+);
+const RegionListPage = lazy(() =>
+  import('../features/catalog/RegionListPage').then((m) => ({ default: m.RegionListPage })),
+);
+const RegionPriceListPage = lazy(() =>
+  import('../features/catalog/RegionPriceListPage').then((m) => ({ default: m.RegionPriceListPage })),
+);
+const ShipperListPage = lazy(() =>
+  import('../features/catalog/ShipperListPage').then((m) => ({ default: m.ShipperListPage })),
+);
+const MaterialListPage = lazy(() =>
+  import('../features/catalog/MaterialBomPages').then((m) => ({ default: m.MaterialListPage })),
+);
+const BomListPage = lazy(() =>
+  import('../features/catalog/MaterialBomPages').then((m) => ({ default: m.BomListPage })),
+);
+const UserListPage = lazy(() =>
+  import('../features/catalog/UserListPage').then((m) => ({ default: m.UserListPage })),
+);
+const ProductionRecordPage = lazy(() =>
+  import('../features/catalog/ProductionRecordPage').then((m) => ({ default: m.ProductionRecordPage })),
+);
+
+const PageLoader: React.FC = () => (
+  <div className="flex items-center justify-center min-h-[45vh] text-xs font-bold text-slate-400">
+    Đang tải trang...
+  </div>
+);
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const user = useAuthStore((s) => s.user);
@@ -56,7 +135,8 @@ const GuestOnly: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
 export const AppRouter: React.FC = () => {
   return (
-    <Routes>
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
       <Route
         path="/login"
         element={
@@ -186,6 +266,7 @@ export const AppRouter: React.FC = () => {
         {/* Fallback route */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 };

@@ -108,6 +108,27 @@ const SESSION_KEY_DATE_FILTER = 'vietthang_shared_date_filter';
 export const KITCHEN_PRODUCTION_EVENT = 'vietthang_kitchen_production_updated';
 
 // Khởi tạo danh sách đơn hàng mặc định rỗng (đồng bộ trực tiếp từ Backend)
+let inMemoryOrdersCache: SharedApprovedOrderRecord[] | null = null;
+
+function persistApprovedOrdersSafely(orders: SharedApprovedOrderRecord[]) {
+  inMemoryOrdersCache = orders;
+  try {
+    localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify(orders));
+  } catch {
+    // Nếu localStorage chạm trần 5MB (khi có vài nghìn đơn), chỉ cache 90 ngày gần nhất vào localStorage (RAM vẫn giữ đủ 100%)
+    try {
+      const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
+      const recentOnly = orders.filter((o) => {
+        const dt = parseOrderDate(o.dateStr);
+        return !dt || dt.getTime() >= cutoff;
+      });
+      localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify(recentOnly));
+    } catch {
+      // ignore if still full
+    }
+  }
+}
+
 export function getInitialSharedOrders(): SharedApprovedOrderRecord[] {
   return [];
 }
@@ -266,7 +287,7 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
     } catch {
       // ignore
     }
-      localStorage.setItem(STORAGE_KEY_APPROVED_ORDERS, JSON.stringify(mapped));
+      persistApprovedOrdersSafely(mapped);
       localStorage.removeItem(STORAGE_KEY_EDITED_ORDERS);
       localStorage.removeItem(STORAGE_KEY_DELETED_ORDERS);
       lastOrdersSyncAt = Date.now();
@@ -285,9 +306,9 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
 export function getUnifiedOrdersList(): SharedApprovedOrderRecord[] {
   try {
     const storedEdited = JSON.parse(localStorage.getItem(STORAGE_KEY_EDITED_ORDERS) || '{}');
-    const newlyApproved: SharedApprovedOrderRecord[] = JSON.parse(
-      localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS) || '[]'
-    );
+    const newlyApproved: SharedApprovedOrderRecord[] =
+      inMemoryOrdersCache ??
+      JSON.parse(localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS) || '[]');
     const deletedIds: string[] = JSON.parse(
       localStorage.getItem(STORAGE_KEY_DELETED_ORDERS) || '[]'
     );
@@ -366,9 +387,9 @@ export async function markOrderDeleted(orderId: string, orderCode?: string): Pro
   }
 
   try {
-    const newlyApproved: SharedApprovedOrderRecord[] = JSON.parse(
-      localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS) || '[]'
-    );
+    const newlyApproved: SharedApprovedOrderRecord[] =
+      inMemoryOrdersCache ??
+      JSON.parse(localStorage.getItem(STORAGE_KEY_APPROVED_ORDERS) || '[]');
     const nextApproved = newlyApproved.filter(
       (o) => o.id !== orderId && o.code !== orderCode
     );

@@ -51,6 +51,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TelegramService.name);
   private pollingActive = false;
   private lastUpdateId = 0;
+  private rolloverTimer: NodeJS.Timeout | null = null;
+  private lastRolloverNotifyDate = '';
+  private readonly rolloverInProgress = new Set<string>();
   private readonly pendingNotifyCooldown = new Map<string, number>();
   private readonly pendingAiOrders = new Map<
     string,
@@ -92,11 +95,106 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     this.pollingActive = true;
     void this.registerBotCommands();
     void this.pollLoop();
+    this.startNightlyRolloverScheduler();
     this.logger.log('Telegram Bot đã sẵn sàng lắng nghe tin nhắn tra cứu ERP.');
   }
 
   onModuleDestroy(): void {
     this.pollingActive = false;
+    if (this.rolloverTimer) {
+      clearInterval(this.rolloverTimer);
+      this.rolloverTimer = null;
+    }
+  }
+
+  /**
+   * Lịch tự động lúc 23:31 giờ Việt Nam (ngay sau cron backup 23:30):
+   * - Nếu còn PGH hôm nay chưa tạo PXK → gửi danh sách + nút xác nhận chuyển sang ngày mai & ẩn phiếu hôm nay.
+   * - Nếu đã tạo đủ PXK 100% → gửi 1 dòng thông báo ngắn gọn.
+   */
+  private startNightlyRolloverScheduler(): void {
+    if (!this.allowedChatId || !this.ordersService) return;
+    if (this.rolloverTimer) clearInterval(this.rolloverTimer);
+
+    const checkAndNotify = async () => {
+      const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const hour = vnNow.getUTCHours();
+      const minute = vnNow.getUTCMinutes();
+      const todayIso = this.formatUtcIso(vnNow);
+
+      if (hour === 23 && minute === 31 && this.lastRolloverNotifyDate !== todayIso) {
+        this.lastRolloverNotifyDate = todayIso;
+        try {
+          await this.sendNightlyUnfulfilledPghSummary(todayIso);
+        } catch (err: any) {
+          this.logger.warn(
+            `Lỗi gửi tổng kết PGH chưa tạo PXK lúc 23:31: ${err?.message || err}`,
+          );
+        }
+      }
+    };
+
+    this.rolloverTimer = setInterval(() => {
+      void checkAndNotify();
+    }, 30_000);
+  }
+
+  async sendNightlyUnfulfilledPghSummary(sourceDateIso: string): Promise<void> {
+    if (!this.allowedChatId || !this.ordersService) return;
+    const chatId = Number(this.allowedChatId);
+    const { items } = await this.ordersService.getUnfulfilledPghForDate(sourceDateIso);
+    const displayDate = sourceDateIso.split('-').reverse().join('/');
+
+    if (items.length === 0) {
+      await this.sendMessage(
+        chatId,
+        `✅ <b>Hôm nay (${displayDate}) đã tạo đủ PXK 100%!</b>`,
+      );
+      return;
+    }
+
+    const [y, m, d] = sourceDateIso.split('-').map(Number);
+    const tomorrowUtc = new Date(Date.UTC(y, m - 1, d + 1));
+    const tomorrowDisplay = this.formatUtcDisplay(tomorrowUtc);
+
+    const lines: string[] = [
+      `🌙 <b>TỔNG KẾT CUỐI NGÀY (${displayDate})</b>`,
+      `Còn <b>${items.length} PGH</b> hôm nay chưa tạo PXK:`,
+      '',
+    ];
+
+    items.slice(0, 30).forEach((it, idx) => {
+      lines.push(
+        `${idx + 1}. <b>#${this.escapeHtml(it.code)}</b> — ${this.escapeHtml(it.locationName || it.customerName)} (${Math.round(it.totalQty).toLocaleString('vi-VN')} chai)`,
+      );
+    });
+    if (items.length > 30) {
+      lines.push(`... và ${items.length - 30} phiếu khác.`);
+    }
+
+    lines.push(
+      '',
+      `Bấm xác nhận để copy toàn bộ sang <b>ngày mai (${tomorrowDisplay})</b> và tự động ẩn phiếu ngày ${displayDate}:`,
+    );
+
+    const keyboard = {
+      inline_keyboard: [
+        [
+          {
+            text: `✅ Xác nhận chuyển ${items.length} PGH sang ${tomorrowDisplay}`,
+            callback_data: `rollover:confirm:${sourceDateIso}`,
+          },
+        ],
+        [
+          {
+            text: '❌ Giữ nguyên',
+            callback_data: `rollover:cancel:${sourceDateIso}`,
+          },
+        ],
+      ],
+    };
+
+    await this.sendMessage(chatId, lines.join('\n'), keyboard);
   }
 
   private async callTelegramApi<T = any>(
@@ -1047,6 +1145,59 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         } else {
           resultMsg = await this.approveAiOrderDraft(draftId, actor);
           toastText = 'Đã duyệt & tạo phiếu giao hàng!';
+        }
+      }
+    } else if (data.startsWith('rollover:')) {
+      const [, action, sourceIso] = data.split(':');
+      const dispSource = (sourceIso || '').split('-').reverse().join('/');
+      if (action === 'cancel') {
+        resultMsg = `ℹ️ <b>ĐÃ GIỮ NGUYÊN CÁC PGH NGÀY ${dispSource}</b>\n• Người xử lý: ${this.escapeHtml(actor)}`;
+        toastText = 'Đã giữ nguyên!';
+      } else if (action === 'confirm' && sourceIso && this.ordersService) {
+        if (this.rolloverInProgress.has(sourceIso)) {
+          toastText = 'Đang xử lý chuyển phiếu, vui lòng chờ...';
+        } else {
+          this.rolloverInProgress.add(sourceIso);
+          try {
+            const adminUser = await this.prisma.user.findFirst({
+              where: { role: 'admin', isHidden: false },
+              orderBy: { id: 'asc' },
+              select: { id: true },
+            });
+            const actorUserId = adminUser?.id ?? 1;
+            const res = await this.ordersService.rolloverUnfulfilledPghToNextDay(
+              actorUserId,
+              sourceIso,
+            );
+            const dispTarget = res.targetDate.split('-').reverse().join('/');
+            if (res.movedCount === 0) {
+              resultMsg = `✅ Không còn PGH nào của ngày <b>${dispSource}</b> chưa có PXK (có thể đã được chuyển trước đó).`;
+              toastText = 'Không còn PGH nào cần chuyển!';
+            } else {
+              const movedLines = res.movedOrders
+                .slice(0, 25)
+                .map(
+                  (m, i) =>
+                    `${i + 1}. #${this.escapeHtml(m.oldCode)} → <b>#${this.escapeHtml(m.newCode)}</b> — ${this.escapeHtml(m.locationName)} (${Math.round(m.totalQty).toLocaleString('vi-VN')} chai)`,
+                );
+              if (res.movedOrders.length > 25) {
+                movedLines.push(`... và ${res.movedOrders.length - 25} phiếu khác.`);
+              }
+              resultMsg = [
+                `✅ <b>ĐÃ CHUYỂN ${res.movedCount} PGH SANG NGÀY ${dispTarget}</b>`,
+                `• Đã tự động ẩn ${res.movedCount} phiếu gốc ngày ${dispSource}`,
+                `• Người xác nhận: ${this.escapeHtml(actor)}`,
+                '',
+                ...movedLines,
+              ].join('\n');
+              toastText = `Đã chuyển ${res.movedCount} PGH sang ${dispTarget}!`;
+            }
+          } catch (err: any) {
+            resultMsg = `⚠️ Lỗi khi chuyển PGH ngày ${dispSource}: ${this.escapeHtml(err?.message || 'Unknown error')}`;
+            toastText = 'Có lỗi khi chuyển phiếu!';
+          } finally {
+            this.rolloverInProgress.delete(sourceIso);
+          }
         }
       }
     } else if (data.startsWith('reject:')) {

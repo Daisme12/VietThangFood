@@ -84,6 +84,22 @@ export class OrdersController {
   }
 
   /**
+   * Chuyển toàn bộ PGH hôm nay chưa có PXK sang ngày mai và tự động ẩn PGH gốc của hôm nay.
+   * POST /api/v1/orders/rollover-unfulfilled
+   */
+  @Post('rollover-unfulfilled')
+  async rolloverUnfulfilledPgh(
+    @Body() body?: { sourceDate?: string },
+    @Headers('x-user-id') headerUserId?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, headerUserId);
+    return this.ordersService.rolloverUnfulfilledPghToNextDay(
+      userId,
+      body?.sourceDate,
+    );
+  }
+
+  /**
    * Phân tích đơn hàng bằng Gemini 2.5 Flash (Text / Ảnh / Excel) với 3 lớp khóa MySQL.
    * POST /api/v1/orders/parse-ai
    */
