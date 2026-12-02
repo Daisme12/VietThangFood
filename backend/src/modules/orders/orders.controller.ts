@@ -10,6 +10,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { syncUnpaidOrdersVat } from '../../common/utils/sync-orders-vat.util';
 import { resolveActorUserId } from '../../common/utils/resolve-actor.util';
 import {
   ApproveOrderParamDto,
@@ -71,6 +72,15 @@ export class OrdersController {
   @Get('cancelled')
   async listCancelledOrders() {
     return this.ordersService.listCancelledOrders();
+  }
+
+  /**
+   * Đồng bộ lại % VAT cho toàn bộ đơn chưa thu tiền theo data Sản phẩm & Điểm giao hàng hiện tại.
+   * POST /api/v1/orders/sync-vat
+   */
+  @Post('sync-vat')
+  async syncUnpaidOrdersVatNow() {
+    return syncUnpaidOrdersVat(this.prisma);
   }
 
   /**

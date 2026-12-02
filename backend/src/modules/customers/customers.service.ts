@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { syncUnpaidOrdersVat } from '../../common/utils/sync-orders-vat.util';
 import {
   CreateCustomerDto,
   CreateCustomerLocationDto,
@@ -187,7 +188,7 @@ export class CustomersService {
       );
     }
 
-    return this.prisma.customerLocation.update({
+    const updated = await this.prisma.customerLocation.update({
       where: { id: locationId },
       data: {
         ...(dto.code !== undefined ? { code: dto.code?.trim() || null } : {}),
@@ -217,6 +218,13 @@ export class CustomersService {
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),
       },
     });
+
+    // Tự động đồng bộ lại VAT cho tất cả đơn chưa thu của điểm giao hàng này
+    if (dto.applyVat !== undefined) {
+      await syncUnpaidOrdersVat(this.prisma, { locationId });
+    }
+
+    return updated;
   }
 
   async listRegions() {

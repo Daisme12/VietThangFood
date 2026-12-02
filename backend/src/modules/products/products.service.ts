@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { syncUnpaidOrdersVat } from '../../common/utils/sync-orders-vat.util';
 import {
   BulkUpdateSafetyStockDto,
   CreateProductDto,
@@ -181,6 +182,11 @@ export class ProductsService {
           unitPrice: updated.price,
         },
       });
+    }
+
+    // Tự động đồng bộ lại % VAT của các đơn chưa thu tiền chứa sản phẩm này
+    if (dto.vatRate !== undefined) {
+      await syncUnpaidOrdersVat(this.prisma, { productId: id });
     }
 
     return {

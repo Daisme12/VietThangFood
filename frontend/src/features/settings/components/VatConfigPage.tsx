@@ -5,6 +5,7 @@ import {
   SearchOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import {
   MASTER_KEYS,
@@ -12,6 +13,8 @@ import {
   MasterLocation,
   useMasterList,
 } from '../../../lib/masterDataStore';
+import { httpRequest } from '../../../lib/httpClient';
+import { syncOrdersFromBackend } from '../../../lib/kitchenProductionStore';
 import { showNotify } from '../../../lib/notify';
 
 export const VatConfigPage: React.FC = () => {
@@ -21,6 +24,28 @@ export const VatConfigPage: React.FC = () => {
 
   const [keyword, setKeyword] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'vat' | 'no_vat'>('all');
+  const [isSyncingVat, setIsSyncingVat] = useState(false);
+
+  const handleSyncUnpaidOrdersVat = async () => {
+    try {
+      setIsSyncingVat(true);
+      const res = await httpRequest<{ updatedOrders: number; updatedItems: number }>(
+        '/orders/sync-vat',
+        { method: 'POST' },
+      );
+      await syncOrdersFromBackend();
+      showNotify(
+        'success',
+        res.updatedOrders > 0
+          ? `Đã đồng bộ lại VAT cho ${res.updatedOrders} đơn chưa thu theo data thực tế!`
+          : 'Tất cả đơn chưa thu đã khớp 100% với cấu hình VAT hiện tại.',
+      );
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không thể đồng bộ lại VAT các đơn chưa thu!');
+    } finally {
+      setIsSyncingVat(false);
+    }
+  };
 
   const customerMap = useMemo(
     () => new Map(customers.list.map((c) => [c.id, c.name])),
@@ -117,6 +142,16 @@ export const VatConfigPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isSyncingVat}
+            onClick={() => void handleSyncUnpaidOrdersVat()}
+            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+            title="Cập nhật lại % VAT cho tất cả đơn chưa thu tiền theo data Sản phẩm & Điểm giao hàng hiện tại"
+          >
+            <SyncOutlined spin={isSyncingVat} />
+            <span>{isSyncingVat ? 'Đang đồng bộ...' : 'Đồng bộ VAT đơn chưa thu'}</span>
+          </button>
           <button
             type="button"
             onClick={() => handleBulkToggle(true)}
