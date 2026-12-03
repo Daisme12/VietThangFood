@@ -83,6 +83,17 @@ export function captureErrorLog(
 ): void {
   try {
     const cleanMsg = String(message || 'Lỗi không xác định').slice(0, 600);
+    const cleanDetail = detail ? String(detail) : '';
+    // Bỏ qua lỗi từ tiện ích mở rộng trình duyệt (Chrome/Safari/Firefox Extension) không phải lỗi hệ thống
+    if (
+      cleanMsg.includes('chrome-extension://') ||
+      cleanDetail.includes('chrome-extension://') ||
+      cleanDetail.includes('moz-extension://') ||
+      cleanDetail.includes('safari-extension://') ||
+      cleanDetail.includes('safari-web-extension://')
+    ) {
+      return;
+    }
     // Bỏ qua lỗi tạm thời của Vite Hot Reload (HMR) khi thêm/bớt React Hook lúc đang sửa code
     if (
       cleanMsg.includes('Should have a queue') ||

@@ -399,32 +399,79 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     });
   };
 
+  const persistCustomExpenseCategories = (next: string[]) => {
+    const rawJson = JSON.stringify(next);
+    try {
+      localStorage.setItem('vietthang_custom_expense_categories_v1', rawJson);
+    } catch {
+      // ignore
+    }
+    void httpRequest('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        settings: [
+          {
+            settingKey: 'vietthang_custom_expense_categories_v1',
+            settingValue: rawJson,
+            description: 'Danh sách loại chi phí mặc định do người dùng cấu hình',
+          },
+        ],
+      }),
+    }).catch(() => {});
+  };
+
   const handleAddCustomExpenseCategory = (newCat: string) => {
     const trimmed = newCat.trim();
     if (!trimmed) return;
     setCustomExpenseCategories((prev) => {
-      if (prev.includes(trimmed)) return prev;
+      if (prev.some((c) => c.toLowerCase() === trimmed.toLowerCase())) return prev;
       const next = [...prev, trimmed];
-      const rawJson = JSON.stringify(next);
-      try {
-        localStorage.setItem('vietthang_custom_expense_categories_v1', rawJson);
-      } catch {
-        // ignore
-      }
-      void httpRequest('/settings', {
-        method: 'PUT',
-        body: JSON.stringify({
-          settings: [
-            {
-              settingKey: 'vietthang_custom_expense_categories_v1',
-              settingValue: rawJson,
-              description: 'Danh sách loại chi phí người dùng tự thêm',
-            },
-          ],
-        }),
-      }).catch(() => {});
+      persistCustomExpenseCategories(next);
       return next;
     });
+  };
+
+  const handleRenameCustomExpenseCategory = async (
+    oldCat: string,
+    newCat: string,
+  ) => {
+    const trimmed = newCat.trim();
+    if (!trimmed || trimmed === oldCat) return;
+    setCustomExpenseCategories((prev) => {
+      const next = prev.map((c) => (c === oldCat ? trimmed : c));
+      const deduped = Array.from(new Set(next));
+      persistCustomExpenseCategories(deduped);
+      return deduped;
+    });
+    if (expenseCategoryFilter === oldCat) {
+      setExpenseCategoryFilter(trimmed);
+    }
+    // Đồng bộ tên loại chi mới cho các phiếu chi đã tạo trước đó có cùng loại chi cũ
+    const affected = expenseVouchers.filter((v) => v.category === oldCat);
+    if (affected.length > 0) {
+      setExpenseVouchers((prev) =>
+        prev.map((v) => (v.category === oldCat ? { ...v, category: trimmed } : v)),
+      );
+      await Promise.all(
+        affected.map((v) =>
+          httpRequest(`/expense-vouchers/${v.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ category: trimmed }),
+          }).catch(() => {}),
+        ),
+      );
+    }
+  };
+
+  const handleDeleteCustomExpenseCategory = (catToDelete: string) => {
+    setCustomExpenseCategories((prev) => {
+      const next = prev.filter((c) => c !== catToDelete);
+      persistCustomExpenseCategories(next);
+      return next;
+    });
+    if (expenseCategoryFilter === catToDelete) {
+      setExpenseCategoryFilter('');
+    }
   };
 
   const handleDeleteExpenseVoucher = async (voucher: ExpenseVoucherRecord) => {
@@ -2407,7 +2454,7 @@ export const MonthlyFinancialReportPage: React.FC = () => {
       <ExpenseVoucherModal
         open={expenseModalOpen}
         editingVoucher={editingExpenseVoucher}
-        availableCategories={allExpenseCategories}
+        availableCategories={customExpenseCategories}
         onClose={() => {
           setExpenseModalOpen(false);
           setEditingExpenseVoucher(null);
@@ -2420,6 +2467,8 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           );
         }}
         onAddCustomCategory={handleAddCustomExpenseCategory}
+        onRenameCustomCategory={handleRenameCustomExpenseCategory}
+        onDeleteCustomCategory={handleDeleteCustomExpenseCategory}
       />
       {/* POPUP CHI TIẾT LƯƠNG SHIP THEO TỪNG PXK TRONG THÁNG */}
       {selectedShipperDetail && (

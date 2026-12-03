@@ -266,7 +266,7 @@ export class TelegramAgentService {
                       category: {
                         type: 'STRING',
                         description:
-                          'Tên loại chi ngắn gọn: ưu tiên dùng đúng 1 loại chi đã có trong hệ thống nếu khớp, nếu chưa có thì tự đặt tên ngắn gọn phù hợp',
+                          'BẮT BUỘC chọn đúng 1 tên loại chi trong danh sách loại chi mặc định đã cấu hình của hệ thống. Tuyệt đối KHÔNG tự bịa hay tạo tên loại chi mới.',
                       },
                       amount: {
                         type: 'NUMBER',
@@ -703,6 +703,7 @@ export class TelegramAgentService {
     fnName: string,
     fnArgs: Record<string, any>,
     userText: string,
+    configuredCategories: string[] = [],
   ): AgentTurnResult | null {
     if (fnName === 'create_order_draft') {
       const txt = String(fnArgs.orderText || userText);
@@ -741,7 +742,11 @@ export class TelegramAgentService {
       };
     }
     if (fnName === 'create_expense_voucher_draft') {
-      const parsedItems = this.extractExpenseItemsFromArgs(fnArgs, userText);
+      const parsedItems = this.extractExpenseItemsFromArgs(
+        fnArgs,
+        userText,
+        configuredCategories,
+      );
       this.pushHistory(
         chatId,
         'model',
@@ -757,13 +762,49 @@ export class TelegramAgentService {
     return null;
   }
 
+  private resolveConfiguredExpenseCategory(
+    rawCategory: unknown,
+    configuredCategories: string[],
+  ): string {
+    const clean = typeof rawCategory === 'string' ? rawCategory.trim() : '';
+    if (configuredCategories.length === 0) {
+      return 'Chưa phân loại';
+    }
+    if (clean) {
+      const exact = configuredCategories.find(
+        (c) => c.toLowerCase() === clean.toLowerCase(),
+      );
+      if (exact) return exact;
+      const stripAccents = (s: string) =>
+        s
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/gi, 'd')
+          .toLowerCase()
+          .trim();
+      const targetNorm = stripAccents(clean);
+      const fuzzy = configuredCategories.find(
+        (c) =>
+          stripAccents(c) === targetNorm ||
+          stripAccents(c).includes(targetNorm) ||
+          targetNorm.includes(stripAccents(c)),
+      );
+      if (fuzzy) return fuzzy;
+    }
+    const otherCat = configuredCategories.find((c) =>
+      c.toLowerCase().includes('khác'),
+    );
+    return otherCat || configuredCategories[0];
+  }
+
   private extractExpenseItemsFromArgs(
     fnArgs: Record<string, any>,
     fallbackTitle: string,
+    configuredCategories: string[] = [],
   ): ExpenseVoucherDraftItem[] {
     const normalizeOne = (raw: any): ExpenseVoucherDraftItem => ({
       title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title.trim() : fallbackTitle,
-      category: typeof raw?.category === 'string' && raw.category.trim() ? raw.category.trim() : 'Khác',
+      category: this.resolveConfiguredExpenseCategory(raw?.category, configuredCategories),
       amount:
         typeof raw?.amount === 'number' && Number.isFinite(raw.amount)
           ? raw.amount
@@ -811,6 +852,7 @@ export class TelegramAgentService {
     systemInstruction: string,
     history: ChatHistoryEntry[],
     userText: string,
+    configuredCategories: string[],
   ): Promise<AgentTurnResult | null> {
     if (!this.groqApiKey) return null;
 
@@ -869,7 +911,9 @@ export class TelegramAgentService {
             } catch {
               argsObj = {};
             }
-            mergedItems.push(...this.extractExpenseItemsFromArgs(argsObj, userText));
+            mergedItems.push(
+              ...this.extractExpenseItemsFromArgs(argsObj, userText, configuredCategories),
+            );
           }
           this.pushHistory(
             chatId,
@@ -893,7 +937,13 @@ export class TelegramAgentService {
           fnArgs = {};
         }
 
-        const actionResult = this.mapActionToolCall(chatId, fnName, fnArgs, userText);
+        const actionResult = this.mapActionToolCall(
+          chatId,
+          fnName,
+          fnArgs,
+          userText,
+          configuredCategories,
+        );
         if (actionResult) return actionResult;
 
         messages.push(msg);
@@ -945,15 +995,18 @@ export class TelegramAgentService {
     }
 
     const todayIso = this.getVnTodayIso();
-    // Lấy nhanh danh sách loại chi hiện có trong MySQL (nếu người dùng đã từng tạo) để AI ưu tiên khớp đúng tên
-    const existingCats = await this.prisma.expenseVoucher
-      .findMany({
-        where: { isHidden: false },
-        distinct: ['category'],
-        select: { category: true },
-        take: 30,
+    // Đọc danh sách loại chi mặc định do người dùng cấu hình (KHÔNG tự bịa loại chi mới)
+    const configuredCategories = await this.prisma.setting
+      .findUnique({
+        where: { settingKey: 'vietthang_custom_expense_categories_v1' },
       })
-      .then((rows) => rows.map((r) => r.category).filter(Boolean))
+      .then((row) => {
+        if (!row?.settingValue) return [] as string[];
+        const parsed = JSON.parse(row.settingValue);
+        return Array.isArray(parsed)
+          ? parsed.map((c) => String(c || '').trim()).filter(Boolean)
+          : [];
+      })
       .catch(() => [] as string[]);
 
     const systemInstruction = [
@@ -962,9 +1015,9 @@ export class TelegramAgentService {
       `- Trả lời ngắn gọn bằng tiếng Việt, định dạng VNĐ (VD: 1.500.000 đ). Chỉ dùng HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>.`,
       `- Luôn gọi Tool để lấy số liệu thật từ MySQL, không bịa số.`,
       `- Lên đơn / tạo PGH -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chi tiền / đặt cọc / mua đồ (ảnh bill CK hoặc tin nhắn như "Cọc 1.000.000 mua nồi...") -> create_expense_voucher_draft. Hỏi đã chi bao nhiêu -> query_expenses. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
-      existingCats.length > 0
-        ? `- Các loại chi hiện có trong hệ thống: ${existingCats.join(', ')}.`
-        : '',
+      configuredCategories.length > 0
+        ? `- Danh sách loại chi mặc định (BẮT BUỘC chỉ chọn đúng 1 tên trong danh sách này khi tạo phiếu chi, TUYỆT ĐỐI KHÔNG tự bịa loại chi mới): ${configuredCategories.join(', ')}.`
+        : `- Chưa có loại chi mặc định nào được cấu hình: đặt category là "Chưa phân loại", KHÔNG tự bịa tên loại chi.`,
       hasPendingPhotos ? `- Trong nhóm vừa có ${pendingPhotoCount} ảnh được gửi lên.` : '',
     ]
       .filter(Boolean)
@@ -980,6 +1033,7 @@ export class TelegramAgentService {
         systemInstruction,
         history,
         userText,
+        configuredCategories,
       );
       if (groqRes) return groqRes;
     }
@@ -1044,6 +1098,7 @@ export class TelegramAgentService {
             ...this.extractExpenseItemsFromArgs(
               (p.functionCall?.args || {}) as Record<string, any>,
               userText,
+              configuredCategories,
             ),
           );
         }
@@ -1066,7 +1121,13 @@ export class TelegramAgentService {
         const fnName = String(fnCallPart.functionCall.name || '');
         const fnArgs = (fnCallPart.functionCall.args || {}) as Record<string, any>;
 
-        const actionResult = this.mapActionToolCall(chatId, fnName, fnArgs, userText);
+        const actionResult = this.mapActionToolCall(
+          chatId,
+          fnName,
+          fnArgs,
+          userText,
+          configuredCategories,
+        );
         if (actionResult) return actionResult;
 
         // Các tool chỉ đọc MySQL -> thực thi rồi đưa kết quả lại cho Gemini tổng hợp câu trả lời

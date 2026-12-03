@@ -2,8 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FormControl, MenuItem, Select } from '@mui/material';
 import {
   CheckCircleOutlined,
+  CheckOutlined,
   CloseOutlined,
+  DeleteOutlined,
+  EditOutlined,
   PlusOutlined,
+  SettingOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
 import { httpRequest } from '../../../lib/httpClient';
@@ -42,6 +46,8 @@ export interface ExpenseVoucherModalProps {
   onClose: () => void;
   onSaved: (saved: ExpenseVoucherRecord, isEdit: boolean) => void;
   onAddCustomCategory?: (newCategory: string) => void;
+  onRenameCustomCategory?: (oldCategory: string, newCategory: string) => void | Promise<void>;
+  onDeleteCustomCategory?: (categoryToDelete: string) => void;
 }
 
 function parseRawNumber(input: string): number {
@@ -62,6 +68,8 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
   onClose,
   onSaved,
   onAddCustomCategory,
+  onRenameCustomCategory,
+  onDeleteCustomCategory,
 }) => {
   const [title, setTitle] = useState<string>('');
   const [category, setCategory] = useState<string>('');
@@ -69,15 +77,19 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
   const [expenseDate, setExpenseDate] = useState<string>(getTodayIso);
   const [paymentMethod, setPaymentMethod] = useState<'transfer' | 'cash'>('transfer');
   const [note, setNote] = useState<string>('');
-  const [addingNewCat, setAddingNewCat] = useState<boolean>(false);
+  const [managingCats, setManagingCats] = useState<boolean>(false);
   const [newCatInput, setNewCatInput] = useState<string>('');
+  const [editingCatName, setEditingCatName] = useState<string | null>(null);
+  const [editingCatDraft, setEditingCatDraft] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
     if (!open) return;
     setNewCatInput('');
+    setEditingCatName(null);
+    setEditingCatDraft('');
     if (editingVoucher) {
-      setAddingNewCat(false);
+      setManagingCats(false);
       setTitle(editingVoucher.title);
       setCategory(editingVoucher.category || '');
       setAmountStr(String(Math.round(editingVoucher.amount || 0)));
@@ -86,30 +98,79 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
       setNote(editingVoucher.note || '');
     } else {
       setTitle('');
-      setCategory(availableCategories[0] || '');
-      setAddingNewCat(availableCategories.length === 0);
+      setCategory((prev) =>
+        prev && availableCategories.includes(prev) ? prev : availableCategories[0] || '',
+      );
+      setManagingCats(availableCategories.length === 0);
       setAmountStr('');
       setExpenseDate(getTodayIso());
       setPaymentMethod('transfer');
       setNote('');
     }
-  }, [open, editingVoucher, availableCategories]);
+  }, [open, editingVoucher]);
 
   const categoryOptions = useMemo<FilterSelectOption[]>(() => {
-    const merged = Array.from(
-      new Set([...availableCategories, category].filter(Boolean)),
-    );
-    return merged.map((c) => ({ value: c, label: c }));
-  }, [availableCategories, category]);
+    const base = [...availableCategories];
+    // Chỉ giữ tạm giá trị cũ khi đang sửa phiếu cũ có loại chi chưa nằm trong danh sách cố định
+    if (editingVoucher?.category && !base.includes(editingVoucher.category)) {
+      base.push(editingVoucher.category);
+    }
+    return base.map((c) => ({ value: c, label: c }));
+  }, [availableCategories, editingVoucher]);
 
   const handleConfirmAddCat = () => {
     const trimmed = newCatInput.trim();
     if (!trimmed) return;
+    if (availableCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      showNotify('error', `Loại chi "${trimmed}" đã tồn tại!`);
+      return;
+    }
     onAddCustomCategory?.(trimmed);
     setCategory(trimmed);
     setNewCatInput('');
-    setAddingNewCat(false);
     showNotify('success', `Đã thêm loại chi "${trimmed}"`);
+  };
+
+  const handleConfirmRenameCat = async (oldName: string) => {
+    const trimmed = editingCatDraft.trim();
+    if (!trimmed) {
+      setEditingCatName(null);
+      return;
+    }
+    if (trimmed === oldName) {
+      setEditingCatName(null);
+      return;
+    }
+    if (
+      availableCategories.some(
+        (c) => c !== oldName && c.toLowerCase() === trimmed.toLowerCase(),
+      )
+    ) {
+      showNotify('error', `Loại chi "${trimmed}" đã tồn tại!`);
+      return;
+    }
+    await onRenameCustomCategory?.(oldName, trimmed);
+    if (category === oldName) {
+      setCategory(trimmed);
+    }
+    setEditingCatName(null);
+    setEditingCatDraft('');
+    showNotify('success', `Đã đổi tên "${oldName}" → "${trimmed}"`);
+  };
+
+  const handleConfirmDeleteCat = (catName: string) => {
+    if (!window.confirm(`Xoá loại chi "${catName}" khỏi danh sách mặc định?`)) {
+      return;
+    }
+    onDeleteCustomCategory?.(catName);
+    if (category === catName) {
+      const remaining = availableCategories.filter((c) => c !== catName);
+      setCategory(remaining[0] || '');
+    }
+    if (editingCatName === catName) {
+      setEditingCatName(null);
+    }
+    showNotify('success', `Đã xoá loại chi "${catName}"`);
   };
 
   const handleSubmit = async () => {
@@ -124,11 +185,10 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
       return;
     }
 
-    const resolvedCategory =
-      (addingNewCat && newCatInput.trim() ? newCatInput.trim() : category.trim()) ||
-      'Chưa phân loại';
-    if (addingNewCat && newCatInput.trim()) {
-      onAddCustomCategory?.(newCatInput.trim());
+    const resolvedCategory = category.trim();
+    if (!resolvedCategory) {
+      showNotify('error', 'Vui lòng chọn hoặc tạo 1 loại chi mặc định trước khi lưu!');
+      return;
     }
 
     try {
@@ -238,32 +298,125 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() => setAddingNewCat((v) => !v)}
+                  onClick={() => {
+                    setManagingCats((v) => !v);
+                    setEditingCatName(null);
+                  }}
                   className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700 cursor-pointer"
                 >
-                  <PlusOutlined />
-                  <span>{addingNewCat ? 'Đóng' : 'Thêm loại chi mới'}</span>
+                  <SettingOutlined />
+                  <span>{managingCats ? 'Xong' : 'Quản lý loại chi'}</span>
                 </button>
               </div>
-              {addingNewCat ? (
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={newCatInput}
-                    onChange={(e) => setNewCatInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleConfirmAddCat();
-                    }}
-                    placeholder="Nhập tên loại chi mới..."
-                    className="flex-1 h-10 rounded-xl border border-blue-400 bg-white px-3 text-xs font-bold text-slate-900 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleConfirmAddCat}
-                    className="h-10 rounded-xl bg-blue-600 hover:bg-blue-700 px-3.5 text-xs font-extrabold text-white cursor-pointer"
-                  >
-                    Lưu
-                  </button>
+              {managingCats ? (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-2.5 space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newCatInput}
+                      onChange={(e) => setNewCatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleConfirmAddCat();
+                      }}
+                      placeholder="Thêm loại chi cố định..."
+                      className="flex-1 h-8 rounded-lg border border-blue-300 bg-white px-2.5 text-xs font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleConfirmAddCat}
+                      className="inline-flex items-center gap-1 h-8 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-xs font-extrabold text-white cursor-pointer"
+                    >
+                      <PlusOutlined />
+                      <span>Thêm</span>
+                    </button>
+                  </div>
+
+                  {availableCategories.length === 0 ? (
+                    <div className="text-[11px] text-slate-500 italic px-1 py-1">
+                      Chưa có loại chi nào. Hãy thêm các loại chi mặc định ở ô trên.
+                    </div>
+                  ) : (
+                    <div className="max-h-40 overflow-y-auto space-y-1 pr-0.5">
+                      {availableCategories.map((cat) => {
+                        const isEditingThis = editingCatName === cat;
+                        return (
+                          <div
+                            key={cat}
+                            className="flex items-center justify-between gap-1.5 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5"
+                          >
+                            {isEditingThis ? (
+                              <>
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingCatDraft}
+                                  onChange={(e) => setEditingCatDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') void handleConfirmRenameCat(cat);
+                                    if (e.key === 'Escape') setEditingCatName(null);
+                                  }}
+                                  className="flex-1 h-7 rounded border border-blue-400 px-2 text-xs font-bold text-slate-900 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void handleConfirmRenameCat(cat)}
+                                  title="Lưu tên mới"
+                                  className="w-7 h-7 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center cursor-pointer"
+                                >
+                                  <CheckOutlined className="text-[11px]" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingCatName(null)}
+                                  title="Hủy"
+                                  className="w-7 h-7 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer"
+                                >
+                                  <CloseOutlined className="text-[11px]" />
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCategory(cat);
+                                    setManagingCats(false);
+                                  }}
+                                  className={`flex-1 text-left text-xs font-bold truncate cursor-pointer ${
+                                    category === cat
+                                      ? 'text-blue-700'
+                                      : 'text-slate-800 hover:text-blue-600'
+                                  }`}
+                                  title="Bấm để chọn loại chi này"
+                                >
+                                  {cat}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCatName(cat);
+                                    setEditingCatDraft(cat);
+                                  }}
+                                  title="Sửa tên loại chi"
+                                  className="w-7 h-7 rounded-md text-slate-500 hover:text-blue-600 hover:bg-blue-50 flex items-center justify-center cursor-pointer"
+                                >
+                                  <EditOutlined className="text-xs" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmDeleteCat(cat)}
+                                  title="Xoá loại chi"
+                                  className="w-7 h-7 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+                                >
+                                  <DeleteOutlined className="text-xs" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <SearchableFilterSelect
@@ -272,7 +425,7 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
                   options={categoryOptions}
                   placeholder="Chọn loại chi..."
                   searchPlaceholder="Tìm nhanh loại chi..."
-                  emptyText="Chưa có loại chi nào — bấm '+ Thêm loại chi mới'"
+                  emptyText="Chưa có loại chi nào — bấm 'Quản lý loại chi'"
                 />
               )}
             </div>
