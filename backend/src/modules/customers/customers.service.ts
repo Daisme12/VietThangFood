@@ -71,6 +71,10 @@ export class CustomersService {
         phone: dto.phone?.trim() ?? null,
         address: dto.address?.trim() ?? null,
         representative: dto.representative?.trim() ?? null,
+        openingDebt:
+          dto.openingDebt !== undefined && Number.isFinite(Number(dto.openingDebt))
+            ? Number(dto.openingDebt)
+            : 0,
         note: dto.note?.trim() ?? null,
         isHidden: false,
         ...(dto.locations && dto.locations.length > 0
@@ -121,6 +125,9 @@ export class CustomersService {
         ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
         ...(dto.representative !== undefined
           ? { representative: dto.representative?.trim() || null }
+          : {}),
+        ...(dto.openingDebt !== undefined && Number.isFinite(Number(dto.openingDebt))
+          ? { openingDebt: Number(dto.openingDebt) }
           : {}),
         ...(dto.note !== undefined ? { note: dto.note } : {}),
         ...(dto.isHidden !== undefined ? { isHidden: dto.isHidden } : {}),

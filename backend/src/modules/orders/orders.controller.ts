@@ -25,9 +25,11 @@ import {
   UpdateOrderDto,
 } from './dto/create-order.dto';
 import { ParseAiOrderDto, SaveAiAliasesDto } from './dto/ai-order.dto';
+import { ConfirmPxkBatchDto, ScanPxkSlipsDto } from './dto/scan-pxk-slip.dto';
 import { OrderAiParserService } from './order-ai-parser.service';
 import { OrderApprovalService } from './order-approval.service';
 import { OrdersService } from './orders.service';
+import { PxkSlipScannerService } from './pxk-slip-scanner.service';
 
 @Controller('orders')
 export class OrdersController {
@@ -35,6 +37,7 @@ export class OrdersController {
     private readonly orderApprovalService: OrderApprovalService,
     private readonly ordersService: OrdersService,
     private readonly orderAiParserService: OrderAiParserService,
+    private readonly pxkSlipScannerService: PxkSlipScannerService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -104,6 +107,28 @@ export class OrdersController {
       body?.targetDate,
       body?.qtyOverrides,
     );
+  }
+
+  /**
+   * Đọc & đối soát hàng loạt ảnh Phiếu Giao Hàng (PGH) bằng AI để chuẩn bị tạo PXK.
+   * POST /api/v1/orders/scan-pxk-slips
+   */
+  @Post('scan-pxk-slips')
+  async scanPxkSlips(@Body() dto: ScanPxkSlipsDto) {
+    return this.pxkSlipScannerService.scanPxkSlips(dto.images);
+  }
+
+  /**
+   * Xác nhận tạo hàng loạt PXK từ kết quả đối soát ảnh PGH (kèm SL giao thực tế & SL trả, chống tạo trùng).
+   * POST /api/v1/orders/confirm-pxk-batch
+   */
+  @Post('confirm-pxk-batch')
+  async confirmPxkBatch(
+    @Body() dto: ConfirmPxkBatchDto,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    const userId = await resolveActorUserId(this.prisma, authHeader);
+    return this.ordersService.createPxkBatchWithAdjustments(dto.orders, userId);
   }
 
   /**

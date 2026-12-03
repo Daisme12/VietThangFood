@@ -14,8 +14,8 @@ const OrderAddPage = lazy(() =>
 const AiOrderImportPage = lazy(() =>
   import('../features/orders/components/AiOrderImportModal').then((m) => ({ default: m.AiOrderImportPage })),
 );
-const OcrExcelOrderImportPage = lazy(() =>
-  import('../features/orders/components/AiOrderImportModal').then((m) => ({ default: m.OcrExcelOrderImportPage })),
+const PxkSlipScanPage = lazy(() =>
+  import('../features/orders/components/PxkSlipScanPage').then((m) => ({ default: m.PxkSlipScanPage })),
 );
 const InventoryModuleView = lazy(() =>
   import('../features/inventory/components/InventoryModuleView').then((m) => ({ default: m.InventoryModuleView })),
@@ -169,7 +169,7 @@ export const AppRouter: React.FC = () => {
           <Route path="create" element={<OrderAddPage />} />
           <Route path="edit/:id" element={<OrderAddPage />} />
           <Route path="ai-import" element={<AiOrderImportPage />} />
-          <Route path="ocr-import" element={<OcrExcelOrderImportPage />} />
+          <Route path="pxk-scan" element={<PxkSlipScanPage />} />
         </Route>
         <Route path="order/add" element={<Navigate to="/orders/add" replace />} />
         <Route path="order/create" element={<Navigate to="/orders/add" replace />} />

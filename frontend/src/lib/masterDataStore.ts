@@ -54,6 +54,7 @@ export interface MasterCustomer {
   taxCode: string;
   address: string;
   representative?: string;
+  openingDebt?: number;
   note: string;
   active: boolean;
 }
@@ -304,6 +305,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
           taxCode: c.taxCode ?? '',
           address: c.address ?? '',
           representative: c.representative ?? '',
+          openingDebt: Number(c.openingDebt ?? 0),
           note: c.note ?? '',
           active: !c.isHidden,
         });
@@ -541,6 +543,7 @@ async function pushUpsertToBackend(
         taxCode: item.taxCode,
         address: item.address,
         representative: item.representative ?? '',
+        openingDebt: Number(item.openingDebt ?? 0) || 0,
         note: item.note,
         ...hiddenPatch,
       };

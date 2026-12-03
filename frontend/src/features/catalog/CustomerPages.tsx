@@ -40,6 +40,18 @@ export const CustomerListPage: React.FC = () => {
         { header: 'SĐT', render: (r) => <span className="text-slate-600">{r.phone || '—'}</span> },
         { header: 'Địa chỉ', render: (r) => <span className="text-slate-600">{r.address || '—'}</span> },
         {
+          header: 'Dư nợ cũ',
+          align: 'right',
+          render: (r) => {
+            const val = Number(r.openingDebt ?? 0);
+            return (
+              <span className={`font-bold tabular-nums ${val > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                {val > 0 ? formatCurrencyVnd(val) : '0 đ'}
+              </span>
+            );
+          },
+        },
+        {
           header: 'Số địa điểm',
           align: 'center',
           render: (r) => (
@@ -55,6 +67,7 @@ export const CustomerListPage: React.FC = () => {
         { key: 'phone', label: 'Số điện thoại', type: 'text' },
         { key: 'taxCode', label: 'Mã số thuế', type: 'text' },
         { key: 'representative', label: 'Đại diện', type: 'text', placeholder: 'VD: Ông Nguyễn Văn A (Giám đốc)' },
+        { key: 'openingDebt', label: 'Dư nợ cũ ban đầu (VNĐ)', type: 'number', placeholder: 'VD: 15000000' },
         { key: 'address', label: 'Địa chỉ', type: 'text' },
         { key: 'note', label: 'Ghi chú', type: 'textarea' },
       ]}
@@ -64,6 +77,7 @@ export const CustomerListPage: React.FC = () => {
         phone: r?.phone ?? '',
         taxCode: r?.taxCode ?? '',
         representative: r?.representative ?? '',
+        openingDebt: r?.openingDebt ? String(r.openingDebt) : '0',
         address: r?.address ?? '',
         note: r?.note ?? '',
       })}
@@ -74,6 +88,7 @@ export const CustomerListPage: React.FC = () => {
         phone: v.phone.trim(),
         taxCode: v.taxCode.trim(),
         representative: v.representative.trim(),
+        openingDebt: Number(v.openingDebt) || 0,
         address: v.address.trim(),
         note: v.note.trim(),
         active: old?.active ?? true,

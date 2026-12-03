@@ -273,8 +273,8 @@ export const DeliverySlipSingleView: React.FC<{
           <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider border-b border-slate-200">
             <tr>
               <th className="w-[5%] px-1 py-2.5 text-center">STT</th>
-              <th className="w-[13%] px-2 py-2.5">MÃ</th>
-              <th className={`${shouldHideVat ? 'w-[38%]' : 'w-[32%]'} px-2.5 py-2.5`}>TÊN</th>
+              <th className="w-[17%] px-2 py-2.5">MÃ</th>
+              <th className={`${shouldHideVat ? 'w-[34%]' : 'w-[26%]'} px-2.5 py-2.5`}>TÊN</th>
               <th className="w-[6%] px-1 py-2.5 text-center">ĐVT</th>
               <th className="w-[7%] px-1 py-2.5 text-center">SL GIAO</th>
               <th className="w-[7%] px-1 py-2.5 text-center">SL TRẢ</th>
@@ -298,7 +298,7 @@ export const DeliverySlipSingleView: React.FC<{
                     <td className="px-1 py-2 text-center text-slate-600">
                       {idx + 1}
                     </td>
-                    <td className="px-2 py-2 font-bold text-slate-900 truncate" title={item.sku}>
+                    <td className="px-2 py-2 font-bold text-slate-900 break-all text-[11px]" title={item.sku}>
                       {item.sku}
                     </td>
                     <td className="px-2.5 py-2 font-bold text-slate-900 break-words">

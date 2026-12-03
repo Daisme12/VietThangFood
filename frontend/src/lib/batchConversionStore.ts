@@ -138,14 +138,35 @@ export async function syncBatchRecipesFromBackend(): Promise<Record<string, Prod
         };
       });
 
-      nextMap[sku] = {
-        sku,
-        productName: r.productName,
-        unit: r.unit,
-        batchSize,
-        roundingStep: existing[sku]?.roundingStep ?? 0.5,
-        ingredients,
-      };
+      // Bảo vệ chống mất dữ liệu: nếu MySQL đang có 0 NL nhưng local cache còn công thức NL chưa kịp đồng bộ
+      // -> giữ nguyên công thức local và tự động đẩy ngược lên MySQL để khôi phục!
+      const localExisting = existing[sku];
+      if (
+        ingredients.length === 0 &&
+        localExisting &&
+        localExisting.ingredients &&
+        localExisting.ingredients.length > 0
+      ) {
+        const preserved: ProductBatchRecipe = {
+          sku,
+          productName: r.productName,
+          unit: r.unit,
+          batchSize: Math.max(1, Number(localExisting.batchSize || batchSize || 50)),
+          roundingStep: localExisting.roundingStep ?? 0.5,
+          ingredients: localExisting.ingredients,
+        };
+        nextMap[sku] = preserved;
+        void pushRecipeToBackend(r.productId, preserved, materials);
+      } else {
+        nextMap[sku] = {
+          sku,
+          productName: r.productName,
+          unit: r.unit,
+          batchSize,
+          roundingStep: localExisting?.roundingStep ?? 0.5,
+          ingredients,
+        };
+      }
     }
 
     localStorage.setItem(STORAGE_KEY_BATCH_RECIPES, JSON.stringify(nextMap));
@@ -154,6 +175,110 @@ export async function syncBatchRecipesFromBackend(): Promise<Record<string, Prod
   } catch (err) {
     console.error('[batchConversionStore] Lỗi đồng bộ công thức BOM từ Backend GET /recipes:', err);
     return getAllBatchRecipes();
+  }
+}
+
+async function pushRecipeToBackend(
+  productId: number,
+  normalizedRecipe: ProductBatchRecipe,
+  cachedMaterials?: MasterMaterial[],
+): Promise<boolean> {
+  const materials = cachedMaterials ?? getMaterialsFromMasterStore();
+  const safeBatchSize = Math.max(1, Number(normalizedRecipe.batchSize) || 50);
+
+  const buildPayload = (matList: MasterMaterial[]) => {
+    const mergedByMatId = new Map<number, number>();
+    for (const ing of normalizedRecipe.ingredients) {
+      const mat = matList.find((m) => m.code === ing.materialCode);
+      const numMatId = mat ? Number(mat.id) : NaN;
+      if (!Number.isNaN(numMatId) && numMatId > 0) {
+        const qBatch = Math.max(0, Number(ing.qtyPerBatch) || 0);
+        mergedByMatId.set(numMatId, (mergedByMatId.get(numMatId) ?? 0) + qBatch);
+      }
+    }
+    return Array.from(mergedByMatId.entries()).map(([materialId, qBatch]) => ({
+      materialId,
+      qty: Number((qBatch / safeBatchSize).toFixed(4)),
+      qtyPerBatch: Number(qBatch.toFixed(4)),
+    }));
+  };
+
+  let itemsPayload = buildPayload(materials);
+
+  // Nếu có dòng NL chưa tìm thấy ID số trong cache local -> gọi API /materials lấy ID thật từ MySQL
+  if (itemsPayload.length < normalizedRecipe.ingredients.length) {
+    try {
+      const remoteMats = await httpRequest<
+        Array<{ id: number; code: string; name: string; unit: string; unitPrice?: number }>
+      >('/materials?includeHidden=true');
+      if (Array.isArray(remoteMats) && remoteMats.length > 0) {
+        const mapped: MasterMaterial[] = remoteMats.map((m) => ({
+          id: String(m.id),
+          code: m.code,
+          name: m.name,
+          unit: m.unit,
+          price: Number(m.unitPrice ?? 0),
+          minStock: 0,
+          currentStock: 0,
+          supplierId: '',
+          note: '',
+          active: true,
+        }));
+        itemsPayload = buildPayload(mapped);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    await httpRequest(`/recipes/products/${productId}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        batchSize: safeBatchSize,
+        ingredients: itemsPayload,
+      }),
+    });
+    return true;
+  } catch (err) {
+    console.error(
+      `[batchConversionStore] Lỗi đồng bộ công thức mẻ lên Backend PUT /recipes/products/${productId}:`,
+      err,
+    );
+    return false;
+  }
+}
+
+async function syncNewProductRecipeWithRetry(
+  normalizedRecipe: ProductBatchRecipe,
+): Promise<void> {
+  const delays = [400, 900, 1600, 2800];
+  for (const ms of delays) {
+    await new Promise((r) => setTimeout(r, ms));
+    const cachedProds = readMasterList<{ id: string; code: string }>(
+      MASTER_KEYS.products,
+    );
+    const cachedMatch = cachedProds.find((p) => p.code === normalizedRecipe.sku);
+    let realId = cachedMatch ? Number(cachedMatch.id) : NaN;
+
+    if (Number.isNaN(realId) || realId <= 0) {
+      try {
+        const remoteProds = await httpRequest<Array<{ id: number; code: string }>>(
+          '/products?includeHidden=true',
+        );
+        const found = (remoteProds ?? []).find((p) => p.code === normalizedRecipe.sku);
+        if (found && Number(found.id) > 0) {
+          realId = Number(found.id);
+        }
+      } catch {
+        // retry next tick
+      }
+    }
+
+    if (!Number.isNaN(realId) && realId > 0) {
+      await pushRecipeToBackend(realId, normalizedRecipe);
+      return;
+    }
   }
 }
 
@@ -184,37 +309,16 @@ export function saveBatchRecipeForProduct(recipe: ProductBatchRecipe): void {
     localStorage.setItem(STORAGE_KEY_BATCH_RECIPES, JSON.stringify(saved));
     window.dispatchEvent(new Event(KITCHEN_PRODUCTION_EVENT));
 
-    // Đồng bộ công thức với Backend API /recipes nếu tìm thấy ID số của sản phẩm & nguyên liệu
-    const materials = getMaterialsFromMasterStore();
+    // Đồng bộ công thức với Backend API /recipes:
+    // - Sản phẩm đã có ID số -> PUT ngay
+    // - Sản phẩm vừa tạo mới (ID tạm "p_...") -> tự động chờ POST /products xong lấy ID thật từ MySQL rồi PUT công thức!
     const products = readMasterList<{ id: string; code: string }>(MASTER_KEYS.products);
     const prod = products.find((p) => p.code === normalizedRecipe.sku);
     const numProdId = prod ? Number(prod.id) : NaN;
     if (!Number.isNaN(numProdId) && numProdId > 0) {
-      const safeBatchSize = Math.max(1, Number(normalizedRecipe.batchSize) || 50);
-      const mergedByMatId = new Map<number, number>();
-      for (const ing of normalizedRecipe.ingredients) {
-        const mat = materials.find((m) => m.code === ing.materialCode);
-        const numMatId = mat ? Number(mat.id) : NaN;
-        if (!Number.isNaN(numMatId) && numMatId > 0) {
-          const qBatch = Math.max(0, Number(ing.qtyPerBatch) || 0);
-          mergedByMatId.set(numMatId, (mergedByMatId.get(numMatId) ?? 0) + qBatch);
-        }
-      }
-      const itemsPayload = Array.from(mergedByMatId.entries()).map(([materialId, qBatch]) => ({
-        materialId,
-        qty: Number((qBatch / safeBatchSize).toFixed(4)),
-        qtyPerBatch: Number(qBatch.toFixed(4)),
-      }));
-
-      void httpRequest(`/recipes/products/${numProdId}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          batchSize: safeBatchSize,
-          ingredients: itemsPayload,
-        }),
-      }).catch((err) => {
-        console.error(`[batchConversionStore] Lỗi đồng bộ công thức mẻ lên Backend PUT /recipes/products/${numProdId}:`, err);
-      });
+      void pushRecipeToBackend(numProdId, normalizedRecipe);
+    } else {
+      void syncNewProductRecipeWithRetry(normalizedRecipe);
     }
   } catch (e) {
     console.error('[batchConversionStore] Lỗi lưu công thức mẻ saveBatchRecipeForProduct():', e);

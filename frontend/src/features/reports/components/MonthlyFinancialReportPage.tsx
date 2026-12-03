@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Select, MenuItem, FormControl } from '@mui/material';
 import { httpRequest } from '../../../lib/httpClient';
 import {
   CalendarOutlined,
@@ -9,7 +8,6 @@ import {
   WalletOutlined,
   AccountBookOutlined,
   CheckCircleOutlined,
-  ClockCircleOutlined,
   PrinterOutlined,
   FileExcelOutlined,
   BankOutlined,
@@ -19,6 +17,8 @@ import {
   CarOutlined,
   CloseOutlined,
   RightOutlined,
+  EyeOutlined,
+  EditOutlined,
 } from '@ant-design/icons';
 import {
   getSystemToday,
@@ -27,17 +27,14 @@ import {
 } from '../../../lib/formatters';
 import {
   SharedApprovedOrderRecord,
+  calcOrderTotals,
   getUnifiedOrdersList,
-  PAID_ORDERS_EVENT,
-  readPaidOrdersMap,
-  savePaidOrdersMap,
-  getRelatedOrderKeys,
-  isOrderPaidSynced,
   KITCHEN_PRODUCTION_EVENT,
   syncOrdersFromBackend,
 } from '../../../lib/kitchenProductionStore';
 import {
   MASTER_KEYS,
+  MasterCustomer,
   MasterLocation,
   MasterProduct,
   MasterShipper,
@@ -46,9 +43,18 @@ import {
 } from '../../../lib/masterDataStore';
 import { getAllBatchRecipes } from '../../../lib/batchConversionStore';
 import {
-  commonSelectSx,
-  commonMenuProps,
-} from '../../../styles/commonUiTheme';
+  SearchableFilterSelect,
+  FilterSelectOption,
+} from '../../../components/ui/SearchableFilterSelect';
+import {
+  DateRangePicker,
+  DateRangePickerValue,
+} from '../../../components/ui/DateRangePicker';
+import {
+  DebtReceiptModal,
+  DebtReceiptModalDefaults,
+  DebtReceiptRecord,
+} from './DebtReceiptModal';
 import { showNotify } from '../../../lib/notify';
 
 const STORAGE_KEY_MONTHLY_EXPENSES = 'vietthang_monthly_report_expenses_v1';
@@ -72,21 +78,56 @@ export interface MonthlyExpenseSheet {
 }
 
 interface UnpaidCustomerSummary {
+  customerId: number | null;
   customerName: string;
   locations: string[];
   orderCount: number;
-  unpaidOrderCount: number;
-  totalBilled: number;
-  totalPaid: number;
-  totalUnpaid: number;
+  openingDebt: number; // Dư nợ cũ ban đầu lưu ở khách hàng (sửa trực tiếp được)
+  priorCarryDebt: number; // Nợ tồn tự động từ các tháng trước tháng đang chọn
+  baseDebt: number; // Dư nợ gốc = openingDebt + priorCarryDebt
+  totalBilled: number; // Tổng tiền tháng đang chọn
+  totalPaid: number; // Đã thanh toán trong tháng (từ Phiếu thu)
+  totalUnpaid: number; // Còn nợ = baseDebt + totalBilled - totalPaid
   orders: Array<{
     id: string;
     code: string;
     dateStr: string;
+    isoDate: string;
+    locationId: number | null;
     locationName: string;
     amount: number;
-    isPaid: boolean;
   }>;
+}
+
+function getOrderIsoDate(dateStr?: string | null): string {
+  const d = parseOrderDate(dateStr || '');
+  if (!d) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getMonthBounds(monthKey: string): {
+  startIso: string;
+  endIso: string;
+  nextMonthStartIso: string;
+} {
+  const [y, m] = monthKey.split('-').map(Number);
+  const startIso = `${y}-${String(m).padStart(2, '0')}-01`;
+  const lastDay = new Date(y, m, 0).getDate();
+  const endIso = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextMonthStartIso = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+  return { startIso, endIso, nextMonthStartIso };
+}
+
+function formatIsoToVn(iso?: string | null): string {
+  if (!iso) return '—';
+  const parts = iso.slice(0, 10).split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 interface ShipperTripDetail {
@@ -185,22 +226,39 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     sysToday.getMonth() + 1,
   ).padStart(2, '0')}`;
 
-  const [selectedMonthKey, setSelectedMonthKey] =
-    useState<string>(defaultMonthKey);
+  // Mặc định chọn trọn 1 tháng hiện tại (từ ngày 01 đến cuối tháng), cho phép chọn khoảng ngày tự do như các trang khác
+  const [dateRange, setDateRange] = useState<DateRangePickerValue>(() => {
+    const y = sysToday.getFullYear();
+    const m = sysToday.getMonth();
+    return {
+      from: new Date(y, m, 1, 0, 0, 0),
+      to: new Date(y, m + 1, 0, 23, 59, 59),
+    };
+  });
 
-  // Tạo danh sách 12 tháng gần nhất để chọn nhanh
-  const monthOptions = useMemo(() => {
-    const list: Array<{ value: string; label: string }> = [];
-    const baseYear = sysToday.getFullYear();
-    for (let m = 1; m <= 12; m++) {
-      const key = `${baseYear}-${String(m).padStart(2, '0')}`;
-      list.push({
-        value: key,
-        label: `Tháng ${String(m).padStart(2, '0')}/${baseYear}`,
-      });
-    }
-    return list;
-  }, [sysToday]);
+  const periodStartIso = useMemo(() => {
+    const d = dateRange.from;
+    if (!d) return getMonthBounds(defaultMonthKey).startIso;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, [dateRange.from, defaultMonthKey]);
+
+  const periodEndIso = useMemo(() => {
+    const d = dateRange.to ?? dateRange.from;
+    if (!d) return getMonthBounds(defaultMonthKey).endIso;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, [dateRange.to, dateRange.from, defaultMonthKey]);
+
+  const selectedMonthKey = periodStartIso.slice(0, 7);
+
+  const shiftByMonth = (delta: number) => {
+    const base = dateRange.from ?? sysToday;
+    const nextY = base.getFullYear();
+    const nextM = base.getMonth() + delta;
+    setDateRange({
+      from: new Date(nextY, nextM, 1, 0, 0, 0),
+      to: new Date(nextY, nextM + 1, 0, 23, 59, 59),
+    });
+  };
 
   const [allOrders, setAllOrders] = useState<SharedApprovedOrderRecord[]>(() =>
     getUnifiedOrdersList(),
@@ -210,14 +268,40 @@ export const MonthlyFinancialReportPage: React.FC = () => {
   );
   const { list: masterShippers } = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
   const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
+  const { list: masterCustomers, upsert: upsertMasterCustomer } =
+    useMasterList<MasterCustomer>(MASTER_KEYS.customers);
   const [selectedShipperKey, setSelectedShipperKey] = useState<string | null>(null);
   const [editingTripFees, setEditingTripFees] = useState<Record<string, string>>({});
   const [savingTripId, setSavingTripId] = useState<string | null>(null);
   const [batchRecipes, setBatchRecipes] = useState(() => getAllBatchRecipes());
 
-  const [paidOrderIds, setPaidOrderIds] = useState<Record<string, boolean>>(
-    () => readPaidOrdersMap(),
-  );
+  // Danh sách phiếu thu công nợ (tải toàn bộ từ MySQL để tính dư nợ gốc lũy kế chính xác)
+  const [debtReceipts, setDebtReceipts] = useState<DebtReceiptRecord[]>([]);
+  const [editingOpeningDebt, setEditingOpeningDebt] = useState<Record<string, string>>({});
+  const [savingOpeningDebtId, setSavingOpeningDebtId] = useState<number | null>(null);
+
+  // Bộ lọc danh sách Phiếu thu bên dưới Mục C
+  const [receiptFilterCustomerId, setReceiptFilterCustomerId] = useState<string>('');
+  const [receiptShowAllMonths, setReceiptShowAllMonths] = useState<boolean>(false);
+
+  // Popup 1: Chi tiết công nợ từng điểm giao hàng theo bộ lọc thời gian
+  const [detailCustomerKey, setDetailCustomerKey] = useState<string | null>(null);
+  const [detailFromDate, setDetailFromDate] = useState<string>(() => getMonthBounds(defaultMonthKey).startIso);
+  const [detailToDate, setDetailToDate] = useState<string>(() => getMonthBounds(defaultMonthKey).endIso);
+
+  // Popup 2: Thu nợ nhanh (dùng chung DebtReceiptModal)
+  const [collectModalOpen, setCollectModalOpen] = useState<boolean>(false);
+  const [collectModalDefaults, setCollectModalDefaults] =
+    useState<DebtReceiptModalDefaults | null>(null);
+
+  const loadDebtReceipts = async () => {
+    try {
+      const rows = await httpRequest<DebtReceiptRecord[]>('/debt-receipts');
+      if (Array.isArray(rows)) setDebtReceipts(rows);
+    } catch {
+      // ignore
+    }
+  };
 
   // State Chi phí cố định & không cố định theo tháng đang chọn
   const [expenseSheet, setExpenseSheet] = useState<MonthlyExpenseSheet>(() =>
@@ -244,20 +328,18 @@ export const MonthlyFinancialReportPage: React.FC = () => {
   }, [selectedMonthKey]);
 
   useEffect(() => {
+    void loadDebtReceipts();
     const reload = () => {
       setAllOrders(getUnifiedOrdersList());
       setMasterProducts(readMasterList<MasterProduct>(MASTER_KEYS.products));
       setBatchRecipes(getAllBatchRecipes());
-      setPaidOrderIds(readPaidOrdersMap());
     };
     window.addEventListener(KITCHEN_PRODUCTION_EVENT, reload);
     window.addEventListener('vt-master-data-changed', reload);
-    window.addEventListener(PAID_ORDERS_EVENT, reload);
     window.addEventListener('storage', reload);
     return () => {
       window.removeEventListener(KITCHEN_PRODUCTION_EVENT, reload);
       window.removeEventListener('vt-master-data-changed', reload);
-      window.removeEventListener(PAID_ORDERS_EVENT, reload);
       window.removeEventListener('storage', reload);
     };
   }, []);
@@ -346,31 +428,94 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     showNotify('success', 'Đã xoá khoản chi phí');
   };
 
-  // Chuyển trạng thái Đã thanh toán / Còn nợ ngay trên bảng công nợ (đồng bộ 2 chiều)
-  const handleToggleCustomerPaid = (
-    orderIds: string[],
-    currentlyAllPaid: boolean,
+  // Lưu trực tiếp Dư nợ cũ (openingDebt) vào bản ghi Khách hàng trong MySQL
+  const handleSaveOpeningDebt = async (
+    customerId: number,
+    customerName: string,
+    currentVal: number,
   ) => {
-    setPaidOrderIds((prev) => {
-      const next = { ...prev };
-      orderIds.forEach((id) => {
-        getRelatedOrderKeys(allOrders, id).forEach((k) => {
-          if (currentlyAllPaid) {
-            delete next[k];
-          } else {
-            next[k] = true;
-          }
-        });
+    const key = String(customerId);
+    const rawStr = editingOpeningDebt[key];
+    if (rawStr === undefined) return;
+    const nextVal = parseRawNumber(rawStr);
+    if (nextVal === Math.round(currentVal)) {
+      setEditingOpeningDebt((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
       });
-      savePaidOrdersMap(next);
-      return next;
+      return;
+    }
+
+    try {
+      setSavingOpeningDebtId(customerId);
+      const found = masterCustomers.find((c) => Number(c.id) === customerId);
+      if (found) {
+        upsertMasterCustomer({ ...found, openingDebt: nextVal });
+      } else {
+        await httpRequest(`/customers/${customerId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ openingDebt: nextVal }),
+        });
+      }
+      setEditingOpeningDebt((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+      showNotify(
+        'success',
+        `Đã lưu dư nợ cũ của ${customerName}: ${fmtSpace(nextVal)} đ`,
+      );
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không thể lưu dư nợ cũ!');
+    } finally {
+      setSavingOpeningDebtId(null);
+    }
+  };
+
+  // Mở Popup chi tiết công nợ từng địa điểm của 1 khách hàng
+  const openCustomerLocationDetail = (customerName: string) => {
+    setDetailFromDate(periodStartIso);
+    setDetailToDate(periodEndIso);
+    setDetailCustomerKey(customerName);
+  };
+
+  // Mở Popup Thu nợ nhanh (dùng chung DebtReceiptModal)
+  const openCollectModal = (opts?: {
+    customerId?: number | null;
+    locationId?: number | null;
+    periodFrom?: string;
+    periodTo?: string;
+    suggestedAmount?: number;
+  }) => {
+    setCollectModalDefaults({
+      customerId: opts?.customerId ?? null,
+      locationId: opts?.locationId ?? null,
+      periodFrom: opts?.periodFrom || periodStartIso,
+      periodTo: opts?.periodTo || periodEndIso,
+      suggestedAmount: opts?.suggestedAmount,
     });
-    showNotify(
-      'success',
-      currentlyAllPaid
-        ? 'Đã chuyển trạng thái về CÒN NỢ'
-        : 'Đã đánh dấu ĐÃ THU ĐỦ công nợ',
-    );
+    setCollectModalOpen(true);
+  };
+
+  // Xoá (hoàn tác) Phiếu thu
+  const handleDeleteReceipt = async (receipt: DebtReceiptRecord) => {
+    if (
+      !window.confirm(
+        `Xoá phiếu thu ${receipt.code} (${fmtSpace(receipt.amount)} đ) của ${receipt.customerName}? Công nợ của khách sẽ tự động cộng lại.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await httpRequest(`/debt-receipts/${receipt.id}`, { method: 'DELETE' });
+      setDebtReceipts((prev) => prev.filter((r) => r.id !== receipt.id));
+      window.dispatchEvent(new Event('vt-debt-receipts-changed'));
+      showNotify('success', `Đã xoá phiếu thu ${receipt.code}`);
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không thể xoá phiếu thu!');
+    }
   };
 
   // Map tra cứu Giá Cost 1 SP
@@ -396,26 +541,18 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     return map;
   }, [masterProducts, batchRecipes]);
 
-  // Lọc đơn hàng trong tháng đang chọn (ưu tiên PXK nếu có, giống báo cáo Lãi/Lỗ & Doanh thu)
+  // Lọc các Phiếu Xuất Kho (PXK) trong khoảng ngày đang chọn (mặc định trọn 1 tháng)
   const monthOrders = useMemo(() => {
-    const [yearStr, monthStr] = selectedMonthKey.split('-');
-    const targetYear = Number(yearStr);
-    const targetMonth = Number(monthStr); // 1..12
-
-    // Chỉ lấy đúng các Phiếu Xuất Kho (PXK) đang hiển thị — không fallback sang PGH khi đã ẩn hết PXK
     const baseOrders = allOrders.filter(
       (o) => o.kind === 'pxk' || o.code.startsWith('PXK'),
     );
 
     return baseOrders.filter((ord) => {
-      const ts = parseOrderDate(ord.dateStr);
-      if (!ts) return false;
-      const d = new Date(ts);
-      return (
-        d.getFullYear() === targetYear && d.getMonth() + 1 === targetMonth
-      );
+      const iso = getOrderIsoDate(ord.dateStr);
+      if (!iso) return false;
+      return iso >= periodStartIso && iso <= periodEndIso;
     });
-  }, [allOrders, selectedMonthKey]);
+  }, [allOrders, periodStartIso, periodEndIso]);
 
   // Tổng hợp Lương Ship tự động từ các PXK hiệu lực trong tháng
   // - Khoán: mỗi PXK = 1 chuyến cố định (xóa PXK tự trừ)
@@ -578,97 +715,189 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     }
   };
 
-  // Tính toán Doanh thu, Giá vốn (Cost sản xuất), Công nợ còn nợ trong tháng
+  // Toàn bộ phiếu PXK hợp lệ (dùng để tính Dư nợ gốc lũy kế & popup công nợ theo khoảng ngày)
+  const allValidPxkOrders = useMemo(
+    () =>
+      allOrders.filter(
+        (ord) => ord.kind === 'pxk' && (ord as any).status !== 'cancelled',
+      ),
+    [allOrders],
+  );
+
+  // Tính toán Doanh thu, Giá vốn (Cost sản xuất), Công nợ còn nợ trong kỳ đang chọn (theo Dư nợ gốc + Phát sinh kỳ - Phiếu thu)
   const financialSummary = useMemo(() => {
+    const monthStartIso = periodStartIso;
     let totalRevenueBeforeVat = 0;
     let totalVat = 0;
     let totalRevenueAfterVat = 0;
     let totalProductCost = 0;
     let totalQtySold = 0;
-    let totalPaidAmount = 0;
-    let totalUnpaidDebt = 0;
+
+    // Map chuẩn hoá tra cứu khách hàng theo tên (lowercase) hoặc ID
+    const custByName = new Map<string, MasterCustomer>();
+    const custById = new Map<number, MasterCustomer>();
+    masterCustomers.forEach((c) => {
+      const idNum = Number(c.id);
+      if (Number.isFinite(idNum) && idNum > 0) custById.set(idNum, c);
+      custByName.set(c.name.trim().toLowerCase(), c);
+    });
+
+    const locIdByName = new Map<string, number>();
+    masterLocations.forEach((l) => {
+      const idNum = Number(l.id);
+      if (Number.isFinite(idNum) && idNum > 0) {
+        locIdByName.set(`${l.customerId}::${l.name.trim().toLowerCase()}`, idNum);
+        locIdByName.set(l.name.trim().toLowerCase(), idNum);
+      }
+    });
+
+    const resolveCustomerKey = (custId?: number | null, custName?: string) => {
+      if (custId && custById.has(custId)) return custById.get(custId)!.name;
+      const clean = (custName || 'Khách lẻ').trim();
+      const matched = custByName.get(clean.toLowerCase());
+      return matched ? matched.name : clean;
+    };
 
     const customerMap = new Map<string, UnpaidCustomerSummary>();
+    const ensureCustomerEntry = (custName: string): UnpaidCustomerSummary => {
+      let existing = customerMap.get(custName);
+      if (!existing) {
+        const mc = custByName.get(custName.trim().toLowerCase());
+        const idNum = mc ? Number(mc.id) : null;
+        const openingDebt = mc ? Number(mc.openingDebt ?? 0) : 0;
+        existing = {
+          customerId: idNum && Number.isFinite(idNum) ? idNum : null,
+          customerName: custName,
+          locations: [],
+          orderCount: 0,
+          openingDebt,
+          priorCarryDebt: 0,
+          baseDebt: openingDebt,
+          totalBilled: 0,
+          totalPaid: 0,
+          totalUnpaid: openingDebt,
+          orders: [],
+        };
+        customerMap.set(custName, existing);
+      }
+      return existing;
+    };
 
-    monthOrders.forEach((ord) => {
-      let ordBefore = 0;
-      let ordVat = 0;
+    // 1. Khởi tạo TẤT CẢ khách hàng đang hoạt động để luôn hiển thị đủ trên Bảng công nợ (dễ sửa dư nợ cũ & thu nợ)
+    masterCustomers.forEach((c) => {
+      if (c.active !== false) {
+        const entry = ensureCustomerEntry(c.name);
+        const custLocs = masterLocations
+          .filter((l) => l.active !== false && String(l.customerId) === String(c.id))
+          .map((l) => l.name);
+        custLocs.forEach((ln) => {
+          if (ln && !entry.locations.includes(ln)) entry.locations.push(ln);
+        });
+      }
+    });
+
+    // 2. Quét toàn bộ PXK: phân tách "Trước kỳ đang chọn" (cộng vào Dư nợ gốc) và "Trong kỳ đang chọn"
+    allValidPxkOrders.forEach((ord) => {
+      const isoDate = getOrderIsoDate(ord.dateStr);
+      if (!isoDate || isoDate > periodEndIso) return;
+
+      const { beforeVat, vat, afterVat } = calcOrderTotals(ord);
+      const custName = resolveCustomerKey(
+        (ord as any).customerId ? Number((ord as any).customerId) : null,
+        ord.customerName,
+      );
+      const entry = ensureCustomerEntry(custName);
+
+      if (isoDate < monthStartIso) {
+        entry.priorCarryDebt += afterVat;
+        return;
+      }
+
+      // PXK nằm trong tháng đang chọn
       let ordCost = 0;
-
-      if (!ord.items || ord.items.length === 0) {
-        ordBefore = Number(ord.totalAmount) || 0;
-      } else {
+      if (ord.items && ord.items.length > 0) {
         ord.items.forEach((it) => {
           const netQty = Math.max(
             0,
             (Number(it.quantity) || 0) - (Number(it.returnedQty) || 0),
           );
-          const price = Number(it.price) || 0;
-          const vatRate = Number(it.vatRate) || 0;
-          const lineBefore = netQty * price;
-          const lineVat = Math.round((lineBefore * vatRate) / 100);
           const unitCost = costPriceMap.get(it.sku) ?? 0;
-
-          ordBefore += lineBefore;
-          ordVat += lineVat;
           ordCost += netQty * unitCost;
           totalQtySold += netQty;
         });
       }
 
-      const ordAfter = ordBefore + ordVat;
-      const isPaid = isOrderPaidSynced(allOrders, paidOrderIds, ord);
-
-      totalRevenueBeforeVat += ordBefore;
-      totalVat += ordVat;
-      totalRevenueAfterVat += ordAfter;
+      totalRevenueBeforeVat += beforeVat;
+      totalVat += vat;
+      totalRevenueAfterVat += afterVat;
       totalProductCost += ordCost;
 
-      if (isPaid) {
-        totalPaidAmount += ordAfter;
-      } else {
-        totalUnpaidDebt += ordAfter;
+      if (ord.locationName && !entry.locations.includes(ord.locationName)) {
+        entry.locations.push(ord.locationName);
       }
+      entry.orderCount += 1;
+      entry.totalBilled += afterVat;
 
-      const custName = ord.customerName || 'Khách lẻ';
-      const existing = customerMap.get(custName);
-      const orderEntry = {
+      const locId =
+        (ord as any).locationId && Number((ord as any).locationId) > 0
+          ? Number((ord as any).locationId)
+          : (entry.customerId
+              ? locIdByName.get(
+                  `${entry.customerId}::${(ord.locationName || '').trim().toLowerCase()}`,
+                )
+              : undefined) ??
+            locIdByName.get((ord.locationName || '').trim().toLowerCase()) ??
+            null;
+
+      entry.orders.push({
         id: ord.id,
         code: ord.code,
         dateStr: ord.dateStr,
+        isoDate,
+        locationId: locId,
         locationName: ord.locationName || 'Điểm giao chính',
-        amount: ordAfter,
-        isPaid,
-      };
+        amount: afterVat,
+      });
+    });
 
-      if (!existing) {
-        customerMap.set(custName, {
-          customerName: custName,
-          locations: ord.locationName ? [ord.locationName] : [],
-          orderCount: 1,
-          unpaidOrderCount: isPaid ? 0 : 1,
-          totalBilled: ordAfter,
-          totalPaid: isPaid ? ordAfter : 0,
-          totalUnpaid: isPaid ? 0 : ordAfter,
-          orders: [orderEntry],
-        });
+    // 3. Quét toàn bộ Phiếu thu: trước kỳ -> trừ vào priorCarryDebt; trong kỳ -> cộng vào totalPaid
+    debtReceipts.forEach((r) => {
+      if (!r.receiptDate || r.receiptDate > periodEndIso) return;
+      const custName = resolveCustomerKey(r.customerId, r.customerName);
+      const entry = ensureCustomerEntry(custName);
+      if (r.receiptDate < monthStartIso) {
+        entry.priorCarryDebt -= Number(r.amount || 0);
       } else {
-        if (
-          ord.locationName &&
-          !existing.locations.includes(ord.locationName)
-        ) {
-          existing.locations.push(ord.locationName);
-        }
-        existing.orderCount += 1;
-        if (!isPaid) existing.unpaidOrderCount += 1;
-        existing.totalBilled += ordAfter;
-        if (isPaid) {
-          existing.totalPaid += ordAfter;
-        } else {
-          existing.totalUnpaid += ordAfter;
-        }
-        existing.orders.push(orderEntry);
+        entry.totalPaid += Number(r.amount || 0);
       }
+    });
+
+    // 4. Tính Dư nợ gốc & Còn nợ cuối cùng cho từng khách hàng
+    let totalBaseDebt = 0;
+    let totalPaidAmount = 0;
+    let totalUnpaidDebt = 0;
+
+    const customerDebts = Array.from(customerMap.values())
+      .map((c) => {
+        const baseDebt = c.openingDebt + c.priorCarryDebt;
+        const totalUnpaid = baseDebt + c.totalBilled - c.totalPaid;
+        return {
+          ...c,
+          baseDebt,
+          totalUnpaid,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.totalUnpaid - a.totalUnpaid ||
+          b.totalBilled - a.totalBilled ||
+          a.customerName.localeCompare(b.customerName, 'vi'),
+      );
+
+    customerDebts.forEach((c) => {
+      totalBaseDebt += c.baseDebt;
+      totalPaidAmount += c.totalPaid;
+      totalUnpaidDebt += Math.max(0, c.totalUnpaid);
     });
 
     const totalFixedExpenses =
@@ -686,10 +915,6 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     const grossProfit = totalRevenueBeforeVat - totalProductCost;
     const netProfit = grossProfit - totalOperatingExpenses;
 
-    const customerDebts = Array.from(customerMap.values()).sort(
-      (a, b) => b.totalUnpaid - a.totalUnpaid || b.totalBilled - a.totalBilled,
-    );
-
     return {
       totalOrders: monthOrders.length,
       totalQtySold,
@@ -702,16 +927,169 @@ export const MonthlyFinancialReportPage: React.FC = () => {
       totalVariableExpenses,
       totalOperatingExpenses,
       netProfit,
+      totalBaseDebt,
       totalPaidAmount,
       totalUnpaidDebt,
       customerDebts,
     };
-  }, [monthOrders, costPriceMap, paidOrderIds, expenseSheet, totalShipSalary]);
+  }, [
+    periodStartIso,
+    periodEndIso,
+    allValidPxkOrders,
+    monthOrders.length,
+    masterCustomers,
+    masterLocations,
+    debtReceipts,
+    costPriceMap,
+    expenseSheet,
+    totalShipSalary,
+  ]);
+
+  // Popup 1: Chi tiết công nợ theo từng địa điểm trong khoảng thời gian lọc
+  const detailCustomerObj = useMemo(
+    () =>
+      detailCustomerKey
+        ? financialSummary.customerDebts.find(
+            (c) => c.customerName === detailCustomerKey,
+          ) ?? null
+        : null,
+    [detailCustomerKey, financialSummary.customerDebts],
+  );
+
+  const detailLocationBreakdown = useMemo(() => {
+    if (!detailCustomerObj) return null;
+    const custNameLower = detailCustomerObj.customerName.trim().toLowerCase();
+    const custId = detailCustomerObj.customerId;
+
+    const locMap = new Map<
+      string,
+      {
+        locationId: number | null;
+        locationName: string;
+        orderCount: number;
+        totalBilled: number;
+        locationReceipts: number;
+      }
+    >();
+
+    // Khởi tạo sẵn các điểm thuộc khách hàng
+    if (custId) {
+      masterLocations
+        .filter((l) => Number(l.customerId) === custId && l.active !== false)
+        .forEach((l) => {
+          locMap.set(l.name.trim().toLowerCase(), {
+            locationId: Number(l.id) || null,
+            locationName: l.name,
+            orderCount: 0,
+            totalBilled: 0,
+            locationReceipts: 0,
+          });
+        });
+    }
+
+    let totalBilledInRange = 0;
+    allValidPxkOrders.forEach((ord) => {
+      const ordCustMatch =
+        (custId && Number((ord as any).customerId) === custId) ||
+        (ord.customerName || '').trim().toLowerCase() === custNameLower;
+      if (!ordCustMatch) return;
+
+      const iso = getOrderIsoDate(ord.dateStr);
+      if (!iso) return;
+      if (detailFromDate && iso < detailFromDate) return;
+      if (detailToDate && iso > detailToDate) return;
+
+      const { afterVat } = calcOrderTotals(ord);
+      totalBilledInRange += afterVat;
+      const locName = (ord.locationName || 'Điểm giao chính').trim();
+      const locKey = locName.toLowerCase();
+      const existing = locMap.get(locKey);
+      if (existing) {
+        existing.orderCount += 1;
+        existing.totalBilled += afterVat;
+      } else {
+        locMap.set(locKey, {
+          locationId: (ord as any).locationId ? Number((ord as any).locationId) : null,
+          locationName: locName,
+          orderCount: 1,
+          totalBilled: afterVat,
+          locationReceipts: 0,
+        });
+      }
+    });
+
+    let generalReceiptsInRange = 0;
+    let totalReceiptsInRange = 0;
+    debtReceipts.forEach((r) => {
+      const matchCust =
+        (custId && r.customerId === custId) ||
+        r.customerName.trim().toLowerCase() === custNameLower;
+      if (!matchCust) return;
+      if (detailFromDate && r.receiptDate < detailFromDate) return;
+      if (detailToDate && r.receiptDate > detailToDate) return;
+
+      totalReceiptsInRange += r.amount;
+      if (r.locationId || r.locationName) {
+        const key = (r.locationName || '').trim().toLowerCase();
+        const existing = locMap.get(key);
+        if (existing) {
+          existing.locationReceipts += r.amount;
+        } else {
+          locMap.set(key, {
+            locationId: r.locationId,
+            locationName: r.locationName || 'Điểm giao',
+            orderCount: 0,
+            totalBilled: 0,
+            locationReceipts: r.amount,
+          });
+        }
+      } else {
+        generalReceiptsInRange += r.amount;
+      }
+    });
+
+    const rows = Array.from(locMap.values())
+      .filter((r) => r.orderCount > 0 || r.locationReceipts > 0)
+      .sort((a, b) => b.totalBilled - a.totalBilled);
+
+    return {
+      rows,
+      totalBilledInRange,
+      generalReceiptsInRange,
+      totalReceiptsInRange,
+    };
+  }, [
+    detailCustomerObj,
+    detailFromDate,
+    detailToDate,
+    allValidPxkOrders,
+    debtReceipts,
+    masterLocations,
+  ]);
+
+  // Danh sách Phiếu thu hiển thị ở Mục D (dưới Mục C)
+  const visibleDebtReceipts = useMemo(() => {
+    return debtReceipts.filter((r) => {
+      if (!receiptShowAllMonths) {
+        if (r.receiptDate < periodStartIso || r.receiptDate > periodEndIso) {
+          return false;
+        }
+      }
+      if (receiptFilterCustomerId && String(r.customerId) !== receiptFilterCustomerId) {
+        return false;
+      }
+      return true;
+    });
+  }, [debtReceipts, periodStartIso, periodEndIso, receiptShowAllMonths, receiptFilterCustomerId]);
 
   const monthDisplayLabel = useMemo(() => {
-    const [y, m] = selectedMonthKey.split('-');
-    return `THÁNG ${m}/${y}`;
-  }, [selectedMonthKey]);
+    const bounds = getMonthBounds(selectedMonthKey);
+    if (periodStartIso === bounds.startIso && periodEndIso === bounds.endIso) {
+      const [y, m] = selectedMonthKey.split('-');
+      return `THÁNG ${m}/${y}`;
+    }
+    return `${formatIsoToVn(periodStartIso)} - ${formatIsoToVn(periodEndIso)}`;
+  }, [selectedMonthKey, periodStartIso, periodEndIso]);
 
   const handleExportCsv = () => {
     const lines: string[] = [
@@ -747,11 +1125,18 @@ export const MonthlyFinancialReportPage: React.FC = () => {
         (v) => `"${v.name}",${v.amount},"${v.note || ''}"`,
       ),
       '',
-      'IV. CONG NO KHACH HANG CON NO TRONG THANG',
-      'Khach hang,So phieu chua thu,Tong phat sinh,Da thanh toan,Con no',
+      'IV. CONG NO KHACH HANG TRONG THANG',
+      'Khach hang,Du no goc,Tong tien thang,Da thanh toan,Con no',
       ...financialSummary.customerDebts.map(
         (c) =>
-          `"${c.customerName}",${c.unpaidOrderCount},${c.totalBilled},${c.totalPaid},${c.totalUnpaid}`,
+          `"${c.customerName}",${c.baseDebt},${c.totalBilled},${c.totalPaid},${c.totalUnpaid}`,
+      ),
+      '',
+      'V. DANH SACH PHIEU THU CONG NO',
+      'Ma PT,Ngay thu,Khach hang,Dia diem,Tu ngay,Den ngay,So tien,Hinh thuc,Ghi chu',
+      ...visibleDebtReceipts.map(
+        (r) =>
+          `"${r.code}","${formatIsoToVn(r.receiptDate)}","${r.customerName}","${r.locationName || 'Tat ca diem'}","${formatIsoToVn(r.periodFrom)}","${formatIsoToVn(r.periodTo)}",${r.amount},"${r.paymentMethod === 'cash' ? 'Tien mat' : 'Chuyen khoan'}","${(r.note || '').replace(/"/g, '""')}"`,
       ),
     ];
 
@@ -785,29 +1170,38 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 print:hidden">
-          {/* Chọn Tháng */}
-          <div className="w-48 bg-white rounded-xl">
-            <FormControl fullWidth size="small">
-              <Select
-                value={selectedMonthKey}
-                onChange={(e) => setSelectedMonthKey(e.target.value)}
-                sx={{
-                  ...commonSelectSx,
-                  height: '36px',
-                  fontSize: '12.5px',
-                  fontWeight: 800,
-                }}
-                MenuProps={commonMenuProps}
-              >
-                {monthOptions.map((m) => (
-                  <MenuItem key={m.value} value={m.value}>
-                    <span className="text-xs font-bold">{m.label}</span>
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          {/* Chuyển nhanh tháng trước / sau + Chọn khoảng ngày chuẩn DateRangePicker (mặc định 1 tháng) */}
+          <button
+            type="button"
+            onClick={() => shiftByMonth(-1)}
+            title="Lùi 1 tháng"
+            className="h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 text-xs font-extrabold text-slate-200 transition cursor-pointer"
+          >
+            ‹ Tháng trước
+          </button>
+          <div className="w-[295px] bg-white rounded-xl">
+            <DateRangePicker
+              value={dateRange}
+              onChange={(next) => {
+                if (next.from || next.to) {
+                  setDateRange({
+                    from: next.from ?? next.to,
+                    to: next.to ?? next.from,
+                  });
+                }
+              }}
+              placeholder={['Từ ngày', 'Đến ngày']}
+            />
           </div>
+          <button
+            type="button"
+            onClick={() => shiftByMonth(1)}
+            title="Tiến 1 tháng"
+            className="h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 text-xs font-extrabold text-slate-200 transition cursor-pointer"
+          >
+            Tháng sau ›
+          </button>
 
           <button
             type="button"
@@ -1330,7 +1724,7 @@ export const MonthlyFinancialReportPage: React.FC = () => {
       </div>
 
       {/* ===================================================================== */}
-      {/* KHỐI DƯỚI: BẢNG CÔNG NỢ KHÁCH HÀNG CÒN NỢ TRONG THÁNG                 */}
+      {/* KHỐI C: BẢNG TỔNG HỢP CÔNG NỢ KHÁCH HÀNG (DƯ NỢ GỐC - PHÁT SINH - THU) */}
       {/* ===================================================================== */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
         <div className="bg-[#0f172a] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -1340,7 +1734,11 @@ export const MonthlyFinancialReportPage: React.FC = () => {
               C. BẢNG TỔNG HỢP CÔNG NỢ KHÁCH HÀNG TRONG {monthDisplayLabel}
             </span>
           </div>
-          <div className="flex items-center gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="text-amber-300 font-bold">
+              Dư nợ gốc: <strong>{fmtSpace(financialSummary.totalBaseDebt)} đ</strong>
+            </span>
+            <span className="text-slate-500">|</span>
             <span className="text-emerald-300 font-bold">
               Đã thanh toán: <strong>{fmtSpace(financialSummary.totalPaidAmount)} đ</strong>
             </span>
@@ -1348,6 +1746,14 @@ export const MonthlyFinancialReportPage: React.FC = () => {
             <span className="text-rose-300 font-extrabold">
               Còn nợ: <strong>{fmtSpace(financialSummary.totalUnpaidDebt)} đ</strong>
             </span>
+            <button
+              type="button"
+              onClick={() => openCollectModal()}
+              className="ml-1 inline-flex items-center gap-1.5 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 text-xs font-extrabold text-white shadow-xs transition cursor-pointer print:hidden"
+            >
+              <PlusOutlined />
+              <span>Lập phiếu thu</span>
+            </button>
           </div>
         </div>
 
@@ -1355,14 +1761,19 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
             <thead className="bg-slate-100 text-slate-800 font-extrabold uppercase text-[11px]">
               <tr>
-                <th className="px-4 py-3 text-center w-12">STT</th>
-                <th className="px-4 py-3">Khách Hàng</th>
-                <th className="px-4 py-3">Điểm Giao Hàng</th>
-                <th className="px-4 py-3 text-center">Số Phiếu</th>
-                <th className="px-4 py-3 text-right">Tổng Tiền Tháng</th>
-                <th className="px-4 py-3 text-right text-emerald-700">Đã Thanh Toán</th>
-                <th className="px-4 py-3 text-right text-rose-700">Công Nợ Còn Nợ</th>
-                <th className="px-4 py-3 text-center print:hidden">Trạng Thái Thu Nợ</th>
+                <th className="px-3 py-3 text-center w-10">STT</th>
+                <th className="px-3 py-3">Khách Hàng</th>
+                <th className="px-3 py-3">Điểm Giao Hàng</th>
+                <th
+                  className="px-3 py-3 text-right w-40 text-amber-800"
+                  title="Dư nợ gốc = Dư nợ cũ (sửa trực tiếp được) + Nợ tồn các tháng trước"
+                >
+                  Dư Nợ Gốc
+                </th>
+                <th className="px-3 py-3 text-right w-36">Tổng Tiền Tháng</th>
+                <th className="px-3 py-3 text-right w-36 text-emerald-700">Đã Thanh Toán</th>
+                <th className="px-3 py-3 text-right w-36 text-rose-700">Còn Nợ</th>
+                <th className="px-3 py-3 text-center w-44 print:hidden">Thao Tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -1372,85 +1783,179 @@ export const MonthlyFinancialReportPage: React.FC = () => {
                     colSpan={8}
                     className="px-4 py-10 text-center text-slate-400 font-medium"
                   >
-                    Chưa có phiếu giao hàng / xuất kho nào phát sinh trong {monthDisplayLabel}.
+                    Chưa có công nợ hoặc phiếu xuất kho nào phát sinh trong {monthDisplayLabel}.
                   </td>
                 </tr>
               ) : (
                 financialSummary.customerDebts.map((cust, idx) => {
-                  const isAllPaid = cust.totalUnpaid === 0;
+                  const isPaidOff = cust.totalUnpaid <= 0;
+                  const custKey = cust.customerId ? String(cust.customerId) : '';
+                  const isEditingOld = custKey !== '' && editingOpeningDebt[custKey] !== undefined;
                   return (
                     <tr
                       key={cust.customerName}
                       className={`hover:bg-slate-50/80 transition ${
-                        !isAllPaid ? 'bg-rose-50/20' : ''
+                        !isPaidOff ? 'bg-rose-50/20' : 'bg-emerald-50/20'
                       }`}
                     >
-                      <td className="px-4 py-3 text-center font-bold text-slate-400">
+                      <td className="px-3 py-3 text-center font-bold text-slate-400">
                         {idx + 1}
                       </td>
-                      <td className="px-4 py-3 font-extrabold text-slate-900 text-[13px]">
-                        {cust.customerName}
+                      <td className="px-3 py-3">
+                        <button
+                          type="button"
+                          onClick={() => openCustomerLocationDetail(cust.customerName)}
+                          className="text-left group cursor-pointer"
+                          title="Bấm để xem chi tiết công nợ từng địa điểm theo khoảng thời gian"
+                        >
+                          <div className="font-extrabold text-slate-900 text-[13px] group-hover:text-blue-700 flex items-center gap-1.5">
+                            <span>{cust.customerName}</span>
+                            <EyeOutlined className="text-[11px] text-slate-400 group-hover:text-blue-600" />
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-medium">
+                            {cust.orderCount} phiếu trong tháng
+                          </div>
+                        </button>
                       </td>
-                      <td className="px-4 py-3 text-slate-600 font-medium">
-                        {cust.locations.join(', ') || '—'}
+                      <td className="px-3 py-3 text-slate-600 font-medium max-w-[260px]">
+                        <button
+                          type="button"
+                          onClick={() => openCustomerLocationDetail(cust.customerName)}
+                          className="text-left hover:text-blue-700 transition cursor-pointer line-clamp-2"
+                          title="Bấm để xem chi tiết công nợ từng điểm"
+                        >
+                          {cust.locations.join(', ') || '—'}
+                        </button>
                       </td>
-                      <td className="px-4 py-3 text-center font-bold text-slate-700">
-                        {cust.orderCount} phiếu
-                        {cust.unpaidOrderCount > 0 && (
-                          <span className="ml-1 text-[11px] font-extrabold text-rose-600">
-                            ({cust.unpaidOrderCount} nợ)
+                      <td className="px-3 py-3 text-right">
+                        {cust.customerId ? (
+                          isEditingOld ? (
+                            <div className="inline-flex items-center gap-1">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                autoFocus
+                                value={
+                                  parseRawNumber(editingOpeningDebt[custKey]) > 0
+                                    ? fmtSpace(parseRawNumber(editingOpeningDebt[custKey]))
+                                    : editingOpeningDebt[custKey]
+                                }
+                                onChange={(e) =>
+                                  setEditingOpeningDebt((prev) => ({
+                                    ...prev,
+                                    [custKey]: e.target.value,
+                                  }))
+                                }
+                                onBlur={() =>
+                                  void handleSaveOpeningDebt(
+                                    cust.customerId!,
+                                    cust.customerName,
+                                    cust.openingDebt,
+                                  )
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    void handleSaveOpeningDebt(
+                                      cust.customerId!,
+                                      cust.customerName,
+                                      cust.openingDebt,
+                                    );
+                                  } else if (e.key === 'Escape') {
+                                    setEditingOpeningDebt((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[custKey];
+                                      return copy;
+                                    });
+                                  }
+                                }}
+                                disabled={savingOpeningDebtId === cust.customerId}
+                                className="w-28 rounded-lg border border-amber-400 bg-white px-2 py-1 text-right text-xs font-black text-amber-900 focus:outline-none"
+                              />
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingOpeningDebt((prev) => ({
+                                    ...prev,
+                                    [custKey]: String(Math.round(cust.openingDebt)),
+                                  }))
+                                }
+                                title="Bấm để sửa trực tiếp Dư nợ cũ ban đầu của khách hàng"
+                                className="inline-flex items-center gap-1 font-extrabold text-amber-800 hover:text-blue-700 hover:underline cursor-pointer tabular-nums"
+                              >
+                                <span>{fmtSpace(cust.baseDebt)} đ</span>
+                                <EditOutlined className="text-[10px] text-slate-400" />
+                              </button>
+                              {cust.priorCarryDebt !== 0 && (
+                                <span className="text-[10px] text-slate-400 font-medium">
+                                  Nợ cũ: {fmtSpace(cust.openingDebt)} • Tồn kỳ trước:{' '}
+                                  {fmtSpace(cust.priorCarryDebt)}
+                                </span>
+                              )}
+                            </div>
+                          )
+                        ) : (
+                          <span className="font-bold text-slate-600 tabular-nums">
+                            {fmtSpace(cust.baseDebt)} đ
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-bold text-slate-900">
+                      <td className="px-3 py-3 text-right font-bold text-slate-900 tabular-nums">
                         {fmtSpace(cust.totalBilled)} đ
                       </td>
-                      <td className="px-4 py-3 text-right font-bold text-emerald-700">
+                      <td className="px-3 py-3 text-right font-bold text-emerald-700 tabular-nums">
                         {fmtSpace(cust.totalPaid)} đ
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-3 py-3 text-right">
                         <span
-                          className={`inline-block rounded-lg px-2.5 py-1 text-xs font-black ${
-                            cust.totalUnpaid > 0
-                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                              : 'bg-slate-100 text-slate-500'
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-black tabular-nums ${
+                            isPaidOff
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : 'bg-rose-100 text-rose-800 border border-rose-200'
                           }`}
                         >
-                          {fmtSpace(cust.totalUnpaid)} đ
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-center print:hidden">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleToggleCustomerPaid(
-                              cust.orders.map((o) => o.id),
-                              isAllPaid,
-                            )
-                          }
-                          title={
-                            isAllPaid
-                              ? 'Bấm để chuyển lại trạng thái Còn nợ'
-                              : 'Bấm để xác nhận Đã thu đủ công nợ'
-                          }
-                          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
-                            isAllPaid
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                              : 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
-                          }`}
-                        >
-                          {isAllPaid ? (
+                          {isPaidOff ? (
                             <>
                               <CheckCircleOutlined className="text-emerald-600" />
-                              <span>Đã thu đủ</span>
+                              <span>
+                                {cust.totalUnpaid < 0
+                                  ? `Dư ${fmtSpace(Math.abs(cust.totalUnpaid))} đ`
+                                  : 'Hết nợ (0 đ)'}
+                              </span>
                             </>
                           ) : (
-                            <>
-                              <ClockCircleOutlined className="text-amber-600" />
-                              <span>Còn nợ</span>
-                            </>
+                            <span>{fmtSpace(cust.totalUnpaid)} đ</span>
                           )}
-                        </button>
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-center print:hidden">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openCustomerLocationDetail(cust.customerName)}
+                            className="inline-flex items-center gap-1 h-8 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 px-2.5 text-[11px] font-bold text-slate-700 shadow-2xs transition cursor-pointer"
+                            title="Xem công nợ theo từng địa điểm"
+                          >
+                            <EyeOutlined />
+                            <span>Điểm</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openCollectModal({
+                                customerId: cust.customerId,
+                                suggestedAmount: Math.max(0, cust.totalUnpaid),
+                              })
+                            }
+                            className="inline-flex items-center gap-1 h-8 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-[11px] font-extrabold text-white shadow-2xs transition cursor-pointer"
+                            title="Lập phiếu thu nợ nhanh cho khách hàng này"
+                          >
+                            <DollarOutlined />
+                            <span>Thu nợ</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1460,16 +1965,19 @@ export const MonthlyFinancialReportPage: React.FC = () => {
             {financialSummary.customerDebts.length > 0 && (
               <tfoot className="bg-slate-900 text-white font-extrabold text-xs">
                 <tr>
-                  <td colSpan={4} className="px-4 py-3 text-right uppercase">
+                  <td colSpan={3} className="px-4 py-3 text-right uppercase">
                     TỔNG CỘNG CÔNG NỢ {monthDisplayLabel}:
                   </td>
-                  <td className="px-4 py-3 text-right text-sm font-black">
+                  <td className="px-3 py-3 text-right text-sm font-black text-amber-300 tabular-nums">
+                    {fmtSpace(financialSummary.totalBaseDebt)} đ
+                  </td>
+                  <td className="px-3 py-3 text-right text-sm font-black tabular-nums">
                     {fmtSpace(financialSummary.totalRevenueAfterVat)} đ
                   </td>
-                  <td className="px-4 py-3 text-right text-sm font-black text-emerald-300">
+                  <td className="px-3 py-3 text-right text-sm font-black text-emerald-300 tabular-nums">
                     {fmtSpace(financialSummary.totalPaidAmount)} đ
                   </td>
-                  <td className="px-4 py-3 text-right text-sm font-black text-rose-300">
+                  <td className="px-3 py-3 text-right text-sm font-black text-rose-300 tabular-nums">
                     {fmtSpace(financialSummary.totalUnpaidDebt)} đ
                   </td>
                   <td className="print:hidden" />
@@ -1479,6 +1987,375 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* ===================================================================== */}
+      {/* KHỐI D: DANH SÁCH PHIẾU THU CÔNG NỢ (LƯU TRONG MYSQL)                 */}
+      {/* ===================================================================== */}
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
+        <div className="bg-[#0f172a] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <WalletOutlined className="text-emerald-400 text-sm" />
+            <span className="text-xs font-extrabold uppercase tracking-wider">
+              D. LỊCH SỬ PHIẾU THU CÔNG NỢ ({visibleDebtReceipts.length} PHIẾU)
+            </span>
+          </div>
+          <div className="inline-flex items-center rounded-xl bg-slate-800 p-0.5 border border-slate-700 print:hidden">
+            <button
+              type="button"
+              onClick={() => setReceiptShowAllMonths(false)}
+              className={`h-7 rounded-lg px-3 text-[11px] font-extrabold transition cursor-pointer ${
+                !receiptShowAllMonths
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {monthDisplayLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => setReceiptShowAllMonths(true)}
+              className={`h-7 rounded-lg px-3 text-[11px] font-extrabold transition cursor-pointer ${
+                receiptShowAllMonths
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Tất cả tháng
+            </button>
+          </div>
+        </div>
+
+        {/* Thanh lọc khách hàng đồng bộ giao diện với các trang khác */}
+        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+          <div className="w-full sm:w-80">
+            <SearchableFilterSelect
+              value={receiptFilterCustomerId}
+              onChange={(val) => setReceiptFilterCustomerId(val)}
+              options={masterCustomers
+                .filter((c) => c.active !== false)
+                .map(
+                  (c): FilterSelectOption => ({
+                    value: String(c.id),
+                    label: c.name,
+                  }),
+                )
+                .sort((a, b) => a.label.localeCompare(b.label, 'vi'))}
+              placeholder="Tất cả khách hàng"
+              searchPlaceholder="Tìm nhanh khách hàng..."
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              openCollectModal(
+                receiptFilterCustomerId
+                  ? { customerId: Number(receiptFilterCustomerId) }
+                  : undefined,
+              )
+            }
+            className="inline-flex items-center gap-1.5 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 text-xs font-extrabold text-white shadow-xs transition cursor-pointer"
+          >
+            <PlusOutlined />
+            <span>Tạo phiếu thu mới</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+            <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px]">
+              <tr>
+                <th className="px-3 py-2.5 w-32">Mã Phiếu</th>
+                <th className="px-3 py-2.5 w-28">Ngày Thu</th>
+                <th className="px-3 py-2.5">Khách Hàng</th>
+                <th className="px-3 py-2.5">Địa Điểm</th>
+                <th className="px-3 py-2.5 w-44">Kỳ Công Nợ</th>
+                <th className="px-3 py-2.5 text-right w-36 text-emerald-700">Số Tiền Thu</th>
+                <th className="px-3 py-2.5">Hình Thức / Ghi Chú</th>
+                <th className="px-3 py-2.5 text-center w-14 print:hidden">Xoá</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 bg-white">
+              {visibleDebtReceipts.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-4 py-8 text-center text-slate-400 font-medium"
+                  >
+                    Chưa có phiếu thu nào {receiptShowAllMonths ? '' : `trong ${monthDisplayLabel}`}. Bấm nút &quot;Thu nợ&quot; ở bảng trên để tạo phiếu thu nhanh.
+                  </td>
+                </tr>
+              ) : (
+                visibleDebtReceipts.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50/80">
+                    <td className="px-3 py-2.5 font-mono font-extrabold text-slate-900">
+                      {r.code}
+                    </td>
+                    <td className="px-3 py-2.5 font-semibold text-slate-700">
+                      {formatIsoToVn(r.receiptDate)}
+                    </td>
+                    <td className="px-3 py-2.5 font-bold text-slate-900">
+                      {r.customerName}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-600 font-medium">
+                      {r.locationName ? (
+                        <span className="inline-block rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-800">
+                          {r.locationName}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 italic">Tất cả điểm</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-600 font-medium">
+                      {r.periodFrom || r.periodTo
+                        ? `${formatIsoToVn(r.periodFrom)} → ${formatIsoToVn(r.periodTo)}`
+                        : '—'}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-black text-emerald-700 tabular-nums">
+                      +{fmtSpace(r.amount)} đ
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-600">
+                      <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 mr-1.5">
+                        {r.paymentMethod === 'cash' ? 'Tiền mặt' : 'CK'}
+                      </span>
+                      <span>{r.note || '—'}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-center print:hidden">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteReceipt(r)}
+                        className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center transition cursor-pointer"
+                        title="Xoá phiếu thu này"
+                      >
+                        <DeleteOutlined />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* POPUP 1: CHI TIẾT CÔNG NỢ TỪNG ĐỊA ĐIỂM THEO BỘ LỌC THỜI GIAN */}
+      {detailCustomerObj && detailLocationBreakdown && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-4"
+          onClick={() => setDetailCustomerKey(null)}
+        >
+          <div
+            className="w-full max-w-6xl min-h-[72vh] max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0b1329] text-white px-6 py-4 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="text-base sm:text-lg font-black tracking-wide uppercase">
+                  CÔNG NỢ TỪNG ĐIỂM: {detailCustomerObj.customerName}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
+                  Dư nợ gốc: <strong>{fmtSpace(detailCustomerObj.baseDebt)} đ</strong> • Còn nợ hiện tại:{' '}
+                  <strong className={detailCustomerObj.totalUnpaid <= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                    {detailCustomerObj.totalUnpaid <= 0
+                      ? '0 đ (Hết nợ)'
+                      : `${fmtSpace(detailCustomerObj.totalUnpaid)} đ`}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailCustomerKey(null)}
+                className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition cursor-pointer"
+              >
+                <CloseOutlined />
+              </button>
+            </div>
+
+            {/* Bộ lọc thời gian chuẩn DateRangePicker giống các trang khác */}
+            <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-extrabold text-slate-700">Lọc thời gian:</span>
+                <div className="w-[295px]">
+                  <DateRangePicker
+                    value={{
+                      from: detailFromDate
+                        ? new Date(`${detailFromDate}T00:00:00`)
+                        : undefined,
+                      to: detailToDate
+                        ? new Date(`${detailToDate}T00:00:00`)
+                        : undefined,
+                    }}
+                    onChange={(range) => {
+                      const fmt = (d?: Date) =>
+                        d
+                          ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                          : '';
+                      setDetailFromDate(fmt(range.from));
+                      setDetailToDate(fmt(range.to));
+                    }}
+                    placeholder={['Từ ngày', 'Đến ngày']}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const b = getMonthBounds(selectedMonthKey);
+                    setDetailFromDate(b.startIso);
+                    setDetailToDate(b.endIso);
+                  }}
+                  className="h-9 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 px-3.5 text-xs font-bold text-slate-700 transition cursor-pointer"
+                >
+                  Tháng {selectedMonthKey.split('-')[1]}/{selectedMonthKey.split('-')[0]}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const [y, m] = selectedMonthKey.split('-').map(Number);
+                    const prevY = m === 1 ? y - 1 : y;
+                    const prevM = m === 1 ? 12 : m - 1;
+                    const b = getMonthBounds(`${prevY}-${String(prevM).padStart(2, '0')}`);
+                    setDetailFromDate(b.startIso);
+                    setDetailToDate(b.endIso);
+                  }}
+                  className="h-9 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 px-3.5 text-xs font-bold text-slate-700 transition cursor-pointer"
+                >
+                  Tháng trước
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailFromDate('');
+                    setDetailToDate('');
+                  }}
+                  className="h-9 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 px-3.5 text-xs font-bold text-slate-700 transition cursor-pointer"
+                >
+                  Tất cả thời gian
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs sm:text-[13px]">
+                <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] sticky top-0 z-10">
+                  <tr>
+                    <th className="px-5 py-3">Địa Điểm Giao Hàng</th>
+                    <th className="px-4 py-3 text-center w-24">Số PXK</th>
+                    <th className="px-4 py-3 text-right w-40">Phát Sinh Kỳ</th>
+                    <th className="px-4 py-3 text-right w-40 text-emerald-700">Thu Riêng Điểm</th>
+                    <th className="px-4 py-3 text-right w-40 text-rose-700">Còn Lại Kỳ</th>
+                    <th className="px-4 py-3 text-center w-40">Thao Tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {detailLocationBreakdown.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
+                        Không có dữ liệu phát sinh trong khoảng thời gian đã chọn.
+                      </td>
+                    </tr>
+                  ) : (
+                    detailLocationBreakdown.rows.map((loc) => {
+                      const locRemain = loc.totalBilled - loc.locationReceipts;
+                      return (
+                        <tr key={loc.locationName} className="hover:bg-slate-50">
+                          <td className="px-5 py-3.5 font-bold text-slate-900">
+                            {loc.locationName}
+                          </td>
+                          <td className="px-4 py-3.5 text-center font-semibold text-slate-600">
+                            {loc.orderCount}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-bold text-slate-900 tabular-nums">
+                            {fmtSpace(loc.totalBilled)} đ
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-bold text-emerald-700 tabular-nums">
+                            {fmtSpace(loc.locationReceipts)} đ
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-black tabular-nums">
+                            <span
+                              className={`inline-block rounded-lg px-2.5 py-1 ${
+                                locRemain <= 0
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-50 text-rose-700'
+                              }`}
+                            >
+                              {fmtSpace(Math.max(0, locRemain))} đ
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailCustomerKey(null);
+                                openCollectModal({
+                                  customerId: detailCustomerObj.customerId,
+                                  locationId: loc.locationId,
+                                  periodFrom: detailFromDate,
+                                  periodTo: detailToDate,
+                                  suggestedAmount: Math.max(0, locRemain),
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 whitespace-nowrap h-8 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 text-xs font-extrabold text-white shadow-2xs transition cursor-pointer"
+                            >
+                              <DollarOutlined />
+                              <span>Thu điểm này</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+              <div className="text-slate-600 font-semibold">
+                Tổng phát sinh kỳ lọc:{' '}
+                <strong className="text-slate-900">
+                  {fmtSpace(detailLocationBreakdown.totalBilledInRange)} đ
+                </strong>
+                {detailLocationBreakdown.generalReceiptsInRange > 0 && (
+                  <span className="ml-2 text-emerald-700">
+                    • Phiếu thu chung KH trong kỳ:{' '}
+                    <strong>{fmtSpace(detailLocationBreakdown.generalReceiptsInRange)} đ</strong>
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDetailCustomerKey(null);
+                  openCollectModal({
+                    customerId: detailCustomerObj.customerId,
+                    periodFrom: detailFromDate,
+                    periodTo: detailToDate,
+                    suggestedAmount: Math.max(
+                      0,
+                      detailLocationBreakdown.totalBilledInRange -
+                        detailLocationBreakdown.totalReceiptsInRange,
+                    ),
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 h-9 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 text-xs font-extrabold text-white shadow-xs transition cursor-pointer"
+              >
+                <DollarOutlined />
+                <span>Thu nợ chung cả khách hàng</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP 2: THU NỢ NHANH (DÙNG CHUNG DebtReceiptModal) */}
+      <DebtReceiptModal
+        open={collectModalOpen}
+        defaults={collectModalDefaults}
+        allOrders={allOrders}
+        debtReceipts={debtReceipts}
+        onClose={() => setCollectModalOpen(false)}
+        onCreated={(created) => setDebtReceipts((prev) => [created, ...prev])}
+      />
       {/* POPUP CHI TIẾT LƯƠNG SHIP THEO TỪNG PXK TRONG THÁNG */}
       {selectedShipperDetail && (
         <div

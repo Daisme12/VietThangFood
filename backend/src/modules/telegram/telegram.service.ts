@@ -5,6 +5,13 @@ import {
   ParsedAiOrderCard,
 } from '../orders/order-ai-parser.service';
 import { OrdersService } from '../orders/orders.service';
+import {
+  PxkSlipScannerService,
+  ScannedPxkCard,
+} from '../orders/pxk-slip-scanner.service';
+import { normalizeVnText } from '../orders/utils/ai-vision.util';
+import { DebtReceiptsService } from '../reports/debt-receipts.service';
+import { TelegramAgentService } from './telegram-agent.service';
 
 interface TelegramPhotoSize {
   file_id: string;
@@ -22,6 +29,7 @@ interface TelegramUpdate {
     text?: string;
     caption?: string;
     photo?: TelegramPhotoSize[];
+    media_group_id?: string;
   };
   callback_query?: {
     id: string;
@@ -59,11 +67,44 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     string,
     { orders: ParsedAiOrderCard[]; createdAt: number }
   >();
+  private readonly pendingPxkBatches = new Map<
+    string,
+    { cards: ScannedPxkCard[]; createdAt: number }
+  >();
+  private readonly pxkConfirmInProgress = new Set<string>();
+  private readonly pendingDebtReceipts = new Map<
+    string,
+    {
+      customerId: number;
+      customerName: string;
+      locationId: number | null;
+      locationName: string | null;
+      receiptDate: string;
+      periodFrom: string | null;
+      periodTo: string | null;
+      amount: number;
+      paymentMethod: 'transfer' | 'cash';
+      note: string | null;
+      createdAt: number;
+    }
+  >();
+  private readonly debtReceiptInProgress = new Set<string>();
+  private readonly recentChatPhotos = new Map<
+    string,
+    Array<{ fileId: string; at: number }>
+  >();
+  private readonly pendingMediaGroups = new Map<
+    string,
+    { chatId: number; fileIds: string[]; caption: string; timer: NodeJS.Timeout }
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly orderAiParser?: OrderAiParserService,
     @Optional() private readonly ordersService?: OrdersService,
+    @Optional() private readonly pxkSlipScanner?: PxkSlipScannerService,
+    @Optional() private readonly telegramAgent?: TelegramAgentService,
+    @Optional() private readonly debtReceiptsService?: DebtReceiptsService,
   ) {}
 
   private get botToken(): string {
@@ -72,6 +113,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private get allowedChatId(): string {
     return (process.env.TELEGRAM_CHAT_ID ?? '').trim();
+  }
+
+  private get agentChatId(): string {
+    return (process.env.TELEGRAM_AGENT_CHAT_ID ?? '').trim();
+  }
+
+  private isAllowedChat(chatId: number): boolean {
+    const idStr = String(chatId);
+    if (!this.allowedChatId && !this.agentChatId) return true;
+    if (this.allowedChatId && idStr === this.allowedChatId) return true;
+    if (this.agentChatId && idStr === this.agentChatId) return true;
+    return false;
+  }
+
+  private isAgentChat(chatId: number): boolean {
+    return Boolean(this.agentChatId && String(chatId) === this.agentChatId);
+  }
+
+  private async getDefaultAdminUserId(): Promise<number> {
+    const adminUser = await this.prisma.user.findFirst({
+      where: { role: 'admin', isHidden: false },
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    });
+    return adminUser?.id ?? 1;
   }
 
   private get isPollingEnabled(): boolean {
@@ -105,6 +171,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       clearInterval(this.rolloverTimer);
       this.rolloverTimer = null;
     }
+    for (const grp of this.pendingMediaGroups.values()) {
+      clearTimeout(grp.timer);
+    }
+    this.pendingMediaGroups.clear();
   }
 
   /**
@@ -139,9 +209,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }, 30_000);
   }
 
-  async sendNightlyUnfulfilledPghSummary(sourceDateIso: string): Promise<void> {
-    if (!this.allowedChatId || !this.ordersService) return;
-    const chatId = Number(this.allowedChatId);
+  async sendNightlyUnfulfilledPghSummary(
+    sourceDateIso: string,
+    overrideChatId?: number,
+  ): Promise<void> {
+    const chatId = overrideChatId ?? (this.allowedChatId ? Number(this.allowedChatId) : 0);
+    if (!chatId || !this.ordersService) return;
     const { items } = await this.ordersService.getUnfulfilledPghForDate(sourceDateIso);
     const displayDate = sourceDateIso.split('-').reverse().join('/');
 
@@ -223,6 +296,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async registerBotCommands(): Promise<void> {
     const commands = [
       { command: 'order', description: 'Đặt đơn AI từ tin nhắn hoặc ảnh chụp (VD: /order ...)' },
+      { command: 'pxk', description: 'Quét ảnh phiếu giao hàng đối soát & tạo PXK hàng loạt' },
       { command: 'viettat', description: 'Xem / dạy từ viết tắt cho AI (VD: /viettat ngô = Sữa Ngô)' },
       { command: 'donhang', description: 'Tổng đơn hàng & danh sách địa điểm giao' },
       { command: 'doanhthu', description: 'Tổng doanh thu hôm nay & lũy kế tháng' },
@@ -235,6 +309,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       { command: 'nhapkho', description: 'Tổng chi phí nhập kho ngày & tháng' },
       { command: 'tonkho', description: 'Cảnh báo tồn kho nguyên vật liệu sắp hết' },
       { command: 'baocao', description: 'Báo cáo tổng hợp đầy đủ 4 chỉ số chính' },
+      { command: 'chatid', description: 'Xem Chat ID của nhóm hiện tại' },
       { command: 'help', description: 'Xem hướng dẫn cú pháp & mẫu câu hỏi' },
     ];
     await this.callTelegramApi('setMyCommands', { commands });
@@ -246,6 +321,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.callTelegramApi('setMyCommands', {
         commands,
         scope: { type: 'chat', chat_id: Number(this.allowedChatId) },
+      });
+    }
+    if (this.agentChatId) {
+      await this.callTelegramApi('setMyCommands', {
+        commands,
+        scope: { type: 'chat', chat_id: Number(this.agentChatId) },
       });
     }
   }
@@ -368,6 +449,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
                 upd.message.chat.id,
                 incomingText,
                 bestPhotoFileId,
+                upd.message.media_group_id,
               );
             } else if (upd.callback_query) {
               await this.handleCallbackQuery(upd.callback_query);
@@ -1091,7 +1173,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const chatId = cb.message?.chat.id;
     if (!chatId) return;
-    if (this.allowedChatId && String(chatId) !== this.allowedChatId) return;
+    if (!this.isAllowedChat(chatId)) return;
 
     const data = cb.data || '';
     const actor =
@@ -1159,12 +1241,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         } else {
           this.rolloverInProgress.add(sourceIso);
           try {
-            const adminUser = await this.prisma.user.findFirst({
-              where: { role: 'admin', isHidden: false },
-              orderBy: { id: 'asc' },
-              select: { id: true },
-            });
-            const actorUserId = adminUser?.id ?? 1;
+            const actorUserId = await this.getDefaultAdminUserId();
             const res = await this.ordersService.rolloverUnfulfilledPghToNextDay(
               actorUserId,
               sourceIso,
@@ -1200,6 +1277,37 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           }
         }
       }
+    } else if (data.startsWith('pxkscan:')) {
+      const [, action, draftId] = data.split(':');
+      if (action === 'cancel') {
+        this.pendingPxkBatches.delete(draftId);
+        resultMsg = `❌ <b>ĐÃ HỦY LÔ QUÉT PXK</b>\n• Người hủy: ${this.escapeHtml(actor)}`;
+        toastText = 'Đã hủy lô PXK!';
+      } else if (action === 'confirm') {
+        if (!this.pendingPxkBatches.has(draftId) || this.pxkConfirmInProgress.has(draftId)) {
+          toastText = 'Lô PXK này đã được xử lý trước đó!';
+        } else {
+          resultMsg = await this.confirmPxkBatchDraft(draftId, actor);
+          toastText = 'Đã duyệt & tạo PXK!';
+        }
+      }
+    } else if (data.startsWith('debtreceipt:')) {
+      const [, action, draftId] = data.split(':');
+      if (action === 'cancel') {
+        this.pendingDebtReceipts.delete(draftId);
+        resultMsg = `❌ <b>ĐÃ HỦY PHIẾU THU NHÁP</b>\n• Người hủy: ${this.escapeHtml(actor)}`;
+        toastText = 'Đã hủy phiếu thu!';
+      } else if (action === 'confirm') {
+        if (
+          !this.pendingDebtReceipts.has(draftId) ||
+          this.debtReceiptInProgress.has(draftId)
+        ) {
+          toastText = 'Phiếu thu này đã được duyệt trước đó!';
+        } else {
+          resultMsg = await this.confirmDebtReceiptDraft(draftId, actor);
+          toastText = 'Đã duyệt & lưu phiếu thu!';
+        }
+      }
     } else if (data.startsWith('reject:')) {
       const [, idStr] = data.split(':');
       resultMsg = await this.approveOrRejectUser(Number(idStr), 'reject', 'staff', actor);
@@ -1229,6 +1337,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       '',
       `<b>📌 Danh sách lệnh nhanh:</b>`,
       `• <code>/order [tin nhắn hoặc gửi ảnh]</code> — AI tự tách đơn &amp; bấm Duyệt tạo PGH`,
+      `• <code>/pxk</code> — Quét ảnh phiếu giao hàng đối soát &amp; bấm Duyệt tạo PXK hàng loạt`,
       `• <code>/viettat [từ] = [tên món/điểm]</code> — Dạy từ viết tắt cho AI nhớ vĩnh viễn`,
       `• <code>/donhang</code> — Tổng đơn hàng &amp; danh sách địa điểm giao`,
       `• <code>/doanhthu</code> — Tổng doanh thu ngày &amp; lũy kế tháng`,
@@ -1577,18 +1686,705 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  private rememberChatPhoto(chatId: number, fileId: string): number {
+    const key = String(chatId);
+    const now = Date.now();
+    const list = (this.recentChatPhotos.get(key) ?? []).filter(
+      (item) => now - item.at < 5 * 60 * 1000,
+    );
+    if (!list.some((item) => item.fileId === fileId)) {
+      list.push({ fileId, at: now });
+    }
+    if (list.length > 30) {
+      list.splice(0, list.length - 30);
+    }
+    this.recentChatPhotos.set(key, list);
+    return list.length;
+  }
+
+  private getRecentChatPhotos(chatId: number): string[] {
+    const key = String(chatId);
+    const now = Date.now();
+    const list = (this.recentChatPhotos.get(key) ?? []).filter(
+      (item) => now - item.at < 5 * 60 * 1000,
+    );
+    this.recentChatPhotos.set(key, list);
+    return list.map((item) => item.fileId);
+  }
+
+  private popRecentChatPhotos(chatId: number): string[] {
+    const ids = this.getRecentChatPhotos(chatId);
+    this.recentChatPhotos.delete(String(chatId));
+    return ids;
+  }
+
+  private enqueueMediaGroupPhoto(
+    chatId: number,
+    mediaGroupId: string,
+    fileId: string,
+    caption: string,
+  ): void {
+    const key = `${chatId}:${mediaGroupId}`;
+    const existing = this.pendingMediaGroups.get(key);
+    if (existing) {
+      clearTimeout(existing.timer);
+      if (!existing.fileIds.includes(fileId)) {
+        existing.fileIds.push(fileId);
+      }
+      if (!existing.caption && caption.trim()) {
+        existing.caption = caption.trim();
+      }
+      existing.timer = setTimeout(() => {
+        void this.flushMediaGroup(key);
+      }, 1800);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void this.flushMediaGroup(key);
+    }, 1800);
+    this.pendingMediaGroups.set(key, {
+      chatId,
+      fileIds: [fileId],
+      caption: caption.trim(),
+      timer,
+    });
+  }
+
+  private async flushMediaGroup(key: string): Promise<void> {
+    const entry = this.pendingMediaGroups.get(key);
+    if (!entry) return;
+    this.pendingMediaGroups.delete(key);
+
+    const { chatId, fileIds, caption } = entry;
+    if (/^\/pxk(?:@\w+)?(?:\s|$)/i.test(caption)) {
+      await this.handlePxkScanFromTelegram(chatId, fileIds);
+      return;
+    }
+    if (/^\/(?:order|datdon)(?:@\w+)?(?:\s|$)/i.test(caption)) {
+      const bodyText = caption.replace(/^\/(?:order|datdon)(?:@\w+)?\s*/i, '').trim();
+      await this.handleAiOrderFromTelegram(chatId, bodyText, fileIds[0]);
+      return;
+    }
+
+    // Lưu toàn bộ file_id vào bộ nhớ tạm 5 phút (nhẹ RAM, chưa tải ảnh)
+    let totalBuffered = 0;
+    for (const fid of fileIds) {
+      totalBuffered = this.rememberChatPhoto(chatId, fid);
+    }
+
+    if (this.isAgentChat(chatId)) {
+      if (caption) {
+        await this.handleAgentChatMessage(chatId, caption);
+      } else {
+        await this.sendMessage(
+          chatId,
+          `📸 Đã nhận <b>${fileIds.length} ảnh</b> (tổng ${totalBuffered} ảnh đang chờ).\nNhắn <i>"kiểm tra mấy phiếu này tạo PXK"</i> hoặc gõ <code>/pxk</code> để AI quét đối soát nhé!`,
+        );
+      }
+    }
+  }
+
+  private async handlePxkScanFromTelegram(
+    chatId: number,
+    rawFileIds: string[],
+  ): Promise<void> {
+    if (!this.pxkSlipScanner || !this.ordersService) {
+      await this.sendMessage(chatId, '⚠️ Tính năng quét ảnh PXK chưa được khởi tạo.');
+      return;
+    }
+
+    const fileIds = Array.from(new Set(rawFileIds)).slice(0, 25);
+    if (fileIds.length === 0) {
+      await this.sendMessage(
+        chatId,
+        '📸 Chưa có ảnh nào để quét PXK.\nHãy gửi 1 hoặc nhiều ảnh phiếu giao hàng vào nhóm rồi gõ <code>/pxk</code> (hoặc gửi kèm caption <code>/pxk</code>).',
+      );
+      return;
+    }
+
+    await this.sendMessage(
+      chatId,
+      `🔍 Đang tải và quét <b>${fileIds.length} ảnh</b> phiếu giao hàng bằng AI + đối soát MySQL...`,
+    );
+
+    const images: Array<{ fileName: string; imageBase64: string; mimeType: string }> = [];
+    for (let i = 0; i < fileIds.length; i++) {
+      const downloaded = await this.downloadTelegramPhotoAsBase64(fileIds[i]);
+      if (downloaded) {
+        images.push({
+          fileName: `telegram-slip-${i + 1}.jpg`,
+          imageBase64: downloaded.base64,
+          mimeType: downloaded.mimeType,
+        });
+      }
+    }
+
+    if (images.length === 0) {
+      await this.sendMessage(chatId, '⚠️ Không tải được ảnh nào từ Telegram.');
+      return;
+    }
+
+    try {
+      const result = await this.pxkSlipScanner.scanPxkSlips(images);
+      const cards = result.results || [];
+      if (cards.length === 0) {
+        await this.sendMessage(chatId, '⚠️ AI không đọc được phiếu nào từ ảnh đã gửi.');
+        return;
+      }
+
+      const readyCards = cards.filter((c) => c.matchedOrderId && !c.alreadyHasPxk);
+      const alreadyCards = cards.filter((c) => c.alreadyHasPxk);
+      const notFoundCards = cards.filter((c) => !c.matchedOrderId);
+
+      const lines: string[] = [
+        `📋 <b>KẾT QUẢ QUÉT ${cards.length} ẢNH PHIẾU GIAO HÀNG</b>`,
+        `• Sẵn sàng tạo PXK: <b>${readyCards.length}</b> | Đã có PXK: <b>${alreadyCards.length}</b> | Không khớp: <b>${notFoundCards.length}</b>`,
+        '',
+      ];
+
+      cards.slice(0, 20).forEach((card, idx) => {
+        const icon = card.alreadyHasPxk
+          ? 'ℹ️'
+          : !card.matchedOrderId
+            ? '❌'
+            : card.deliveryStatus === 'short'
+              ? '🟡'
+              : card.deliveryStatus === 'blurry'
+                ? '⚠️'
+                : '✅';
+        const codeLabel = card.matchedOrderCode || card.detectedCode || `Ảnh #${idx + 1}`;
+        const locLabel = card.locationName || card.detectedLocation || 'Chưa rõ điểm giao';
+        lines.push(`${icon} <b>#${this.escapeHtml(codeLabel)}</b> — ${this.escapeHtml(locLabel)}`);
+
+        if (card.alreadyHasPxk) {
+          lines.push(`   ↳ Đã có PXK (#${this.escapeHtml(card.existingPxkCode || codeLabel)}) — tự động bỏ qua`);
+        } else if (!card.matchedOrderId) {
+          lines.push(`   ↳ ${this.escapeHtml(card.warning || 'Không tìm thấy PGH khớp trong MySQL')}`);
+        } else {
+          const diffs = card.items.filter(
+            (it) => it.actualQty !== it.pghQty || it.returnedQty > 0,
+          );
+          if (diffs.length > 0) {
+            for (const d of diffs.slice(0, 4)) {
+              const parts: string[] = [`${this.escapeHtml(d.productName)}: giao ${d.actualQty}/${d.pghQty}`];
+              if (d.returnedQty > 0) parts.push(`trả ${d.returnedQty}`);
+              lines.push(`   ↳ <i>${parts.join(', ')}</i>`);
+            }
+          } else {
+            lines.push(`   ↳ Giao đủ 100% (${this.formatVnd(card.totalAmount)})`);
+          }
+          if (card.warning) {
+            lines.push(`   ↳ ⚠️ ${this.escapeHtml(card.warning)}`);
+          }
+        }
+      });
+
+      if (cards.length > 20) {
+        lines.push(`... và ${cards.length - 20} phiếu khác.`);
+      }
+
+      if (readyCards.length === 0) {
+        lines.push('', 'ℹ️ Không có phiếu mới nào cần tạo PXK.');
+        await this.sendMessage(chatId, lines.join('\n'));
+        return;
+      }
+
+      // Dọn các lô quá 30 phút
+      const now = Date.now();
+      for (const [k, v] of this.pendingPxkBatches.entries()) {
+        if (now - v.createdAt > 30 * 60 * 1000) this.pendingPxkBatches.delete(k);
+      }
+
+      const draftId = `pxk${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      this.pendingPxkBatches.set(draftId, { cards, createdAt: now });
+
+      lines.push('', `👇 Bấm nút bên dưới để tạo ngay <b>${readyCards.length} PXK</b>:`);
+
+      await this.sendMessage(chatId, lines.join('\n'), {
+        inline_keyboard: [
+          [
+            {
+              text: `✅ Duyệt & Tạo ${readyCards.length} PXK`,
+              callback_data: `pxkscan:confirm:${draftId}`,
+            },
+            {
+              text: '❌ Hủy',
+              callback_data: `pxkscan:cancel:${draftId}`,
+            },
+          ],
+        ],
+      });
+    } catch (err: any) {
+      await this.sendMessage(
+        chatId,
+        `⚠️ Lỗi khi quét ảnh PXK: ${this.escapeHtml(err?.message || 'Unknown error')}`,
+      );
+    }
+  }
+
+  private async confirmPxkBatchDraft(draftId: string, actor: string): Promise<string> {
+    if (!this.ordersService) {
+      return '⚠️ Hệ thống đơn hàng chưa sẵn sàng.';
+    }
+    const draft = this.pendingPxkBatches.get(draftId);
+    if (!draft) {
+      return '⚠️ Lô PXK này đã hết hạn hoặc đã được duyệt trước đó.';
+    }
+    this.pendingPxkBatches.delete(draftId);
+    this.pxkConfirmInProgress.add(draftId);
+
+    try {
+      const userId = await this.getDefaultAdminUserId();
+
+      const payload = draft.cards
+        .filter((c) => c.matchedOrderId && !c.alreadyHasPxk)
+        .map((c) => ({
+          orderId: Number(c.matchedOrderId),
+          note: c.handwrittenSummary || undefined,
+          items: c.items
+            .filter((it) => it.productId != null)
+            .map((it) => ({
+              productId: it.productId!,
+              qtyDelivered: it.actualQty,
+              qtyReturned: it.returnedQty,
+            })),
+        }))
+        .filter((o) => Number.isFinite(o.orderId) && o.items.length > 0);
+
+      if (payload.length === 0) {
+        return 'ℹ️ Không có phiếu hợp lệ nào để tạo PXK.';
+      }
+
+      const res = await this.ordersService.createPxkBatchWithAdjustments(payload, userId);
+      const out: string[] = [
+        `✅ <b>ĐÃ TẠO THÀNH CÔNG ${res.createdCount} PHIẾU XUẤT KHO (PXK)</b>`,
+        `• Người duyệt: <b>${this.escapeHtml(actor)}</b>`,
+      ];
+      if (res.createdCodes.length > 0) {
+        out.push(
+          `• Mã PXK: <b>${res.createdCodes.map((c) => `#${this.escapeHtml(c)}`).join(', ')}</b>`,
+        );
+      }
+      if (res.skipped.length > 0) {
+        out.push('', `⚠️ <b>Bỏ qua ${res.skipped.length} phiếu:</b>`);
+        res.skipped.slice(0, 10).forEach((s) => {
+          out.push(`• ${this.escapeHtml(s.reason)}`);
+        });
+      }
+      return out.join('\n');
+    } catch (err: any) {
+      return `⚠️ Lỗi khi tạo PXK: ${this.escapeHtml(err?.message || 'Unknown error')}`;
+    } finally {
+      this.pxkConfirmInProgress.delete(draftId);
+    }
+  }
+
+  private formatAgentReplyHtml(rawText: string): string {
+    // Chuyển nhẹ markdown **bold** và `code` của LLM sang HTML an toàn cho Telegram
+    const escaped = this.escapeHtml(rawText.trim());
+    return escaped
+      .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+
+  private async handleAgentChatMessage(chatId: number, text: string): Promise<void> {
+    if (!this.telegramAgent) {
+      await this.sendMessage(chatId, '⚠️ Trợ lý AI Agent chưa được khởi tạo.');
+      return;
+    }
+
+    // Hiện trạng thái "đang nhập..." cho tự nhiên
+    void this.callTelegramApi('sendChatAction', {
+      chat_id: chatId,
+      action: 'typing',
+    });
+
+    const recentPhotos = this.getRecentChatPhotos(chatId);
+    const result = await this.telegramAgent.handleAgentMessage(
+      chatId,
+      text,
+      recentPhotos.length > 0,
+      recentPhotos.length,
+    );
+
+    if (result.action?.type === 'create_order_draft') {
+      const photos = this.popRecentChatPhotos(chatId);
+      const latestPhoto = photos.length > 0 ? photos[photos.length - 1] : undefined;
+      await this.handleAiOrderFromTelegram(
+        chatId,
+        result.action.orderText || text,
+        latestPhoto,
+      );
+      return;
+    }
+
+    if (result.action?.type === 'scan_pxk_photos') {
+      const photos = this.popRecentChatPhotos(chatId);
+      await this.handlePxkScanFromTelegram(chatId, photos);
+      return;
+    }
+
+    if (result.action?.type === 'preview_rollover_pgh') {
+      const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const sourceIso = result.action.sourceDate || this.formatUtcIso(vnNow);
+      await this.sendNightlyUnfulfilledPghSummary(sourceIso, chatId);
+      return;
+    }
+
+    if (result.action?.type === 'create_debt_receipt_draft') {
+      const photos = this.popRecentChatPhotos(chatId);
+      const latestPhoto = photos.length > 0 ? photos[photos.length - 1] : undefined;
+      await this.handleDebtReceiptFromTelegram(
+        chatId,
+        result.action.debtReceipt || {},
+        text,
+        latestPhoto,
+      );
+      return;
+    }
+
+    if (result.replyText) {
+      await this.sendMessage(chatId, this.formatAgentReplyHtml(result.replyText));
+    }
+  }
+
+  private async handleDebtReceiptFromTelegram(
+    chatId: number,
+    params: {
+      customerQuery?: string;
+      locationQuery?: string;
+      periodFrom?: string;
+      periodTo?: string;
+      receiptDate?: string;
+      amount?: number;
+      paymentMethod?: 'transfer' | 'cash';
+      noteText?: string;
+    },
+    rawText: string,
+    photoFileId?: string,
+  ): Promise<void> {
+    if (!this.debtReceiptsService) {
+      await this.sendMessage(chatId, '⚠️ Tính năng lập phiếu thu công nợ chưa được khởi tạo.');
+      return;
+    }
+
+    let amount = Number(params.amount ?? 0);
+    let receiptDate = params.receiptDate || '';
+    let transferNote = '';
+    let senderName = '';
+
+    if (photoFileId && this.telegramAgent) {
+      await this.sendMessage(chatId, '🔎 Đang đọc ảnh biên lai chuyển khoản & đối chiếu công nợ...');
+      const downloaded = await this.downloadTelegramPhotoAsBase64(photoFileId);
+      if (downloaded) {
+        const vision = await this.telegramAgent.parseTransferReceiptImage(
+          downloaded.base64,
+          downloaded.mimeType,
+          rawText,
+        );
+        if ((!amount || amount <= 0) && vision.amount && vision.amount > 0) {
+          amount = vision.amount;
+        }
+        if (!receiptDate && vision.receiptDate) {
+          receiptDate = vision.receiptDate;
+        }
+        if (vision.transferNote) transferNote = vision.transferNote;
+        if (vision.senderName) senderName = vision.senderName;
+      }
+    }
+
+    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    if (!receiptDate || !/^\d{4}-\d{2}-\d{2}$/.test(receiptDate)) {
+      receiptDate = this.formatUtcIso(vnNow);
+    }
+
+    // Đối chiếu Khách hàng & Địa điểm trong MySQL
+    const customers = await this.prisma.customer.findMany({
+      where: { isHidden: false },
+      include: {
+        locations: {
+          where: { isHidden: false },
+          select: { id: true, name: true, code: true },
+        },
+      },
+    });
+
+    const locQueryNorm = normalizeVnText(params.locationQuery || '');
+    const custQueryNorm = normalizeVnText(params.customerQuery || '');
+    const combinedNorm = normalizeVnText(
+      [params.customerQuery, params.locationQuery, transferNote, senderName, rawText]
+        .filter(Boolean)
+        .join(' '),
+    );
+
+    let matchedCustomer: (typeof customers)[number] | null = null;
+    let matchedLocation: { id: number; name: string } | null = null;
+
+    // 1. Ưu tiên khớp Địa điểm cụ thể nếu user nhắc đến điểm giao hàng
+    if (locQueryNorm) {
+      for (const c of customers) {
+        for (const loc of c.locations) {
+          const ln = normalizeVnText(loc.name);
+          if (ln.includes(locQueryNorm) || locQueryNorm.includes(ln)) {
+            matchedCustomer = c;
+            matchedLocation = { id: loc.id, name: loc.name };
+            break;
+          }
+        }
+        if (matchedCustomer) break;
+      }
+    }
+
+    // 2. Khớp theo tên Khách hàng
+    if (!matchedCustomer && custQueryNorm) {
+      matchedCustomer =
+        customers.find((c) => {
+          const cn = normalizeVnText(c.name);
+          return cn.includes(custQueryNorm) || custQueryNorm.includes(cn);
+        }) ?? null;
+    }
+
+    // 3. Fallback: quét tên địa điểm / khách hàng xuất hiện trong nội dung CK hoặc tin nhắn
+    if (!matchedCustomer) {
+      for (const c of customers) {
+        for (const loc of c.locations) {
+          const ln = normalizeVnText(loc.name);
+          if (ln.length >= 4 && combinedNorm.includes(ln)) {
+            matchedCustomer = c;
+            matchedLocation = { id: loc.id, name: loc.name };
+            break;
+          }
+        }
+        if (matchedCustomer) break;
+      }
+    }
+    if (!matchedCustomer) {
+      matchedCustomer =
+        customers.find((c) => {
+          const cn = normalizeVnText(c.name);
+          return cn.length >= 3 && combinedNorm.includes(cn);
+        }) ?? null;
+    }
+
+    if (!matchedCustomer) {
+      await this.sendMessage(
+        chatId,
+        `⚠️ Em chưa nhận diện được tên <b>Khách hàng</b> hoặc <b>Địa điểm</b> trong hệ thống.\nAnh nhắn rõ tên khách hàng hoặc điểm giao (VD: <i>"Thu tiền GenZ Cinema Tân Khai từ 01/11 đến 15/11"</i>) nhé!`,
+      );
+      return;
+    }
+
+    // Nếu tìm được khách hàng rồi mà chưa khớp địa điểm nhưng có locationQuery -> tìm trong điểm của khách
+    if (!matchedLocation && locQueryNorm) {
+      const loc = matchedCustomer.locations.find((l) => {
+        const ln = normalizeVnText(l.name);
+        return ln.includes(locQueryNorm) || locQueryNorm.includes(ln);
+      });
+      if (loc) matchedLocation = { id: loc.id, name: loc.name };
+    }
+
+    if (!amount || amount <= 0) {
+      await this.sendMessage(
+        chatId,
+        `⚠️ Em đã nhận diện khách <b>${this.escapeHtml(matchedCustomer.name)}</b>${matchedLocation ? ` (${this.escapeHtml(matchedLocation.name)})` : ''}, nhưng chưa đọc được <b>số tiền thu</b>.\nAnh gửi kèm ảnh biên lai chuyển khoản rõ số tiền hoặc nhắn thêm số tiền giúp em nhé!`,
+      );
+      return;
+    }
+
+    // Tính nhanh tổng công nợ hiện tại của khách hàng từ MySQL để anh đối chiếu trước khi bấm Duyệt
+    const [pxkAgg, receiptAgg] = await Promise.all([
+      this.prisma.order.aggregate({
+        where: {
+          customerId: matchedCustomer.id,
+          kind: 'pxk',
+          isHidden: false,
+          status: { not: 'cancelled' },
+        },
+        _sum: { totalAmount: true },
+      }),
+      this.prisma.debtReceipt.aggregate({
+        where: { customerId: matchedCustomer.id, isHidden: false },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const currentDebt =
+      Number(matchedCustomer.openingDebt ?? 0) +
+      Number(pxkAgg._sum.totalAmount ?? 0) -
+      Number(receiptAgg._sum.amount ?? 0);
+    const afterDebt = currentDebt - amount;
+
+    const now = Date.now();
+    for (const [k, v] of this.pendingDebtReceipts.entries()) {
+      if (now - v.createdAt > 30 * 60 * 1000) this.pendingDebtReceipts.delete(k);
+    }
+
+    const periodFrom =
+      params.periodFrom && /^\d{4}-\d{2}-\d{2}$/.test(params.periodFrom)
+        ? params.periodFrom
+        : null;
+    const periodTo =
+      params.periodTo && /^\d{4}-\d{2}-\d{2}$/.test(params.periodTo)
+        ? params.periodTo
+        : null;
+    const finalNote = [params.noteText, transferNote]
+      .filter((s) => Boolean(s && s.trim()))
+      .join(' | ')
+      .slice(0, 480) || null;
+
+    const draftId = `pt${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    this.pendingDebtReceipts.set(draftId, {
+      customerId: matchedCustomer.id,
+      customerName: matchedCustomer.name,
+      locationId: matchedLocation?.id ?? null,
+      locationName: matchedLocation?.name ?? null,
+      receiptDate,
+      periodFrom,
+      periodTo,
+      amount: Math.round(amount),
+      paymentMethod: params.paymentMethod === 'cash' ? 'cash' : 'transfer',
+      note: finalNote,
+      createdAt: now,
+    });
+
+    const fmtDate = (iso: string) => iso.split('-').reverse().join('/');
+    const lines: string[] = [
+      `💰 <b>XÁC NHẬN LẬP PHIẾU THU CÔNG NỢ</b>`,
+      `• Khách hàng: <b>${this.escapeHtml(matchedCustomer.name)}</b>`,
+      `• Địa điểm: <b>${this.escapeHtml(matchedLocation?.name || 'Tất cả điểm (Thu chung KH)')}</b>`,
+      `• Số tiền thu: <b>${this.formatVnd(amount)}</b>`,
+      `• Ngày thu: <b>${fmtDate(receiptDate)}</b> (${params.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
+    ];
+    if (periodFrom || periodTo) {
+      lines.push(
+        `• Kỳ công nợ: <b>${periodFrom ? fmtDate(periodFrom) : '...'} → ${periodTo ? fmtDate(periodTo) : '...'}</b>`,
+      );
+    }
+    if (finalNote) {
+      lines.push(`• Ghi chú: <i>${this.escapeHtml(finalNote)}</i>`);
+    }
+    lines.push(
+      '',
+      `📊 Công nợ hiện tại: <b>${this.formatVnd(currentDebt)}</b>`,
+      `↳ Sau khi duyệt: <b>${afterDebt <= 0 ? '0 đ (✅ Đã hết nợ!)' : this.formatVnd(afterDebt)}</b>`,
+      '',
+      `👇 Bấm duyệt để lưu Phiếu thu vào Báo cáo tháng:`,
+    );
+
+    await this.sendMessage(chatId, lines.join('\n'), {
+      inline_keyboard: [
+        [
+          {
+            text: `✅ Duyệt & Lưu Phiếu Thu`,
+            callback_data: `debtreceipt:confirm:${draftId}`,
+          },
+          {
+            text: '❌ Hủy',
+            callback_data: `debtreceipt:cancel:${draftId}`,
+          },
+        ],
+      ],
+    });
+  }
+
+  private async confirmDebtReceiptDraft(draftId: string, actor: string): Promise<string> {
+    if (!this.debtReceiptsService) {
+      return '⚠️ Hệ thống phiếu thu chưa sẵn sàng.';
+    }
+    const draft = this.pendingDebtReceipts.get(draftId);
+    if (!draft) {
+      return '⚠️ Phiếu thu nháp này đã hết hạn hoặc đã được xử lý trước đó.';
+    }
+    this.pendingDebtReceipts.delete(draftId);
+    this.debtReceiptInProgress.add(draftId);
+
+    try {
+      const userId = await this.getDefaultAdminUserId();
+
+      const created = await this.debtReceiptsService.createReceipt(
+        {
+          customerId: draft.customerId,
+          locationId: draft.locationId,
+          receiptDate: draft.receiptDate,
+          periodFrom: draft.periodFrom,
+          periodTo: draft.periodTo,
+          amount: draft.amount,
+          paymentMethod: draft.paymentMethod,
+          note: draft.note,
+        },
+        userId,
+      );
+
+      const fmtDate = (iso: string) => iso.split('-').reverse().join('/');
+      return [
+        `✅ <b>ĐÃ LƯU PHIẾU THU #${this.escapeHtml(created.code)}</b>`,
+        `• Khách hàng: <b>${this.escapeHtml(created.customerName)}</b>`,
+        `• Địa điểm: <b>${this.escapeHtml(created.locationName || 'Tất cả điểm')}</b>`,
+        `• Số tiền: <b>${this.formatVnd(created.amount)}</b> (${created.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
+        `• Ngày thu: <b>${fmtDate(created.receiptDate)}</b>`,
+        created.periodFrom || created.periodTo
+          ? `• Kỳ công nợ: <b>${created.periodFrom ? fmtDate(created.periodFrom) : '...'} → ${created.periodTo ? fmtDate(created.periodTo) : '...'}</b>`
+          : '',
+        `• Người duyệt: <b>${this.escapeHtml(actor)}</b>`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    } catch (err: any) {
+      return `⚠️ Lỗi khi lưu phiếu thu: ${this.escapeHtml(err?.message || 'Unknown error')}`;
+    } finally {
+      this.debtReceiptInProgress.delete(draftId);
+    }
+  }
+
   private async handleIncomingMessage(
     chatId: number,
     rawText: string,
     photoFileId?: string,
+    mediaGroupId?: string,
   ): Promise<void> {
-    // Chỉ trả lời đúng nhóm/chat đã cấu hình trong TELEGRAM_CHAT_ID (nếu có đặt)
-    if (this.allowedChatId && String(chatId) !== this.allowedChatId) {
+    const text = rawText.trim();
+    const lower = text.toLowerCase();
+
+    // Lệnh lấy Chat ID hoạt động ở mọi nhóm/chat để cấu hình nhanh TELEGRAM_AGENT_CHAT_ID
+    if (/^\/chatid(?:@\w+)?(?:\s|$)/i.test(text)) {
+      await this.sendMessage(
+        chatId,
+        `🆔 <b>Chat ID của cuộc trò chuyện này:</b>\n<code>${chatId}</code>`,
+      );
       return;
     }
 
-    const text = rawText.trim();
-    const lower = text.toLowerCase();
+    // Chỉ trả lời các nhóm đã cấu hình (TELEGRAM_CHAT_ID hoặc TELEGRAM_AGENT_CHAT_ID)
+    if (!this.isAllowedChat(chatId)) {
+      return;
+    }
+
+    // Gom album nhiều ảnh gửi cùng lúc (debounce 1.8 giây)
+    if (mediaGroupId && photoFileId) {
+      this.enqueueMediaGroupPhoto(chatId, mediaGroupId, photoFileId, text);
+      return;
+    }
+
+    // Gửi 1 ảnh không kèm chữ → lưu tạm file_id 5 phút để chờ lệnh /pxk hoặc chat tự nhiên
+    if (photoFileId && !text) {
+      const count = this.rememberChatPhoto(chatId, photoFileId);
+      if (this.isAgentChat(chatId)) {
+        await this.sendMessage(
+          chatId,
+          `📸 Đã lưu ảnh (<b>${count} ảnh</b> đang chờ). Gửi thêm hoặc nhắn <i>"check PXK"</i> / <i>"lên đơn giúp anh"</i> nhé!`,
+        );
+      }
+      return;
+    }
+
+    // Lệnh quét ảnh đối soát & tạo PXK hàng loạt (dùng được ở cả Nhóm 1 và Nhóm 2)
+    if (/^\/pxk(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const buffered = this.popRecentChatPhotos(chatId);
+      const fileIds = photoFileId ? [photoFileId, ...buffered] : buffered;
+      await this.handlePxkScanFromTelegram(chatId, fileIds);
+      return;
+    }
 
     // Lệnh dạy / xem từ viết tắt cho AI
     if (/^\/viettat(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -1600,6 +2396,36 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (/^\/(?:order|datdon)(?:@\w+)?(?:\s|$)/i.test(text)) {
       const bodyText = text.replace(/^\/(?:order|datdon)(?:@\w+)?\s*/i, '').trim();
       await this.handleAiOrderFromTelegram(chatId, bodyText, photoFileId);
+      return;
+    }
+
+    // =========================================================================
+    // NHÓM 2 (TELEGRAM_AGENT_CHAT_ID): Chế độ AI Agent trò chuyện tự nhiên
+    // =========================================================================
+    if (this.isAgentChat(chatId)) {
+      if (photoFileId) {
+        this.rememberChatPhoto(chatId, photoFileId);
+      }
+      if (lower.startsWith('/start') || lower.startsWith('/help')) {
+        await this.sendMessage(
+          chatId,
+          [
+            `🤖 <b>TRỢ LÝ AI AGENT — VIETTHANGFOOD ERP</b>`,
+            `Anh cứ nhắn tự nhiên như nói chuyện với nhân viên, em tự tra cứu MySQL và xử lý giúp anh:`,
+            '',
+            `• <b>Hỏi số liệu:</b> <i>"Hôm nay có mấy đơn, doanh thu bao nhiêu?", "Tháng này ai đang nợ nhiều nhất?", "Lương ship tháng này của anh Tuấn?"</i>`,
+            `• <b>Bếp &amp; Kho:</b> <i>"Ngày mai bếp cần nấu mấy mẻ?", "Có nguyên liệu nào sắp hết không?"</i>`,
+            `• <b>Lên đơn PGH:</b> Nhắn thẳng nội dung đơn hoặc gửi ảnh rồi bảo <i>"Lên đơn này giúp anh"</i>`,
+            `• <b>Quét ảnh tạo PXK:</b> Thả 1 loạt ảnh phiếu giao hàng rồi nhắn <i>"Kiểm tra mấy phiếu này tạo PXK"</i> (hoặc gõ <code>/pxk</code>)`,
+            `• <b>Thu nợ &amp; Lập phiếu thu:</b> Gửi ảnh biên lai CK kèm tin nhắn <i>"Thu tiền GenZ Tân Khai từ 01/11 đến 15/11"</i> → bấm <b>Duyệt</b>`,
+            `• <b>Chuyển PGH cuối ngày:</b> <i>"Xem hôm nay còn PGH nào chưa giao chuyển sang mai"</i>`,
+          ].join('\n'),
+        );
+        return;
+      }
+      if (text) {
+        await this.handleAgentChatMessage(chatId, text);
+      }
       return;
     }
 

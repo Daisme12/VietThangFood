@@ -164,6 +164,11 @@ export class CreateCustomerDto {
   representative?: string;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  openingDebt?: number;
+
+  @IsOptional()
   @IsString()
   note?: string;
 
@@ -198,6 +203,11 @@ export class UpdateCustomerDto {
   @IsOptional()
   @IsString()
   representative?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  openingDebt?: number;
 
   @IsOptional()
   @IsString()

@@ -1721,4 +1721,195 @@ export class OrdersService {
       };
     });
   }
+
+  /**
+   * Tạo hàng loạt PXK từ trang đối soát ảnh Phiếu Giao Hàng (có hỗ trợ sửa SL giao thực tế & SL trả, chống tạo trùng).
+   */
+  async createPxkBatchWithAdjustments(
+    orders: Array<{
+      orderId: number;
+      note?: string;
+      items: Array<{
+        productId: number;
+        qtyDelivered: number;
+        qtyReturned?: number;
+      }>;
+    }>,
+    userId: number,
+  ) {
+    const createdCodes: string[] = [];
+    const skipped: Array<{ orderId: number; reason: string }> = [];
+    const datesToSync = new Map<string, Date>();
+
+    for (const req of orders) {
+      try {
+        const parentId = BigInt(req.orderId);
+        const result = await this.prisma.$transaction(async (tx) => {
+          const parent = await tx.order.findFirst({
+            where: { id: parentId, isHidden: false },
+            include: { items: true },
+          });
+          if (!parent) {
+            return { skippedReason: `Không tìm thấy PGH #${req.orderId}` };
+          }
+
+          // Chống tạo trùng 2 PXK cho cùng 1 PGH
+          const existingPxk = await tx.order.findFirst({
+            where: {
+              kind: 'pxk',
+              isHidden: false,
+              status: { not: OrderStatus.cancelled },
+              OR: [{ parentOrderId: parent.id }, { code: parent.code }],
+            },
+            select: { id: true, code: true },
+          });
+          if (existingPxk) {
+            return {
+              skippedReason: `PGH #${parent.code} đã có PXK (#${existingPxk.code})`,
+            };
+          }
+
+          const parentItemMap = new Map(
+            parent.items.map((it) => [it.productId, it]),
+          );
+          let totalBeforeVat = ZERO_DEC;
+          let totalVat = ZERO_DEC;
+          let totalDeliveredQty = 0;
+
+          const pxkItemsData: Array<{
+            productId: number;
+            qtyOrdered: Prisma.Decimal;
+            qtyReturned: Prisma.Decimal;
+            unitPrice: Prisma.Decimal;
+            vatRate: Prisma.Decimal;
+            qtyFromStock: Prisma.Decimal;
+            qtyToProduce: Prisma.Decimal;
+            qtyDelivered: Prisma.Decimal;
+            qtyShort: Prisma.Decimal;
+            note: string | null;
+          }> = [];
+
+          for (const itReq of req.items) {
+            const baseItem = parentItemMap.get(itReq.productId);
+            if (!baseItem) continue;
+            const qtyOrdered = new Prisma.Decimal(
+              Math.max(0, Number(itReq.qtyDelivered) || 0),
+            ).toDecimalPlaces(3);
+            const qtyReturned = new Prisma.Decimal(
+              Math.max(0, Number(itReq.qtyReturned) || 0),
+            ).toDecimalPlaces(3);
+            const netQty = Prisma.Decimal.max(ZERO_DEC, qtyOrdered.sub(qtyReturned));
+            const lineBefore = netQty.mul(baseItem.unitPrice);
+            const lineVat = lineBefore.mul(baseItem.vatRate).div(HUNDRED_DEC);
+
+            totalBeforeVat = totalBeforeVat.add(lineBefore);
+            totalVat = totalVat.add(lineVat);
+            totalDeliveredQty += Number(qtyOrdered);
+
+            pxkItemsData.push({
+              productId: baseItem.productId,
+              qtyOrdered,
+              qtyReturned,
+              unitPrice: baseItem.unitPrice,
+              vatRate: baseItem.vatRate,
+              qtyFromStock: qtyOrdered,
+              qtyToProduce: ZERO_DEC,
+              qtyDelivered: netQty,
+              qtyShort: Prisma.Decimal.max(
+                ZERO_DEC,
+                baseItem.qtyOrdered.sub(qtyOrdered),
+              ),
+              note: baseItem.note ?? null,
+            });
+          }
+
+          if (pxkItemsData.length === 0) {
+            return { skippedReason: `PGH #${parent.code} không có dòng sản phẩm hợp lệ` };
+          }
+
+          totalBeforeVat = totalBeforeVat.toDecimalPlaces(
+            2,
+            Prisma.Decimal.ROUND_HALF_UP,
+          );
+          totalVat = totalVat.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+          const totalAmount = totalBeforeVat.add(totalVat);
+
+          const shipCalc = await this.resolveOrderShippingFee(tx, {
+            shipperId: parent.shipperId,
+            shipperName: parent.shipperName,
+            locationId: parent.locationId,
+            totalDeliveredQty,
+          });
+
+          const created = await tx.order.create({
+            data: {
+              code: parent.code,
+              kind: 'pxk',
+              orderType: parent.orderType,
+              parentOrderId: parent.id,
+              customerId: parent.customerId,
+              locationId: parent.locationId,
+              shipperId: shipCalc.shipperId,
+              shipperName: shipCalc.shipperName,
+              shipFeeType: shipCalc.shipFeeType,
+              shippingFee: shipCalc.shippingFee,
+              orderDate: parent.orderDate,
+              deliveryAt: parent.deliveryAt,
+              status: OrderStatus.delivered,
+              checkLevel: parent.checkLevel,
+              note: req.note !== undefined ? req.note : parent.note || null,
+              totalBeforeVat,
+              totalVat,
+              totalAmount,
+              createdBy: userId,
+              items: {
+                create: pxkItemsData,
+              },
+            },
+            include: { items: true },
+          });
+
+          for (const it of created.items) {
+            const netQty = Prisma.Decimal.max(
+              ZERO_DEC,
+              it.qtyOrdered.sub(it.qtyReturned),
+            );
+            if (netQty.gt(ZERO_DEC)) {
+              await tx.product.update({
+                where: { id: it.productId },
+                data: { currentStock: { decrement: netQty } },
+              });
+            }
+          }
+
+          return { createdCode: created.code, orderDate: created.orderDate };
+        });
+
+        if ('skippedReason' in result && result.skippedReason) {
+          skipped.push({ orderId: req.orderId, reason: result.skippedReason });
+        } else if ('createdCode' in result && result.createdCode) {
+          createdCodes.push(result.createdCode);
+          datesToSync.set(
+            result.orderDate.toISOString().slice(0, 10),
+            result.orderDate,
+          );
+        }
+      } catch (err: any) {
+        skipped.push({
+          orderId: req.orderId,
+          reason: err?.message || 'Lỗi tạo PXK',
+        });
+      }
+    }
+
+    for (const d of datesToSync.values()) {
+      await this.inventoryService?.syncAutoProductionReceiptForDate(d, userId);
+    }
+
+    return {
+      createdCount: createdCodes.length,
+      createdCodes,
+      skipped,
+    };
+  }
 }

@@ -25,6 +25,17 @@ import {
   useMasterFilterOptions,
 } from '../../../components/ui/SearchableFilterSelect';
 import {
+  MASTER_KEYS,
+  MasterCustomer,
+  MasterLocation,
+  useMasterList,
+} from '../../../lib/masterDataStore';
+import {
+  DebtReceiptModal,
+  DebtReceiptModalDefaults,
+  DebtReceiptRecord,
+} from './DebtReceiptModal';
+import {
   getSystemToday,
   getTodayDateStr,
   formatDisplayDate,
@@ -389,22 +400,40 @@ export const RevenueReportPage: React.FC = () => {
     getUnifiedOrdersList(),
   );
 
-  // Danh sách ID đơn hàng đã thu tiền
+  // Danh sách ID đơn hàng đã thu tiền (thủ công) + đồng bộ từ Phiếu thu công nợ (MySQL)
   const [paidOrderIds, setPaidOrderIds] = useState<Record<string, boolean>>(() =>
     readPaidOrdersMap(),
   );
+  const { list: masterCustomers } = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
+  const [debtReceipts, setDebtReceipts] = useState<DebtReceiptRecord[]>([]);
+  const [collectModalOpen, setCollectModalOpen] = useState<boolean>(false);
+  const [collectModalDefaults, setCollectModalDefaults] =
+    useState<DebtReceiptModalDefaults | null>(null);
 
   useEffect(() => {
+    const fetchReceipts = () => {
+      void httpRequest<any[]>('/debt-receipts')
+        .then((rows) => {
+          if (Array.isArray(rows)) setDebtReceipts(rows);
+        })
+        .catch(() => {});
+    };
+    fetchReceipts();
+
     const reload = () => {
       setAllOrders(getUnifiedOrdersList());
       setPaidOrderIds(readPaidOrdersMap());
+      fetchReceipts();
     };
     window.addEventListener(KITCHEN_PRODUCTION_EVENT, reload);
     window.addEventListener(PAID_ORDERS_EVENT, reload);
+    window.addEventListener('vt-debt-receipts-changed', fetchReceipts);
     window.addEventListener('storage', reload);
     return () => {
       window.removeEventListener(KITCHEN_PRODUCTION_EVENT, reload);
       window.removeEventListener(PAID_ORDERS_EVENT, reload);
+      window.removeEventListener('vt-debt-receipts-changed', fetchReceipts);
       window.removeEventListener('storage', reload);
     };
   }, []);
@@ -414,8 +443,115 @@ export const RevenueReportPage: React.FC = () => {
     savePaidOrdersMap(next);
   };
 
+  // Tính danh sách PXK đã được thanh toán thông qua Phiếu thu (đồng bộ 100% từ Báo cáo tháng / Telegram Agent)
+  const receiptPaidOrderIds = useMemo(() => {
+    const paidSet = new Set<string>();
+    if (debtReceipts.length === 0) return paidSet;
+
+    const toIso = (dateStr?: string | null): string => {
+      const d = parseOrderDate(dateStr || '');
+      if (!d) return '';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    const pxkList = allOrders.filter(
+      (o) =>
+        (o.kind === 'pxk' || o.code.startsWith('PXK')) &&
+        (o as any).status !== 'cancelled',
+    );
+
+    const openingByCustName = new Map<string, number>();
+    masterCustomers.forEach((c) => {
+      openingByCustName.set(c.name.trim().toLowerCase(), Number(c.openingDebt ?? 0));
+    });
+
+    // 1. Nếu tổng phiếu thu >= (Dư nợ cũ + Tổng toàn bộ PXK) của khách hàng -> toàn bộ PXK của khách là ĐÃ THU
+    const billedByCust = new Map<string, number>();
+    pxkList.forEach((o) => {
+      const k = (o.customerName || '').trim().toLowerCase();
+      billedByCust.set(k, (billedByCust.get(k) ?? 0) + calcOrderTotals(o).afterVat);
+    });
+    const receivedByCust = new Map<string, number>();
+    debtReceipts.forEach((r) => {
+      const k = (r.customerName || '').trim().toLowerCase();
+      receivedByCust.set(k, (receivedByCust.get(k) ?? 0) + Number(r.amount || 0));
+    });
+
+    const fullyPaidCustomers = new Set<string>();
+    receivedByCust.forEach((rec, custKey) => {
+      const totalNeed = (openingByCustName.get(custKey) ?? 0) + (billedByCust.get(custKey) ?? 0);
+      if (totalNeed > 0 && rec >= totalNeed - 1) {
+        fullyPaidCustomers.add(custKey);
+      }
+    });
+
+    pxkList.forEach((o) => {
+      const ck = (o.customerName || '').trim().toLowerCase();
+      if (fullyPaidCustomers.has(ck)) {
+        paidSet.add(o.id);
+      }
+    });
+
+    // 2. Phiếu thu theo Địa điểm cụ thể hoặc theo Kỳ (periodFrom -> periodTo):
+    // Nếu tổng phiếu thu cho (khách/điểm + kỳ) >= tổng PXK của (khách/điểm + kỳ) -> đánh dấu các PXK trong kỳ đó ĐÃ THU
+    const groupReceiptSum = new Map<
+      string,
+      {
+        custKey: string;
+        locKey: string;
+        from: string;
+        to: string;
+        amount: number;
+      }
+    >();
+
+    debtReceipts.forEach((r) => {
+      const custKey = (r.customerName || '').trim().toLowerCase();
+      const locKey = (r.locationName || '').trim().toLowerCase();
+      const from = r.periodFrom || '';
+      const to = r.periodTo || '';
+      if (!locKey && !from && !to) return;
+      const gKey = `${custKey}|${locKey}|${from}|${to}`;
+      const cur = groupReceiptSum.get(gKey);
+      if (cur) {
+        cur.amount += Number(r.amount || 0);
+      } else {
+        groupReceiptSum.set(gKey, {
+          custKey,
+          locKey,
+          from,
+          to,
+          amount: Number(r.amount || 0),
+        });
+      }
+    });
+
+    groupReceiptSum.forEach((g) => {
+      const matchedOrders = pxkList.filter((o) => {
+        if ((o.customerName || '').trim().toLowerCase() !== g.custKey) return false;
+        if (g.locKey && (o.locationName || '').trim().toLowerCase() !== g.locKey) {
+          return false;
+        }
+        const iso = toIso(o.dateStr);
+        if (g.from && (!iso || iso < g.from)) return false;
+        if (g.to && (!iso || iso > g.to)) return false;
+        return true;
+      });
+      if (matchedOrders.length === 0) return;
+      const periodTotal = matchedOrders.reduce(
+        (s, o) => s + calcOrderTotals(o).afterVat,
+        0,
+      );
+      if (periodTotal > 0 && g.amount >= periodTotal - 1) {
+        matchedOrders.forEach((o) => paidSet.add(o.id));
+      }
+    });
+
+    return paidSet;
+  }, [allOrders, debtReceipts, masterCustomers]);
+
   const checkPaid = (ord: SharedApprovedOrderRecord): boolean =>
-    isOrderPaidSynced(allOrders, paidOrderIds, ord);
+    receiptPaidOrderIds.has(ord.id) || isOrderPaidSynced(allOrders, paidOrderIds, ord);
 
   // Tính doanh thu theo Phiếu Xuất Kho (PXK-*) để đồng bộ 100% với Báo cáo Lãi/Lỗ & Báo cáo Tháng
   const pghOrders = useMemo(() => {
@@ -521,7 +657,7 @@ export const RevenueReportPage: React.FC = () => {
       paidRevenue,
       unpaidRevenue,
     };
-  }, [filteredOrders, paidOrderIds]);
+  }, [filteredOrders, paidOrderIds, receiptPaidOrderIds]);
 
   // Tổng sản phẩm toàn kỳ (với Giá bán trung bình)
   const overallSummaryProducts = useMemo(
@@ -614,7 +750,7 @@ export const RevenueReportPage: React.FC = () => {
       })
       .sort((a, b) => a.locationName.localeCompare(b.locationName, 'vi'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredOrders, paidOrderIds]);
+  }, [filteredOrders, paidOrderIds, receiptPaidOrderIds]);
 
   // Nhóm 2: DOANH THU THEO KHÁCH HÀNG
   const customerGroups: CustomerRevenueGroup[] = useMemo(() => {
@@ -703,38 +839,98 @@ export const RevenueReportPage: React.FC = () => {
       })
       .sort((a, b) => a.customerName.localeCompare(b.customerName, 'vi'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredOrders, paidOrderIds]);
+  }, [filteredOrders, paidOrderIds, receiptPaidOrderIds]);
 
-  // Thu công nợ / Hoàn tác thu công nợ cho 1 tập đơn hàng
+  // Thu công nợ -> mở Popup Thu nợ nhanh dùng chung (DebtReceiptModal) đã điền sẵn thông tin
   const handleTogglePayOrders = (
     orders: SharedApprovedOrderRecord[],
     targetLabel: string,
   ) => {
     const currentlyAllPaid = orders.every((o) => checkPaid(o));
-    const next = { ...paidOrderIds };
-    orders.forEach((o) => {
-      getRelatedOrderKeys(allOrders, o.id).forEach((k) => {
-        if (currentlyAllPaid) {
+
+    if (currentlyAllPaid) {
+      const coveredByReceipt = orders.some((o) => receiptPaidOrderIds.has(o.id));
+      if (coveredByReceipt) {
+        showNotify(
+          'info',
+          `Khoản "${targetLabel}" đang được ghi nhận bởi Phiếu thu — hãy xoá phiếu thu ở mục Báo cáo tháng để hoàn tác.`,
+        );
+        return;
+      }
+      const next = { ...paidOrderIds };
+      orders.forEach((o) => {
+        getRelatedOrderKeys(allOrders, o.id).forEach((k) => {
           delete next[k];
-        } else {
-          next[k] = true;
+        });
+        const numId = Number(o.id);
+        if (!Number.isNaN(numId) && numId > 0) {
+          void httpRequest(`/orders/${numId}/paid`, {
+            method: 'PATCH',
+            body: JSON.stringify({ isPaid: false }),
+          }).catch(() => {});
         }
       });
-      const numId = Number(o.id);
-      if (!Number.isNaN(numId) && numId > 0) {
-        void httpRequest(`/orders/${numId}/paid`, {
-          method: 'PATCH',
-          body: JSON.stringify({ isPaid: !currentlyAllPaid }),
-        }).catch(() => {});
-      }
-    });
-    savePaidState(next);
-    showNotify(
-      'success',
-      currentlyAllPaid
-        ? `Đã chuyển về CHƯA THU: ${targetLabel}`
-        : `Đã thu công nợ: ${targetLabel}`,
+      savePaidState(next);
+      showNotify('success', `Đã chuyển về CHƯA THU: ${targetLabel}`);
+      return;
+    }
+
+    const unpaidOrders = orders.filter((o) => !checkPaid(o));
+    const unpaidAmount = unpaidOrders.reduce(
+      (sum, o) => sum + calcOrderTotals(o).afterVat,
+      0,
     );
+
+    const firstCustName = (
+      unpaidOrders[0]?.customerName ||
+      orders[0]?.customerName ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const matchedCust = masterCustomers.find(
+      (c) =>
+        c.name.trim().toLowerCase() === firstCustName ||
+        (Number((unpaidOrders[0] as any)?.customerId) > 0 &&
+          Number(c.id) === Number((unpaidOrders[0] as any)?.customerId)),
+    );
+
+    const distinctLocNames = Array.from(
+      new Set(
+        unpaidOrders
+          .map((o) => (o.locationName || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    let matchedLocId: number | null = null;
+    if (matchedCust && distinctLocNames.length === 1) {
+      const targetLocLower = distinctLocNames[0].toLowerCase();
+      const loc = masterLocations.find(
+        (l) =>
+          String(l.customerId) === String(matchedCust.id) &&
+          l.name.trim().toLowerCase() === targetLocLower,
+      );
+      if (loc && Number(loc.id) > 0) matchedLocId = Number(loc.id);
+    }
+
+    const isoDates = unpaidOrders
+      .map((o) => {
+        const d = parseOrderDate(o.dateStr || '');
+        if (!d) return '';
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      })
+      .filter(Boolean)
+      .sort();
+
+    setCollectModalDefaults({
+      customerId: matchedCust ? Number(matchedCust.id) : null,
+      locationId: matchedLocId,
+      periodFrom: isoDates[0] || undefined,
+      periodTo: isoDates[isoDates.length - 1] || undefined,
+      suggestedAmount: Math.round(unpaidAmount),
+      defaultNote: `Thu từ trang Doanh thu (${targetLabel})`,
+    });
+    setCollectModalOpen(true);
   };
 
   const handleOpenViewSlip = (ord: SharedApprovedOrderRecord) => {
@@ -1776,6 +1972,16 @@ export const RevenueReportPage: React.FC = () => {
         isOpen={Boolean(viewingSlipData)}
         onClose={() => setViewingSlipData(null)}
         order={viewingSlipData}
+      />
+
+      {/* POPUP THU NỢ NHANH DÙNG CHUNG VỚI BÁO CÁO THÁNG */}
+      <DebtReceiptModal
+        open={collectModalOpen}
+        defaults={collectModalDefaults}
+        allOrders={allOrders}
+        debtReceipts={debtReceipts}
+        onClose={() => setCollectModalOpen(false)}
+        onCreated={(created) => setDebtReceipts((prev) => [created, ...prev])}
       />
     </div>
   );

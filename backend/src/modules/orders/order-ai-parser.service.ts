@@ -5,6 +5,10 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ParseAiOrderDto } from './dto/ai-order.dto';
+import {
+  fetchJsonWithTimeout as sharedFetchJsonWithTimeout,
+  resolveGeminiModel,
+} from './utils/ai-vision.util';
 
 export interface AiAliasStore {
   products: Record<string, number>;
@@ -81,18 +85,8 @@ export class OrderAiParserService {
   }
 
   private get geminiModel(): string {
-    const raw = (process.env.GEMINI_MODEL ?? 'gemini-3.8-flash')
-      .trim()
-      .replace(/^models\//i, '');
-    const deprecatedModels = new Set([
-      'gemini-1.5-flash',
-      'gemini-2.0-flash',
-      'gemini-2.5-flash',
-    ]);
-    if (!raw || deprecatedModels.has(raw.toLowerCase())) {
-      return 'gemini-3.8-flash';
-    }
-    return raw;
+    const cleaned = (process.env.GEMINI_MODEL ?? '').trim().replace(/^models\//i, '');
+    return resolveGeminiModel(cleaned, 'gemini-3.8-flash');
   }
 
   private normalizePhrase(phrase: string): string {
@@ -102,26 +96,12 @@ export class OrderAiParserService {
       .replace(/\s+/g, ' ');
   }
 
-  private async fetchJsonWithTimeout(
+  private fetchJsonWithTimeout(
     url: string,
     init: RequestInit,
     timeoutMs = 25_000,
   ): Promise<{ response: Response; json: any }> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(url, { ...init, signal: controller.signal });
-      const rawBody = await response.text();
-      let json: any = {};
-      try {
-        json = rawBody ? JSON.parse(rawBody) : {};
-      } catch {
-        json = { error: { message: rawBody.slice(0, 300) || `HTTP ${response.status}` } };
-      }
-      return { response, json };
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    return sharedFetchJsonWithTimeout(url, init, timeoutMs);
   }
 
   // ============================================================================

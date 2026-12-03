@@ -24,6 +24,7 @@ model User {
   purchaseItems      PurchaseItem[]
   productionReceipts ProductionReceipt[]
   stockMovements     StockMovement[]
+  debtReceipts       DebtReceipt[]
 
   @@index([role, isHidden], map: "idx_users_role_hidden")
   @@index([status], map: "idx_users_status")
@@ -208,11 +209,13 @@ model Customer {
   phone          String?            @db.VarChar(30)
   address        String?            @db.VarChar(255)
   representative String?            @db.VarChar(150)
+  openingDebt    Decimal            @default(0.00) @map("opening_debt") @db.Decimal(15, 2)
   note           String?            @db.Text
   isHidden  Boolean            @default(false) @map("is_hidden")
   createdAt DateTime           @default(now()) @map("created_at") @db.DateTime(0)
-  locations CustomerLocation[]
-  orders    Order[]
+  locations    CustomerLocation[]
+  orders       Order[]
+  debtReceipts DebtReceipt[]
 
   @@index([isHidden], map: "idx_customers_hidden")
   @@map("customers")
@@ -238,6 +241,7 @@ model CustomerLocation {
   region        Region?  @relation(fields: [regionId], references: [id])
   shipper       Shipper? @relation(fields: [shipperId], references: [id])
   orders        Order[]
+  debtReceipts  DebtReceipt[]
 
   @@index([customerId, isHidden], map: "idx_customer_locations_customer_hidden")
   @@index([regionId], map: "idx_customer_locations_region_id")
@@ -400,6 +404,31 @@ model Setting {
   description  String? @db.VarChar(255)
 
   @@map("settings")
+}
+
+model DebtReceipt {
+  id            Int               @id @default(autoincrement())
+  code          String            @unique @db.VarChar(30)
+  customerId    Int               @map("customer_id")
+  locationId    Int?              @map("location_id")
+  receiptDate   DateTime          @map("receipt_date") @db.Date
+  periodFrom    DateTime?         @map("period_from") @db.Date
+  periodTo      DateTime?         @map("period_to") @db.Date
+  amount        Decimal           @db.Decimal(15, 2)
+  paymentMethod String            @default("transfer") @map("payment_method") @db.VarChar(30)
+  note          String?           @db.VarChar(500)
+  createdBy     Int               @map("created_by")
+  isHidden      Boolean           @default(false) @map("is_hidden")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.DateTime(0)
+  customer      Customer          @relation(fields: [customerId], references: [id])
+  location      CustomerLocation? @relation(fields: [locationId], references: [id])
+  createdByUser User              @relation(fields: [createdBy], references: [id])
+
+  @@index([customerId, isHidden], map: "idx_debt_receipts_customer_hidden")
+  @@index([locationId], map: "idx_debt_receipts_location_id")
+  @@index([receiptDate], map: "idx_debt_receipts_receipt_date")
+  @@index([createdBy], map: "idx_debt_receipts_created_by")
+  @@map("debt_receipts")
 }
 
 enum UserRole {
