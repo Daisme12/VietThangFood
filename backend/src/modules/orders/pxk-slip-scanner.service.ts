@@ -86,19 +86,21 @@ export class PxkSlipScannerService {
   }
 
   /**
-   * Prompt siêu gọn (~125 token) chuyên đọc ảnh Phiếu Giao Hàng in đen trắng (mực đen) hoặc ảnh màn hình,
-   * có thể hơi mờ hoặc có chữ viết tay (bút bi xanh/đen) gạch sửa SL giao / ghi cột SL trả.
+   * Prompt siêu gọn (~135 token) chuyên đọc ảnh Phiếu Giao Hàng (PGH):
+   * - Mẫu mới có cột "SL THỰC" (số lượng thực nhận viết tay): nếu có số -> đó là aQty (không phải trả); nếu trống/tích ✓ -> aQty = pQty.
+   * - Vẫn tương thích mẫu cũ có cột "SL TRẢ": số trong cột "SL TRẢ" -> rQty.
    */
   private buildCompactPrompt(): string {
     return [
-      `Read Vietnamese delivery slip image ("PHIẾU GIAO HÀNG", may be blurry or have handwritten edits/notes). Ignore signatures.`,
+      `Read Vietnamese delivery slip ("PHIẾU GIAO HÀNG", may be blurry or have handwritten edits). Ignore signatures.`,
       `Extract:`,
-      `- code: bold slip number centered below "PHIẾU GIAO HÀNG" (e.g. "0211").`,
+      `- code: bold slip number below "PHIẾU GIAO HÀNG" (e.g. "0211").`,
       `- loc: store/location name below date.`,
       `- date: YYYY-MM-DD if visible.`,
-      `- items: each table row {stt, name, pQty: printed "SL GIAO", aQty: actual delivered qty (if handwritten number overrides printed qty or note says delivered X, else = pQty), rQty: handwritten number in "SL TRẢ" column (0 if blank), note: short Vietnamese handwritten note if any}.`,
-      `- status: "full" (all delivered as printed, rQty=0), "short" (any aQty!=pQty, rQty>0, or shortage note), or "blurry" (unreadable).`,
-      `- note: any overall handwritten delivery note on slip.`,
+      `- items: each row {stt, name, pQty: printed "SL GIAO", aQty: actual delivered/received qty, rQty: returned qty (0 unless explicitly written under column "SL TRẢ" or note says "trả X"), note: short Vietnamese handwritten note if any}.`,
+      `CRITICAL COLUMN RULE: If the 6th column header is "SL THỰC" (actual received), a handwritten number in that column IS aQty (with rQty=0); if blank or checkmark ✓, aQty = pQty. Only put a number in rQty if the column header is "SL TRẢ" or a handwritten note explicitly says returned ("trả").`,
+      `- status: "full" (all aQty==pQty and rQty==0), "short" (any aQty!=pQty, rQty>0, or shortage note), or "blurry" (unreadable).`,
+      `- note: any overall handwritten delivery note.`,
       `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit null/empty fields):`,
       `{"code":"0211","loc":"...","date":"YYYY-MM-DD","status":"full","note":"...","items":[{"stt":1,"name":"...","pQty":24,"aQty":24,"rQty":0,"note":"..."}]}`,
     ].join('\n');

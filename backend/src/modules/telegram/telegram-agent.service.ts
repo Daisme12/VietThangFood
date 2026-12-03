@@ -6,6 +6,15 @@ import {
   resolveGeminiModel,
 } from '../orders/utils/ai-vision.util';
 
+export interface ExpenseVoucherDraftItem {
+  title?: string;
+  category?: string;
+  amount?: number;
+  expenseDate?: string;
+  paymentMethod?: 'transfer' | 'cash';
+  note?: string;
+}
+
 export interface AgentActionSignal {
   type:
     | 'create_order_draft'
@@ -25,14 +34,7 @@ export interface AgentActionSignal {
     paymentMethod?: 'transfer' | 'cash';
     noteText?: string;
   };
-  expenseVoucher?: {
-    title?: string;
-    category?: string;
-    amount?: number;
-    expenseDate?: string;
-    paymentMethod?: 'transfer' | 'cash';
-    note?: string;
-  };
+  expenseVouchers?: ExpenseVoucherDraftItem[];
 }
 
 export interface AgentTurnResult {
@@ -247,34 +249,43 @@ export class TelegramAgentService {
           {
             name: 'create_expense_voucher_draft',
             description:
-              'Khi người dùng muốn tạo PHIẾU CHI / ghi nhận khoản chi tiền / đặt cọc / mua sắm thiết bị, xăng xe, sửa chữa (VD: "Cọc 1.000.000 mua nồi cánh khuấy", hoặc gửi ảnh bill CK kèm nội dung chi). Hệ thống sẽ đọc ảnh (nếu có) và hiện nút Duyệt.',
+              'Khi người dùng muốn tạo 1 hoặc NHIỀU PHIẾU CHI cùng lúc (VD: 1 tin nhắn có nhiều dòng: "Đã cọc 1 triệu nồi đun đường / Mua máy in 3 triệu 6 / Thanh toán chai nhựa 7 triệu 2", hoặc gửi ảnh bill CK kèm nội dung chi). Phải tách ĐẦY ĐỦ tất cả các khoản chi vào mảng items.',
             parameters: {
               type: 'OBJECT',
               properties: {
-                title: {
-                  type: 'STRING',
-                  description: 'Tên khoản chi ngắn gọn, rõ ràng (VD: Cọc mua nồi cánh khuấy, Đổ xăng xe tải)',
-                },
-                category: {
-                  type: 'STRING',
-                  description:
-                    'Tên loại chi ngắn gọn: ưu tiên dùng đúng 1 loại chi đã có trong hệ thống nếu khớp, nếu chưa có thì tự đặt tên loại chi ngắn gọn phù hợp (VD: Cọc thiết bị, Xăng xe, Sửa chữa)',
-                },
-                amount: {
-                  type: 'NUMBER',
-                  description: 'Số tiền chi bằng VNĐ (bỏ trống nếu cần đọc từ ảnh bill CK vừa gửi)',
-                },
-                expenseDate: {
-                  type: 'STRING',
-                  description: 'Ngày chi YYYY-MM-DD (mặc định hôm nay)',
-                },
-                paymentMethod: {
-                  type: 'STRING',
-                  description: 'transfer (chuyển khoản, mặc định) hoặc cash (tiền mặt)',
-                },
-                note: {
-                  type: 'STRING',
-                  description: 'Ghi chú thêm nếu có',
+                items: {
+                  type: 'ARRAY',
+                  description: 'Danh sách TẤT CẢ các khoản chi có trong tin nhắn (1 phần tử nếu chỉ có 1 khoản, nhiều phần tử nếu tin nhắn có nhiều dòng chi)',
+                  items: {
+                    type: 'OBJECT',
+                    properties: {
+                      title: {
+                        type: 'STRING',
+                        description: 'Tên khoản chi ngắn gọn, rõ ràng (VD: Cọc nồi đun đường, Mua máy in)',
+                      },
+                      category: {
+                        type: 'STRING',
+                        description:
+                          'Tên loại chi ngắn gọn: ưu tiên dùng đúng 1 loại chi đã có trong hệ thống nếu khớp, nếu chưa có thì tự đặt tên ngắn gọn phù hợp',
+                      },
+                      amount: {
+                        type: 'NUMBER',
+                        description: 'Số tiền chi bằng VNĐ (VD: 1000000, 3600000; bỏ trống nếu cần đọc từ ảnh bill CK)',
+                      },
+                      expenseDate: {
+                        type: 'STRING',
+                        description: 'Ngày chi YYYY-MM-DD (mặc định hôm nay)',
+                      },
+                      paymentMethod: {
+                        type: 'STRING',
+                        description: 'transfer (chuyển khoản, mặc định) hoặc cash (tiền mặt)',
+                      },
+                      note: {
+                        type: 'STRING',
+                        description: 'Ghi chú thêm nếu có',
+                      },
+                    },
+                  },
                 },
               },
             },
@@ -730,26 +741,44 @@ export class TelegramAgentService {
       };
     }
     if (fnName === 'create_expense_voucher_draft') {
-      this.pushHistory(chatId, 'model', `[Đã tạo bản nháp Phiếu chi chờ duyệt]`);
+      const parsedItems = this.extractExpenseItemsFromArgs(fnArgs, userText);
+      this.pushHistory(
+        chatId,
+        'model',
+        `[Đã tạo bản nháp ${parsedItems.length} Phiếu chi chờ duyệt]`,
+      );
       return {
         action: {
           type: 'create_expense_voucher_draft',
-          expenseVoucher: {
-            title: typeof fnArgs.title === 'string' ? fnArgs.title : userText,
-            category: typeof fnArgs.category === 'string' ? fnArgs.category : 'Khác',
-            amount:
-              typeof fnArgs.amount === 'number' && Number.isFinite(fnArgs.amount)
-                ? fnArgs.amount
-                : undefined,
-            expenseDate:
-              typeof fnArgs.expenseDate === 'string' ? fnArgs.expenseDate : undefined,
-            paymentMethod: fnArgs.paymentMethod === 'cash' ? 'cash' : 'transfer',
-            note: typeof fnArgs.note === 'string' ? fnArgs.note : undefined,
-          },
+          expenseVouchers: parsedItems,
         },
       };
     }
     return null;
+  }
+
+  private extractExpenseItemsFromArgs(
+    fnArgs: Record<string, any>,
+    fallbackTitle: string,
+  ): ExpenseVoucherDraftItem[] {
+    const normalizeOne = (raw: any): ExpenseVoucherDraftItem => ({
+      title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title.trim() : fallbackTitle,
+      category: typeof raw?.category === 'string' && raw.category.trim() ? raw.category.trim() : 'Khác',
+      amount:
+        typeof raw?.amount === 'number' && Number.isFinite(raw.amount)
+          ? raw.amount
+          : Number(raw?.amount) > 0
+            ? Number(raw.amount)
+            : undefined,
+      expenseDate: typeof raw?.expenseDate === 'string' ? raw.expenseDate : undefined,
+      paymentMethod: raw?.paymentMethod === 'cash' ? 'cash' : 'transfer',
+      note: typeof raw?.note === 'string' ? raw.note : undefined,
+    });
+
+    if (Array.isArray(fnArgs?.items) && fnArgs.items.length > 0) {
+      return fnArgs.items.map(normalizeOne);
+    }
+    return [normalizeOne(fnArgs)];
   }
 
   private buildOpenAiTools() {
@@ -827,6 +856,34 @@ export class TelegramAgentService {
       const toolCalls: any[] = msg?.tool_calls ?? [];
 
       if (toolCalls.length > 0) {
+        // Nếu LLM gọi nhiều lệnh create_expense_voucher_draft song song trong cùng 1 tin -> gộp tất cả thành 1 lô
+        const expenseCalls = toolCalls.filter(
+          (tc) => String(tc?.function?.name || '') === 'create_expense_voucher_draft',
+        );
+        if (expenseCalls.length > 1) {
+          const mergedItems: ExpenseVoucherDraftItem[] = [];
+          for (const tc of expenseCalls) {
+            let argsObj: Record<string, any> = {};
+            try {
+              argsObj = JSON.parse(tc?.function?.arguments || '{}');
+            } catch {
+              argsObj = {};
+            }
+            mergedItems.push(...this.extractExpenseItemsFromArgs(argsObj, userText));
+          }
+          this.pushHistory(
+            chatId,
+            'model',
+            `[Đã tạo bản nháp ${mergedItems.length} Phiếu chi chờ duyệt]`,
+          );
+          return {
+            action: {
+              type: 'create_expense_voucher_draft',
+              expenseVouchers: mergedItems,
+            },
+          };
+        }
+
         const firstCall = toolCalls[0];
         const fnName = String(firstCall?.function?.name || '');
         let fnArgs: Record<string, any> = {};
@@ -976,7 +1033,34 @@ export class TelegramAgentService {
       }
 
       const candidateParts: any[] = json?.candidates?.[0]?.content?.parts ?? [];
-      const fnCallPart = candidateParts.find((p) => p?.functionCall);
+      const allFnParts = candidateParts.filter((p) => p?.functionCall);
+      const expenseFnParts = allFnParts.filter(
+        (p) => String(p.functionCall?.name || '') === 'create_expense_voucher_draft',
+      );
+      if (expenseFnParts.length > 1) {
+        const mergedItems: ExpenseVoucherDraftItem[] = [];
+        for (const p of expenseFnParts) {
+          mergedItems.push(
+            ...this.extractExpenseItemsFromArgs(
+              (p.functionCall?.args || {}) as Record<string, any>,
+              userText,
+            ),
+          );
+        }
+        this.pushHistory(
+          chatId,
+          'model',
+          `[Đã tạo bản nháp ${mergedItems.length} Phiếu chi chờ duyệt]`,
+        );
+        return {
+          action: {
+            type: 'create_expense_voucher_draft',
+            expenseVouchers: mergedItems,
+          },
+        };
+      }
+
+      const fnCallPart = allFnParts[0];
 
       if (fnCallPart?.functionCall) {
         const fnName = String(fnCallPart.functionCall.name || '');

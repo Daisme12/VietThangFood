@@ -178,14 +178,14 @@ export const DeliverySlipSingleView: React.FC<{
   return (
     <div className="space-y-4 print:space-y-3 text-slate-800 text-xs">
       {/* PHẦN 1: LOGO CÔNG TY BÊN TRÁI, THÔNG TIN ĐƠN VỊ GIAO HÀNG & MÃ QR GÓC PHẢI */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-5 min-w-0">
+      <div className="flex items-center justify-between gap-4 print:gap-2">
+        <div className="flex items-center gap-5 print:gap-2.5 min-w-0">
           <img
             src="/logo-leaf-512.png"
             alt="VietThangFoods Logo"
-            className="h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
+            className="slip-logo h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
           />
-          <div className="space-y-0.5 text-slate-700 leading-relaxed text-xs text-left">
+          <div className="slip-company-info space-y-0.5 text-slate-700 leading-relaxed text-xs text-left">
             <div>
               <span className="text-slate-600">Đơn vị giao hàng: </span>
               <strong className="text-slate-900 font-bold uppercase tracking-wide">
@@ -214,7 +214,7 @@ export const DeliverySlipSingleView: React.FC<{
         <img
           src="/qr-company.png"
           alt="VietThangFoods QR"
-          className="h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
+          className="slip-qr h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
         />
       </div>
 
@@ -278,19 +278,21 @@ export const DeliverySlipSingleView: React.FC<{
       {/* PHẦN 4: BẢNG SẢN PHẨM CÓ ĐẦY ĐỦ GIÁ & THÀNH TIỀN (BỎ CỘT NHÓM, CĂN VỪA TRỌN KHỔ) */}
       <div className="rounded-xl border border-slate-200 overflow-hidden print-no-box">
         <table className="w-full text-left text-xs border-collapse table-fixed">
-          <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider border-b border-slate-200">
+          <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider print:tracking-normal border-b border-slate-200">
             <tr>
-              <th className="w-[5%] px-1 py-2.5 text-center">STT</th>
-              <th className="w-[17%] px-2 py-2.5">MÃ</th>
-              <th className={`${shouldHideVat ? 'w-[34%]' : 'w-[26%]'} px-2.5 py-2.5`}>TÊN</th>
-              <th className="w-[6%] px-1 py-2.5 text-center">ĐVT</th>
-              <th className="w-[7%] px-1 py-2.5 text-center">SL GIAO</th>
-              <th className="w-[7%] px-1 py-2.5 text-center">SL TRẢ</th>
-              <th className="w-[11%] px-2 py-2.5 text-right">GIÁ</th>
+              <th className="w-[6%] px-1 py-2.5 text-center">STT</th>
+              <th className="w-[20%] px-2 py-2.5 text-center">MÃ SẢN PHẨM</th>
+              <th className={`${shouldHideVat ? 'w-[28%]' : 'w-[22%]'} px-2.5 py-2.5 text-center`}>TÊN SẢN PHẨM</th>
+              <th className="w-[7%] px-1 py-2.5 text-center">ĐVT</th>
+              <th className="w-[8%] px-1 py-2.5 text-center">SL GIAO</th>
+              <th className="w-[8%] px-1 py-2.5 text-center">
+                {activeOrder.orderCode.startsWith('PXK') ? 'SL TRẢ' : 'SL THỰC'}
+              </th>
+              <th className="w-[10%] px-2 py-2.5 text-center">GIÁ</th>
               {!shouldHideVat && (
                 <th className="w-[6%] px-1 py-2.5 text-center">VAT</th>
               )}
-              <th className="w-[13%] px-2 py-2.5 text-right">THÀNH TIỀN</th>
+              <th className="w-[13%] px-2 py-2.5 text-center">THÀNH TIỀN</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
@@ -306,7 +308,7 @@ export const DeliverySlipSingleView: React.FC<{
                     <td className="px-1 py-2 text-center text-slate-600">
                       {idx + 1}
                     </td>
-                    <td className="px-2 py-2 font-bold text-slate-900 break-all text-[11px]" title={item.sku}>
+                    <td className="slip-sku px-2 py-2 font-bold text-slate-900 whitespace-nowrap text-[11px]" title={item.sku}>
                       {item.sku}
                     </td>
                     <td className="px-2.5 py-2 font-bold text-slate-900 break-words">
@@ -369,10 +371,10 @@ export const DeliverySlipSingleView: React.FC<{
 
             {/* DÒNG 3: TỔNG GIÁ TRỊ ĐƠN HÀNG */}
             <tr className="bg-slate-100/60 border-t border-slate-200">
-              <td colSpan={shouldHideVat ? 5 : 6} className="px-3 py-2.5 text-right font-black text-slate-900 text-xs sm:text-sm">
+              <td colSpan={shouldHideVat ? 5 : 6} className="px-3 py-2 text-right font-black text-slate-900">
                 Tổng giá trị đơn hàng:
               </td>
-              <td colSpan={3} className="px-3 py-2.5 text-right font-black text-slate-900 text-xs sm:text-sm">
+              <td colSpan={3} className="px-3 py-2 text-right font-black text-slate-900">
                 {grandTotal.toLocaleString('vi-VN')} đ
               </td>
             </tr>
@@ -458,6 +460,8 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
     setCustomCopies(null);
   }, [isOpen, order, batchOrders]);
 
+  const [paperSize, setPaperSize] = useState<'A4' | 'A5'>('A4');
+
   const ordersToRender = useMemo(() => {
     const baseList = batchOrders && batchOrders.length > 0 ? batchOrders : [order || DEFAULT_PREVIEW_SLIP];
     const expanded: DeliverySlipData[] = [];
@@ -531,8 +535,8 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
       <style>{`
         @media print {
           @page {
-            size: A4 portrait;
-            margin: 8mm 10mm;
+            size: ${paperSize} portrait;
+            margin: ${paperSize === 'A5' ? '6mm 6mm' : '10mm 12mm'};
           }
           /* Ẩn hoàn toàn cây DOM bên ngoài modal in */
           body > *:not(.delivery-slip-modal-root) {
@@ -572,8 +576,21 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             border: none !important;
             max-height: none !important;
             overflow: visible !important;
+            font-size: ${paperSize === 'A5' ? '10px' : '13px'} !important;
           }
-          /* MỖI PHIẾU GIAO HÀNG ĐƯỢC IN TRÊN 1 TRANG A4 RIÊNG BIỆT */
+          #delivery-slip-printable-area .slip-logo,
+          #delivery-slip-printable-area .slip-qr {
+            width: ${paperSize === 'A5' ? '20mm' : '32mm'} !important;
+            height: ${paperSize === 'A5' ? '20mm' : '32mm'} !important;
+          }
+          #delivery-slip-printable-area .slip-company-info {
+            font-size: ${paperSize === 'A5' ? '9.5px' : '13px'} !important;
+            line-height: ${paperSize === 'A5' ? '1.35' : '1.5'} !important;
+          }
+          #delivery-slip-printable-area h2 {
+            font-size: ${paperSize === 'A5' ? '15px' : '21px'} !important;
+          }
+          /* MỖI PHIẾU GIAO HÀNG ĐƯỢC IN TRÊN 1 TRANG RIÊNG BIỆT (A5 THU GỌN / A4 TO RÕ) */
           .single-slip-page {
             display: block !important;
             width: 100% !important;
@@ -588,20 +605,31 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             page-break-after: always !important;
             break-after: page !important;
           }
-          /* BẢNG IN: ĐƯỜNG KẺ MÀU ĐEN SẮC NÉT CHUẨN KẾ TOÁN/HOÁ ĐƠN */
+          /* BẢNG IN: ĐƯỜNG KẺ MÀU ĐEN SẮC NÉT, TỰ CO GIÃN THEO KHỔ A5 / A4 */
           #delivery-slip-printable-area table {
             border-collapse: collapse !important;
             border: 1px solid #000 !important;
             width: 100% !important;
+            font-size: ${paperSize === 'A5' ? '10px' : '12.5px'} !important;
           }
           #delivery-slip-printable-area th,
           #delivery-slip-printable-area td {
             border: 1px solid #000 !important;
+            padding: ${paperSize === 'A5' ? '5px 4px' : '8px 8px'} !important;
+            line-height: ${paperSize === 'A5' ? '1.3' : '1.45'} !important;
+          }
+          #delivery-slip-printable-area .slip-sku {
+            font-size: ${paperSize === 'A5' ? '9.5px' : '12px'} !important;
           }
           #delivery-slip-printable-area thead th {
             background-color: #f1f5f9 !important;
             color: #000 !important;
             font-weight: 700 !important;
+            font-size: ${paperSize === 'A5' ? '9px' : '11.5px'} !important;
+            padding: ${paperSize === 'A5' ? '5px 2px' : '7px 6px'} !important;
+            letter-spacing: 0 !important;
+            line-height: 1.25 !important;
+            vertical-align: middle !important;
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
           }
@@ -613,8 +641,8 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             border-radius: 0 !important;
             padding-left: 0 !important;
             padding-right: 0 !important;
-            padding-top: 4px !important;
-            padding-bottom: 4px !important;
+            padding-top: ${paperSize === 'A5' ? '2px' : '5px'} !important;
+            padding-bottom: ${paperSize === 'A5' ? '2px' : '5px'} !important;
           }
         }
       `}</style>
@@ -623,8 +651,21 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
         className="relative w-full max-w-[96vw] max-h-[96vh] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-y-auto p-6 sm:p-8 print:p-0 print:border-none print:shadow-none print:max-w-none print:max-h-none print:w-full space-y-8 print:space-y-0"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* NÚT THAO TÁC Ở GÓC TRÊN BÊN PHẢI (IN PHIẾU + ĐÓNG) */}
+        {/* NÚT THAO TÁC Ở GÓC TRÊN BÊN PHẢI (CHỌN KHỔ GIẤY + SỐ BẢN + IN + ĐÓNG) */}
         <div className="absolute top-4 right-4 sm:top-5 sm:right-6 flex items-center gap-2.5 print:hidden z-20">
+          {/* Chọn khổ giấy (Mặc định A4 đầy trang, có thể thu xuống A5) */}
+          <div className="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200">
+            <span>Khổ giấy:</span>
+            <select
+              value={paperSize}
+              onChange={(e) => setPaperSize(e.target.value === 'A5' ? 'A5' : 'A4')}
+              className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-bold text-slate-800 cursor-pointer focus:outline-none"
+            >
+              <option value="A4">A4 (Mặc định)</option>
+              <option value="A5">A5 (Thu nhỏ)</option>
+            </select>
+          </div>
+
           {/* Tùy chỉnh số bản in */}
           <div className="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200">
             <span>Bản in/phiếu:</span>

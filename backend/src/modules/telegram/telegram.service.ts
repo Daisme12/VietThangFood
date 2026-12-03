@@ -93,12 +93,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private readonly pendingExpenseVouchers = new Map<
     string,
     {
-      title: string;
-      category: string;
-      amount: number;
-      expenseDate: string;
-      paymentMethod: 'transfer' | 'cash';
-      note: string | null;
+      items: Array<{
+        title: string;
+        category: string;
+        amount: number;
+        expenseDate: string;
+        paymentMethod: 'transfer' | 'cash';
+        note: string | null;
+      }>;
       createdAt: number;
     }
   >();
@@ -2086,7 +2088,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const latestPhoto = photos.length > 0 ? photos[photos.length - 1] : undefined;
       await this.handleExpenseVoucherFromTelegram(
         chatId,
-        result.action.expenseVoucher || {},
+        result.action.expenseVouchers || [],
         text,
         latestPhoto,
       );
@@ -2388,14 +2390,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async handleExpenseVoucherFromTelegram(
     chatId: number,
-    params: {
+    rawItems: Array<{
       title?: string;
       category?: string;
       amount?: number;
       expenseDate?: string;
       paymentMethod?: 'transfer' | 'cash';
       note?: string;
-    },
+    }>,
     rawText: string,
     photoFileId?: string,
   ): Promise<void> {
@@ -2404,9 +2406,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    let amount = Number(params.amount ?? 0);
-    let expenseDate = params.expenseDate || '';
-    let transferNote = '';
+    const inputItems = rawItems.length > 0 ? [...rawItems] : [{ title: rawText }];
+    let visionAmount: number | null = null;
+    let visionDate: string | null = null;
+    let visionNote: string | null = null;
 
     if (photoFileId && this.telegramAgent) {
       await this.sendMessage(chatId, '🔎 Đang đọc ảnh biên lai chuyển khoản để tạo phiếu chi...');
@@ -2417,49 +2420,71 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           downloaded.mimeType,
           rawText,
         );
-        if ((!amount || amount <= 0) && vision.amount && vision.amount > 0) {
-          amount = vision.amount;
-        }
-        if (!expenseDate && vision.receiptDate) {
-          expenseDate = vision.receiptDate;
-        }
-        if (vision.transferNote) transferNote = vision.transferNote;
+        visionAmount = vision.amount;
+        visionDate = vision.receiptDate;
+        visionNote = vision.transferNote;
       }
     }
 
     const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
-    if (!expenseDate || !/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
-      expenseDate = this.formatUtcIso(vnNow);
+    const todayIso = this.formatUtcIso(vnNow);
+
+    const normalizedItems: Array<{
+      title: string;
+      category: string;
+      amount: number;
+      expenseDate: string;
+      paymentMethod: 'transfer' | 'cash';
+      note: string | null;
+    }> = [];
+
+    for (let i = 0; i < inputItems.length; i++) {
+      const p = inputItems[i];
+      let amount = Number(p.amount ?? 0);
+      if ((!amount || amount <= 0) && i === 0 && visionAmount && visionAmount > 0) {
+        amount = visionAmount;
+      }
+      if (!amount || amount <= 0) continue;
+
+      const expenseDate =
+        p.expenseDate && /^\d{4}-\d{2}-\d{2}$/.test(p.expenseDate)
+          ? p.expenseDate
+          : visionDate && /^\d{4}-\d{2}-\d{2}$/.test(visionDate)
+            ? visionDate
+            : todayIso;
+
+      const title = (p.title || '').trim() || rawText.trim();
+      if (!title) continue;
+
+      const category = (p.category || '').trim() || 'Khác';
+      const paymentMethod = p.paymentMethod === 'cash' ? 'cash' : 'transfer';
+      const note =
+        [p.note, i === 0 ? visionNote : null]
+          .filter((s) => Boolean(s && s.trim()))
+          .join(' | ')
+          .slice(0, 480) || null;
+
+      normalizedItems.push({
+        title,
+        category,
+        amount: Math.round(amount),
+        expenseDate,
+        paymentMethod,
+        note,
+      });
     }
 
-    const title = (params.title || rawText || '').trim();
-    if (!title) {
+    if (normalizedItems.length === 0) {
       await this.sendMessage(
         chatId,
-        '⚠️ Anh nhắn rõ tên khoản chi (VD: <i>"Cọc 1.000.000 mua nồi cánh khuấy"</i>) giúp em nhé!',
+        '⚠️ Em chưa đọc được khoản chi và số tiền hợp lệ.\nAnh nhắn rõ tên khoản chi + số tiền (VD: <i>"Cọc 1 triệu nồi đun đường"</i>) hoặc gửi kèm ảnh biên lai CK nhé!',
       );
       return;
     }
 
-    if (!amount || amount <= 0) {
-      await this.sendMessage(
-        chatId,
-        `⚠️ Em đã ghi nhận khoản chi <b>${this.escapeHtml(title)}</b> nhưng chưa đọc được <b>số tiền</b>.\nAnh gửi kèm ảnh biên lai chuyển khoản rõ số tiền hoặc nhắn thêm số tiền nhé!`,
-      );
-      return;
-    }
-
-    const category = (params.category || '').trim() || 'Khác';
-    const paymentMethod = params.paymentMethod === 'cash' ? 'cash' : 'transfer';
-    const finalNote =
-      [params.note, transferNote]
-        .filter((s) => Boolean(s && s.trim()))
-        .join(' | ')
-        .slice(0, 480) || null;
-
-    // Tính nhanh tổng chi hiện tại trong tháng của ngày chi
-    const monthPrefix = expenseDate.slice(0, 7);
-    const [yy, mm] = monthPrefix.split('-').map(Number);
+    const batchTotal = normalizedItems.reduce((s, it) => s + it.amount, 0);
+    const refDate = normalizedItems[0].expenseDate;
+    const [yy, mm] = refDate.slice(0, 7).split('-').map(Number);
     const monthStart = new Date(Date.UTC(yy, mm - 1, 1));
     const nextMonthStart = new Date(Date.UTC(yy, mm, 1));
     const monthAgg = await this.prisma.expenseVoucher.aggregate({
@@ -2478,38 +2503,54 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     const draftId = `pc${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     this.pendingExpenseVouchers.set(draftId, {
-      title,
-      category,
-      amount: Math.round(amount),
-      expenseDate,
-      paymentMethod,
-      note: finalNote,
+      items: normalizedItems,
       createdAt: now,
     });
 
     const fmtDate = (iso: string) => iso.split('-').reverse().join('/');
     const lines: string[] = [
-      `💸 <b>XÁC NHẬN LẬP PHIẾU CHI</b>`,
-      `• Khoản chi: <b>${this.escapeHtml(title)}</b>`,
-      `• Loại chi: <b>${this.escapeHtml(category)}</b>`,
-      `• Số tiền: <b>${this.formatVnd(amount)}</b> (${paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
-      `• Ngày chi: <b>${fmtDate(expenseDate)}</b>`,
+      normalizedItems.length > 1
+        ? `💸 <b>XÁC NHẬN LẬP ${normalizedItems.length} PHIẾU CHI</b>`
+        : `💸 <b>XÁC NHẬN LẬP PHIẾU CHI</b>`,
     ];
-    if (finalNote) {
-      lines.push(`• Ghi chú: <i>${this.escapeHtml(finalNote)}</i>`);
+
+    if (normalizedItems.length === 1) {
+      const it = normalizedItems[0];
+      lines.push(
+        `• Khoản chi: <b>${this.escapeHtml(it.title)}</b>`,
+        `• Loại chi: <b>${this.escapeHtml(it.category)}</b>`,
+        `• Số tiền: <b>${this.formatVnd(it.amount)}</b> (${it.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
+        `• Ngày chi: <b>${fmtDate(it.expenseDate)}</b>`,
+      );
+      if (it.note) lines.push(`• Ghi chú: <i>${this.escapeHtml(it.note)}</i>`);
+    } else {
+      lines.push('');
+      normalizedItems.forEach((it, idx) => {
+        lines.push(
+          `${idx + 1}. <b>${this.escapeHtml(it.title)}</b> — <b>${this.formatVnd(it.amount)}</b>`,
+          `   ↳ Loại: <i>${this.escapeHtml(it.category)}</i> • ${fmtDate(it.expenseDate)} (${it.paymentMethod === 'cash' ? 'Tiền mặt' : 'CK'})`,
+        );
+      });
+      lines.push('', `🧾 Tổng đợt này: <b>${this.formatVnd(batchTotal)}</b>`);
     }
+
     lines.push(
       '',
-      `📊 Tổng đã chi tháng ${String(mm).padStart(2, '0')}/${yy}: <b>${this.formatVnd(currentMonthSpent)}</b> → sau khi duyệt: <b>${this.formatVnd(currentMonthSpent + amount)}</b>`,
+      `📊 Tổng đã chi tháng ${String(mm).padStart(2, '0')}/${yy}: <b>${this.formatVnd(currentMonthSpent)}</b> → sau khi duyệt: <b>${this.formatVnd(currentMonthSpent + batchTotal)}</b>`,
       '',
-      `👇 Bấm duyệt để lưu Phiếu chi vào Báo cáo tháng:`,
+      `👇 Bấm duyệt để lưu vào Báo cáo tháng:`,
     );
+
+    const confirmLabel =
+      normalizedItems.length > 1
+        ? `✅ Duyệt & Lưu ${normalizedItems.length} Phiếu Chi`
+        : '✅ Duyệt & Lưu Phiếu Chi';
 
     await this.sendMessage(chatId, lines.join('\n'), {
       inline_keyboard: [
         [
           {
-            text: '✅ Duyệt & Lưu Phiếu Chi',
+            text: confirmLabel,
             callback_data: `expensevoucher:confirm:${draftId}`,
           },
           {
@@ -2537,25 +2578,52 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const userId = await this.getDefaultAdminUserId();
-      const created = await this.expenseVouchersService.createVoucher(
-        {
-          expenseDate: draft.expenseDate,
-          title: draft.title,
-          category: draft.category,
-          amount: draft.amount,
-          paymentMethod: draft.paymentMethod,
-          note: draft.note,
-        },
-        userId,
-      );
+      const createdList: Array<{ code: string; title: string; category: string; amount: number; expenseDate: string }> = [];
+
+      for (const item of draft.items) {
+        const created = await this.expenseVouchersService.createVoucher(
+          {
+            expenseDate: item.expenseDate,
+            title: item.title,
+            category: item.category,
+            amount: item.amount,
+            paymentMethod: item.paymentMethod,
+            note: item.note,
+          },
+          userId,
+        );
+        createdList.push({
+          code: created.code,
+          title: created.title,
+          category: created.category,
+          amount: created.amount,
+          expenseDate: created.expenseDate,
+        });
+      }
+
       const fmtDate = (iso: string) => iso.split('-').reverse().join('/');
+      const totalSaved = createdList.reduce((s, c) => s + c.amount, 0);
+
+      if (createdList.length === 1) {
+        const c = createdList[0];
+        return [
+          `✅ <b>ĐÃ LƯU PHIẾU CHI #${this.escapeHtml(c.code)}</b>`,
+          `• Khoản chi: <b>${this.escapeHtml(c.title)}</b>`,
+          `• Loại chi: <b>${this.escapeHtml(c.category)}</b>`,
+          `• Số tiền: <b>${this.formatVnd(c.amount)}</b>`,
+          `• Ngày chi: <b>${fmtDate(c.expenseDate)}</b>`,
+          `• Người duyệt: <b>${this.escapeHtml(actor)}</b>`,
+        ].join('\n');
+      }
+
       return [
-        `✅ <b>ĐÃ LƯU PHIẾU CHI #${this.escapeHtml(created.code)}</b>`,
-        `• Khoản chi: <b>${this.escapeHtml(created.title)}</b>`,
-        `• Loại chi: <b>${this.escapeHtml(created.category)}</b>`,
-        `• Số tiền: <b>${this.formatVnd(created.amount)}</b> (${created.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
-        `• Ngày chi: <b>${fmtDate(created.expenseDate)}</b>`,
+        `✅ <b>ĐÃ LƯU ${createdList.length} PHIẾU CHI (${this.formatVnd(totalSaved)})</b>`,
         `• Người duyệt: <b>${this.escapeHtml(actor)}</b>`,
+        '',
+        ...createdList.map(
+          (c, i) =>
+            `${i + 1}. <b>#${this.escapeHtml(c.code)}</b> — ${this.escapeHtml(c.title)} (<i>${this.escapeHtml(c.category)}</i>): <b>${this.formatVnd(c.amount)}</b>`,
+        ),
       ].join('\n');
     } catch (err: any) {
       return `⚠️ Lỗi khi lưu phiếu chi: ${this.escapeHtml(err?.message || 'Unknown error')}`;
