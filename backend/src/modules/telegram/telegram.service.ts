@@ -441,9 +441,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             if (upd.message?.text || upd.message?.photo?.length) {
               const incomingText = upd.message.text || upd.message.caption || '';
               const photos = upd.message.photo;
+              // Chọn cỡ ảnh vừa (~800px) thay vì cỡ gốc 1280px+ để giảm ~60% token ảnh mà vẫn sắc nét
               const bestPhotoFileId =
                 Array.isArray(photos) && photos.length > 0
-                  ? photos[photos.length - 1].file_id
+                  ? (
+                      photos.find((p) => Math.max(p.width || 0, p.height || 0) >= 720) ??
+                      photos[photos.length - 1]
+                    ).file_id
                   : undefined;
               await this.handleIncomingMessage(
                 upd.message.chat.id,

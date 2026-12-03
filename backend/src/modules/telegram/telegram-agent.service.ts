@@ -52,6 +52,14 @@ export class TelegramAgentService {
     return resolveGeminiModel(process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite');
   }
 
+  private get groqApiKey(): string {
+    return (process.env.GROQ_API_KEY ?? '').trim();
+  }
+
+  private get groqModel(): string {
+    return (process.env.GROQ_MODEL ?? '').trim() || 'llama-3.3-70b-versatile';
+  }
+
   private getVnTodayIso(): string {
     const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
     const yyyy = vnNow.getUTCFullYear();
@@ -73,9 +81,9 @@ export class TelegramAgentService {
   private pushHistory(chatId: number, role: 'user' | 'model', text: string) {
     const key = String(chatId);
     const list = this.getHistory(chatId);
-    list.push({ role, text: text.slice(0, 1200), at: Date.now() });
-    if (list.length > 10) {
-      list.splice(0, list.length - 10);
+    list.push({ role, text: text.slice(0, 800), at: Date.now() });
+    if (list.length > 4) {
+      list.splice(0, list.length - 4);
     }
     this.chatHistories.set(key, list);
   }
@@ -566,8 +574,172 @@ export class TelegramAgentService {
     return { error: `Unknown tool: ${name}` };
   }
 
+  private mapActionToolCall(
+    chatId: number,
+    fnName: string,
+    fnArgs: Record<string, any>,
+    userText: string,
+  ): AgentTurnResult | null {
+    if (fnName === 'create_order_draft') {
+      const txt = String(fnArgs.orderText || userText);
+      this.pushHistory(chatId, 'model', `[Đã gửi bản xem trước lên đơn AI]`);
+      return { action: { type: 'create_order_draft', orderText: txt } };
+    }
+    if (fnName === 'scan_pxk_photos') {
+      this.pushHistory(chatId, 'model', `[Đã bắt đầu quét ảnh PGH tạo PXK]`);
+      return { action: { type: 'scan_pxk_photos' } };
+    }
+    if (fnName === 'preview_rollover_pgh') {
+      this.pushHistory(chatId, 'model', `[Đã gửi danh sách PGH chưa có PXK để xác nhận chuyển]`);
+      return {
+        action: {
+          type: 'preview_rollover_pgh',
+          sourceDate: typeof fnArgs.sourceDate === 'string' ? fnArgs.sourceDate : undefined,
+        },
+      };
+    }
+    if (fnName === 'create_debt_receipt_draft') {
+      this.pushHistory(chatId, 'model', `[Đã tạo bản nháp Phiếu thu công nợ chờ duyệt]`);
+      return {
+        action: {
+          type: 'create_debt_receipt_draft',
+          debtReceipt: {
+            customerQuery: typeof fnArgs.customerQuery === 'string' ? fnArgs.customerQuery : undefined,
+            locationQuery: typeof fnArgs.locationQuery === 'string' ? fnArgs.locationQuery : undefined,
+            periodFrom: typeof fnArgs.periodFrom === 'string' ? fnArgs.periodFrom : undefined,
+            periodTo: typeof fnArgs.periodTo === 'string' ? fnArgs.periodTo : undefined,
+            receiptDate: typeof fnArgs.receiptDate === 'string' ? fnArgs.receiptDate : undefined,
+            amount: typeof fnArgs.amount === 'number' && Number.isFinite(fnArgs.amount) ? fnArgs.amount : undefined,
+            paymentMethod: fnArgs.paymentMethod === 'cash' ? 'cash' : 'transfer',
+            noteText: typeof fnArgs.noteText === 'string' ? fnArgs.noteText : userText,
+          },
+        },
+      };
+    }
+    return null;
+  }
+
+  private buildOpenAiTools() {
+    const decls = this.buildToolDeclarations()[0].functionDeclarations;
+    const convertSchema = (schema: any): any => {
+      if (!schema || typeof schema !== 'object') return schema;
+      const out: any = { ...schema };
+      if (typeof out.type === 'string') out.type = out.type.toLowerCase();
+      if (out.properties) {
+        const props: Record<string, any> = {};
+        for (const [k, v] of Object.entries(out.properties)) {
+          props[k] = convertSchema(v);
+        }
+        out.properties = props;
+      }
+      return out;
+    };
+    return decls.map((d) => ({
+      type: 'function',
+      function: {
+        name: d.name,
+        description: d.description,
+        parameters: convertSchema(d.parameters),
+      },
+    }));
+  }
+
+  private async runGroqAgentLoop(
+    chatId: number,
+    systemInstruction: string,
+    history: ChatHistoryEntry[],
+    userText: string,
+  ): Promise<AgentTurnResult | null> {
+    if (!this.groqApiKey) return null;
+
+    const messages: any[] = [
+      { role: 'system', content: systemInstruction },
+      ...history.map((h) => ({
+        role: h.role === 'model' ? 'assistant' : 'user',
+        content: h.text,
+      })),
+      { role: 'user', content: userText },
+    ];
+
+    const tools = this.buildOpenAiTools();
+
+    for (let step = 0; step < 3; step++) {
+      const { response, json } = await fetchJsonWithTimeout(
+        'https://api.groq.com/openai/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.groqApiKey}`,
+          },
+          body: JSON.stringify({
+            model: this.groqModel,
+            messages,
+            tools,
+            tool_choice: 'auto',
+            temperature: 0.2,
+            max_tokens: 1024,
+          }),
+        },
+        25_000,
+      );
+
+      if (!response.ok) {
+        const errMsg = json?.error?.message || `HTTP ${response.status}`;
+        this.logger.warn(`TelegramAgent Groq lỗi (${this.groqModel}), tự fallback Gemini: ${errMsg}`);
+        return null;
+      }
+
+      const msg = json?.choices?.[0]?.message;
+      const toolCalls: any[] = msg?.tool_calls ?? [];
+
+      if (toolCalls.length > 0) {
+        const firstCall = toolCalls[0];
+        const fnName = String(firstCall?.function?.name || '');
+        let fnArgs: Record<string, any> = {};
+        try {
+          fnArgs = JSON.parse(firstCall?.function?.arguments || '{}');
+        } catch {
+          fnArgs = {};
+        }
+
+        const actionResult = this.mapActionToolCall(chatId, fnName, fnArgs, userText);
+        if (actionResult) return actionResult;
+
+        messages.push(msg);
+        for (const tc of toolCalls) {
+          const tcName = String(tc?.function?.name || '');
+          let tcArgs: Record<string, any> = {};
+          try {
+            tcArgs = JSON.parse(tc?.function?.arguments || '{}');
+          } catch {
+            tcArgs = {};
+          }
+          const toolResult = await this.executeReadTool(tcName, tcArgs);
+          messages.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            content: JSON.stringify(toolResult),
+          });
+        }
+        continue;
+      }
+
+      const replyText = String(msg?.content || '').trim();
+      if (replyText) {
+        this.pushHistory(chatId, 'model', replyText);
+        return { replyText };
+      }
+      break;
+    }
+
+    return null;
+  }
+
   /**
-   * Xử lý 1 lượt chat tự nhiên từ Nhóm AI Agent (dùng Gemini Function Calling).
+   * Xử lý 1 lượt chat tự nhiên từ Nhóm AI Agent:
+   * - Ưu tiên Groq (MIỄN PHÍ, tốc độ cực nhanh)
+   * - Tự động fallback sang Gemini 3.5 Flash-Lite nếu chưa có GROQ_API_KEY hoặc Groq quá tải.
    */
   async handleAgentMessage(
     chatId: number,
@@ -575,32 +747,46 @@ export class TelegramAgentService {
     hasPendingPhotos: boolean,
     pendingPhotoCount: number,
   ): Promise<AgentTurnResult> {
-    if (!this.geminiApiKey) {
+    if (!this.groqApiKey && !this.geminiApiKey) {
       return {
         replyText:
-          '⚠️ Chưa cấu hình GEMINI_API_KEY nên AI Agent chưa hoạt động được.',
+          '⚠️ Chưa cấu hình GROQ_API_KEY hoặc GEMINI_API_KEY nên AI Agent chưa hoạt động được.',
       };
     }
 
     const todayIso = this.getVnTodayIso();
     const systemInstruction = [
-      `Bạn là Trợ lý AI Agent ERP của VietThangFood (nhà xưởng sản xuất trà sữa & nước đóng chai tại Việt Nam).`,
-      `Hôm nay là ${todayIso} (giờ Việt Nam).`,
+      `Bạn là Trợ lý AI Agent ERP của VietThangFood (nhà xưởng trà sữa & nước đóng chai tại Việt Nam). Hôm nay: ${todayIso} (giờ VN).`,
       `QUY TẮC:`,
-      `- Trả lời ngắn gọn, tự nhiên bằng tiếng Việt, định dạng số tiền VNĐ dễ đọc (VD: 1.500.000 đ). Không dùng bảng Markdown phức tạp (Telegram hiển thị HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>).`,
-      `- Luôn gọi Tool để lấy số liệu thật từ MySQL, tuyệt đối không bịa số.`,
-      `- Nếu người dùng muốn LÊN ĐƠN / TẠO PGH mới -> gọi tool create_order_draft.`,
-      `- Nếu người dùng bảo kiểm tra / đọc / đối soát ảnh PGH để tạo PXK (hiện đang có ${pendingPhotoCount} ảnh vừa gửi trong nhóm) -> gọi tool scan_pxk_photos.`,
-      `- Nếu người dùng gửi ảnh chuyển khoản hoặc nhắn thu tiền / thu nợ / thanh toán công nợ cho khách hàng hoặc địa điểm (từ ngày... đến ngày...) -> gọi tool create_debt_receipt_draft.`,
-      `- Nếu người dùng bảo chuyển / clone PGH chưa có PXK sang ngày mai -> gọi tool preview_rollover_pgh.`,
-      hasPendingPhotos
-        ? `- LƯU Ý: Trong nhóm vừa có ${pendingPhotoCount} ảnh được gửi lên.`
-        : '',
+      `- Trả lời ngắn gọn bằng tiếng Việt, định dạng VNĐ (VD: 1.500.000 đ). Chỉ dùng HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>.`,
+      `- Luôn gọi Tool để lấy số liệu thật từ MySQL, không bịa số.`,
+      `- Lên đơn / tạo PGH -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
+      hasPendingPhotos ? `- Trong nhóm vừa có ${pendingPhotoCount} ảnh được gửi lên.` : '',
     ]
       .filter(Boolean)
       .join('\n');
 
     const history = this.getHistory(chatId);
+    this.pushHistory(chatId, 'user', userText);
+
+    // 1. Ưu tiên Groq miễn phí trước (0 đ)
+    if (this.groqApiKey) {
+      const groqRes = await this.runGroqAgentLoop(
+        chatId,
+        systemInstruction,
+        history,
+        userText,
+      );
+      if (groqRes) return groqRes;
+    }
+
+    if (!this.geminiApiKey) {
+      return {
+        replyText: '⚠️ AI Agent đang bận, anh/chị thử nhắn lại sau vài giây nhé!',
+      };
+    }
+
+    // 2. Fallback sang Gemini 3.5 Flash-Lite
     const contents: any[] = [
       ...history.map((h) => ({
         role: h.role,
@@ -608,8 +794,6 @@ export class TelegramAgentService {
       })),
       { role: 'user', parts: [{ text: userText }] },
     ];
-
-    this.pushHistory(chatId, 'user', userText);
 
     const modelName = this.geminiModel;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -630,7 +814,7 @@ export class TelegramAgentService {
             tools,
             generationConfig: {
               temperature: 0.2,
-              maxOutputTokens: 1536,
+              maxOutputTokens: 1024,
               ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
             },
           }),
@@ -651,43 +835,8 @@ export class TelegramAgentService {
         const fnName = String(fnCallPart.functionCall.name || '');
         const fnArgs = (fnCallPart.functionCall.args || {}) as Record<string, any>;
 
-        // Các action cần xác nhận qua nút bấm Telegram -> trả tín hiệu cho TelegramService xử lý ngay
-        if (fnName === 'create_order_draft') {
-          const txt = String(fnArgs.orderText || userText);
-          this.pushHistory(chatId, 'model', `[Đã gửi bản xem trước lên đơn AI]`);
-          return { action: { type: 'create_order_draft', orderText: txt } };
-        }
-        if (fnName === 'scan_pxk_photos') {
-          this.pushHistory(chatId, 'model', `[Đã bắt đầu quét ảnh PGH tạo PXK]`);
-          return { action: { type: 'scan_pxk_photos' } };
-        }
-        if (fnName === 'preview_rollover_pgh') {
-          this.pushHistory(chatId, 'model', `[Đã gửi danh sách PGH chưa có PXK để xác nhận chuyển]`);
-          return {
-            action: {
-              type: 'preview_rollover_pgh',
-              sourceDate: typeof fnArgs.sourceDate === 'string' ? fnArgs.sourceDate : undefined,
-            },
-          };
-        }
-        if (fnName === 'create_debt_receipt_draft') {
-          this.pushHistory(chatId, 'model', `[Đã tạo bản nháp Phiếu thu công nợ chờ duyệt]`);
-          return {
-            action: {
-              type: 'create_debt_receipt_draft',
-              debtReceipt: {
-                customerQuery: typeof fnArgs.customerQuery === 'string' ? fnArgs.customerQuery : undefined,
-                locationQuery: typeof fnArgs.locationQuery === 'string' ? fnArgs.locationQuery : undefined,
-                periodFrom: typeof fnArgs.periodFrom === 'string' ? fnArgs.periodFrom : undefined,
-                periodTo: typeof fnArgs.periodTo === 'string' ? fnArgs.periodTo : undefined,
-                receiptDate: typeof fnArgs.receiptDate === 'string' ? fnArgs.receiptDate : undefined,
-                amount: typeof fnArgs.amount === 'number' && Number.isFinite(fnArgs.amount) ? fnArgs.amount : undefined,
-                paymentMethod: fnArgs.paymentMethod === 'cash' ? 'cash' : 'transfer',
-                noteText: typeof fnArgs.noteText === 'string' ? fnArgs.noteText : userText,
-              },
-            },
-          };
-        }
+        const actionResult = this.mapActionToolCall(chatId, fnName, fnArgs, userText);
+        if (actionResult) return actionResult;
 
         // Các tool chỉ đọc MySQL -> thực thi rồi đưa kết quả lại cho Gemini tổng hợp câu trả lời
         const toolResult = await this.executeReadTool(fnName, fnArgs);
@@ -778,7 +927,8 @@ export class TelegramAgentService {
             generationConfig: {
               temperature: 0.1,
               responseMimeType: 'application/json',
-              maxOutputTokens: 512,
+              maxOutputTokens: 384,
+              mediaResolution: 'MEDIA_RESOLUTION_LOW',
               ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
             },
           }),

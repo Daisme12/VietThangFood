@@ -161,6 +161,7 @@ export class PxkSlipScannerService {
                 temperature: 0.1,
                 maxOutputTokens: 2048,
                 responseMimeType: 'application/json',
+                mediaResolution: 'MEDIA_RESOLUTION_MEDIUM',
                 ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
               },
             }),
