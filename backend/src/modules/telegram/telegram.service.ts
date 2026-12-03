@@ -1981,9 +1981,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   private formatAgentReplyHtml(rawText: string): string {
-    // Chuyển nhẹ markdown **bold** và `code` của LLM sang HTML an toàn cho Telegram
+    // Escape toàn bộ HTML lạ để tránh lỗi parse_mode HTML, sau đó giữ lại các thẻ hợp lệ của Telegram + chuyển markdown **bold** / `code`
     const escaped = this.escapeHtml(rawText.trim());
     return escaped
+      .replace(/&lt;(\/?(?:b|i|u|code))&gt;/gi, '<$1>')
       .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
       .replace(/`([^`]+)`/g, '<code>$1</code>');
   }
