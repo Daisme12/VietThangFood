@@ -11,6 +11,7 @@ import {
 } from '../orders/pxk-slip-scanner.service';
 import { normalizeVnText } from '../orders/utils/ai-vision.util';
 import { DebtReceiptsService } from '../reports/debt-receipts.service';
+import { ExpenseVouchersService } from '../reports/expense-vouchers.service';
 import { TelegramAgentService } from './telegram-agent.service';
 
 interface TelegramPhotoSize {
@@ -89,6 +90,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   >();
   private readonly debtReceiptInProgress = new Set<string>();
+  private readonly pendingExpenseVouchers = new Map<
+    string,
+    {
+      title: string;
+      category: string;
+      amount: number;
+      expenseDate: string;
+      paymentMethod: 'transfer' | 'cash';
+      note: string | null;
+      createdAt: number;
+    }
+  >();
+  private readonly expenseVoucherInProgress = new Set<string>();
   private readonly recentChatPhotos = new Map<
     string,
     Array<{ fileId: string; at: number }>
@@ -105,6 +119,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly pxkSlipScanner?: PxkSlipScannerService,
     @Optional() private readonly telegramAgent?: TelegramAgentService,
     @Optional() private readonly debtReceiptsService?: DebtReceiptsService,
+    @Optional() private readonly expenseVouchersService?: ExpenseVouchersService,
   ) {}
 
   private get botToken(): string {
@@ -1312,6 +1327,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           toastText = 'Đã duyệt & lưu phiếu thu!';
         }
       }
+    } else if (data.startsWith('expensevoucher:')) {
+      const [, action, draftId] = data.split(':');
+      if (action === 'cancel') {
+        this.pendingExpenseVouchers.delete(draftId);
+        resultMsg = `❌ <b>ĐÃ HỦY PHIẾU CHI NHÁP</b>\n• Người hủy: ${this.escapeHtml(actor)}`;
+        toastText = 'Đã hủy phiếu chi!';
+      } else if (action === 'confirm') {
+        if (
+          !this.pendingExpenseVouchers.has(draftId) ||
+          this.expenseVoucherInProgress.has(draftId)
+        ) {
+          toastText = 'Phiếu chi này đã được duyệt trước đó!';
+        } else {
+          resultMsg = await this.confirmExpenseVoucherDraft(draftId, actor);
+          toastText = 'Đã duyệt & lưu phiếu chi!';
+        }
+      }
     } else if (data.startsWith('reject:')) {
       const [, idStr] = data.split(':');
       resultMsg = await this.approveOrRejectUser(Number(idStr), 'reject', 'staff', actor);
@@ -2049,6 +2081,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    if (result.action?.type === 'create_expense_voucher_draft') {
+      const photos = this.popRecentChatPhotos(chatId);
+      const latestPhoto = photos.length > 0 ? photos[photos.length - 1] : undefined;
+      await this.handleExpenseVoucherFromTelegram(
+        chatId,
+        result.action.expenseVoucher || {},
+        text,
+        latestPhoto,
+      );
+      return;
+    }
+
     if (result.replyText) {
       await this.sendMessage(chatId, this.formatAgentReplyHtml(result.replyText));
     }
@@ -2342,6 +2386,184 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async handleExpenseVoucherFromTelegram(
+    chatId: number,
+    params: {
+      title?: string;
+      category?: string;
+      amount?: number;
+      expenseDate?: string;
+      paymentMethod?: 'transfer' | 'cash';
+      note?: string;
+    },
+    rawText: string,
+    photoFileId?: string,
+  ): Promise<void> {
+    if (!this.expenseVouchersService) {
+      await this.sendMessage(chatId, '⚠️ Tính năng lập phiếu chi chưa được khởi tạo.');
+      return;
+    }
+
+    let amount = Number(params.amount ?? 0);
+    let expenseDate = params.expenseDate || '';
+    let transferNote = '';
+
+    if (photoFileId && this.telegramAgent) {
+      await this.sendMessage(chatId, '🔎 Đang đọc ảnh biên lai chuyển khoản để tạo phiếu chi...');
+      const downloaded = await this.downloadTelegramPhotoAsBase64(photoFileId);
+      if (downloaded) {
+        const vision = await this.telegramAgent.parseTransferReceiptImage(
+          downloaded.base64,
+          downloaded.mimeType,
+          rawText,
+        );
+        if ((!amount || amount <= 0) && vision.amount && vision.amount > 0) {
+          amount = vision.amount;
+        }
+        if (!expenseDate && vision.receiptDate) {
+          expenseDate = vision.receiptDate;
+        }
+        if (vision.transferNote) transferNote = vision.transferNote;
+      }
+    }
+
+    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    if (!expenseDate || !/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
+      expenseDate = this.formatUtcIso(vnNow);
+    }
+
+    const title = (params.title || rawText || '').trim();
+    if (!title) {
+      await this.sendMessage(
+        chatId,
+        '⚠️ Anh nhắn rõ tên khoản chi (VD: <i>"Cọc 1.000.000 mua nồi cánh khuấy"</i>) giúp em nhé!',
+      );
+      return;
+    }
+
+    if (!amount || amount <= 0) {
+      await this.sendMessage(
+        chatId,
+        `⚠️ Em đã ghi nhận khoản chi <b>${this.escapeHtml(title)}</b> nhưng chưa đọc được <b>số tiền</b>.\nAnh gửi kèm ảnh biên lai chuyển khoản rõ số tiền hoặc nhắn thêm số tiền nhé!`,
+      );
+      return;
+    }
+
+    const category = (params.category || '').trim() || 'Khác';
+    const paymentMethod = params.paymentMethod === 'cash' ? 'cash' : 'transfer';
+    const finalNote =
+      [params.note, transferNote]
+        .filter((s) => Boolean(s && s.trim()))
+        .join(' | ')
+        .slice(0, 480) || null;
+
+    // Tính nhanh tổng chi hiện tại trong tháng của ngày chi
+    const monthPrefix = expenseDate.slice(0, 7);
+    const [yy, mm] = monthPrefix.split('-').map(Number);
+    const monthStart = new Date(Date.UTC(yy, mm - 1, 1));
+    const nextMonthStart = new Date(Date.UTC(yy, mm, 1));
+    const monthAgg = await this.prisma.expenseVoucher.aggregate({
+      where: {
+        isHidden: false,
+        expenseDate: { gte: monthStart, lt: nextMonthStart },
+      },
+      _sum: { amount: true },
+    });
+    const currentMonthSpent = Math.round(Number(monthAgg._sum.amount ?? 0));
+
+    const now = Date.now();
+    for (const [k, v] of this.pendingExpenseVouchers.entries()) {
+      if (now - v.createdAt > 30 * 60 * 1000) this.pendingExpenseVouchers.delete(k);
+    }
+
+    const draftId = `pc${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    this.pendingExpenseVouchers.set(draftId, {
+      title,
+      category,
+      amount: Math.round(amount),
+      expenseDate,
+      paymentMethod,
+      note: finalNote,
+      createdAt: now,
+    });
+
+    const fmtDate = (iso: string) => iso.split('-').reverse().join('/');
+    const lines: string[] = [
+      `💸 <b>XÁC NHẬN LẬP PHIẾU CHI</b>`,
+      `• Khoản chi: <b>${this.escapeHtml(title)}</b>`,
+      `• Loại chi: <b>${this.escapeHtml(category)}</b>`,
+      `• Số tiền: <b>${this.formatVnd(amount)}</b> (${paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
+      `• Ngày chi: <b>${fmtDate(expenseDate)}</b>`,
+    ];
+    if (finalNote) {
+      lines.push(`• Ghi chú: <i>${this.escapeHtml(finalNote)}</i>`);
+    }
+    lines.push(
+      '',
+      `📊 Tổng đã chi tháng ${String(mm).padStart(2, '0')}/${yy}: <b>${this.formatVnd(currentMonthSpent)}</b> → sau khi duyệt: <b>${this.formatVnd(currentMonthSpent + amount)}</b>`,
+      '',
+      `👇 Bấm duyệt để lưu Phiếu chi vào Báo cáo tháng:`,
+    );
+
+    await this.sendMessage(chatId, lines.join('\n'), {
+      inline_keyboard: [
+        [
+          {
+            text: '✅ Duyệt & Lưu Phiếu Chi',
+            callback_data: `expensevoucher:confirm:${draftId}`,
+          },
+          {
+            text: '❌ Hủy',
+            callback_data: `expensevoucher:cancel:${draftId}`,
+          },
+        ],
+      ],
+    });
+  }
+
+  private async confirmExpenseVoucherDraft(
+    draftId: string,
+    actor: string,
+  ): Promise<string> {
+    if (!this.expenseVouchersService) {
+      return '⚠️ Hệ thống phiếu chi chưa sẵn sàng.';
+    }
+    const draft = this.pendingExpenseVouchers.get(draftId);
+    if (!draft) {
+      return '⚠️ Phiếu chi nháp này đã hết hạn hoặc đã được duyệt trước đó.';
+    }
+    this.pendingExpenseVouchers.delete(draftId);
+    this.expenseVoucherInProgress.add(draftId);
+
+    try {
+      const userId = await this.getDefaultAdminUserId();
+      const created = await this.expenseVouchersService.createVoucher(
+        {
+          expenseDate: draft.expenseDate,
+          title: draft.title,
+          category: draft.category,
+          amount: draft.amount,
+          paymentMethod: draft.paymentMethod,
+          note: draft.note,
+        },
+        userId,
+      );
+      const fmtDate = (iso: string) => iso.split('-').reverse().join('/');
+      return [
+        `✅ <b>ĐÃ LƯU PHIẾU CHI #${this.escapeHtml(created.code)}</b>`,
+        `• Khoản chi: <b>${this.escapeHtml(created.title)}</b>`,
+        `• Loại chi: <b>${this.escapeHtml(created.category)}</b>`,
+        `• Số tiền: <b>${this.formatVnd(created.amount)}</b> (${created.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
+        `• Ngày chi: <b>${fmtDate(created.expenseDate)}</b>`,
+        `• Người duyệt: <b>${this.escapeHtml(actor)}</b>`,
+      ].join('\n');
+    } catch (err: any) {
+      return `⚠️ Lỗi khi lưu phiếu chi: ${this.escapeHtml(err?.message || 'Unknown error')}`;
+    } finally {
+      this.expenseVoucherInProgress.delete(draftId);
+    }
+  }
+
   private async handleIncomingMessage(
     chatId: number,
     rawText: string,
@@ -2423,6 +2645,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             `• <b>Lên đơn PGH:</b> Nhắn thẳng nội dung đơn hoặc gửi ảnh rồi bảo <i>"Lên đơn này giúp anh"</i>`,
             `• <b>Quét ảnh tạo PXK:</b> Thả 1 loạt ảnh phiếu giao hàng rồi nhắn <i>"Kiểm tra mấy phiếu này tạo PXK"</i> (hoặc gõ <code>/pxk</code>)`,
             `• <b>Thu nợ &amp; Lập phiếu thu:</b> Gửi ảnh biên lai CK kèm tin nhắn <i>"Thu tiền GenZ Tân Khai từ 01/11 đến 15/11"</i> → bấm <b>Duyệt</b>`,
+            `• <b>Tạo phiếu chi &amp; Tra cứu chi:</b> Nhắn <i>"Cọc 1.000.000 mua nồi cánh khuấy"</i> (hoặc gửi ảnh bill CK) → bấm <b>Duyệt</b>; hỏi <i>"Tháng này đã chi bao nhiêu?"</i>`,
             `• <b>Chuyển PGH cuối ngày:</b> <i>"Xem hôm nay còn PGH nào chưa giao chuyển sang mai"</i>`,
           ].join('\n'),
         );

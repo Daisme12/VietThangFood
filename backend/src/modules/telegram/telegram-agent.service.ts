@@ -11,7 +11,8 @@ export interface AgentActionSignal {
     | 'create_order_draft'
     | 'scan_pxk_photos'
     | 'preview_rollover_pgh'
-    | 'create_debt_receipt_draft';
+    | 'create_debt_receipt_draft'
+    | 'create_expense_voucher_draft';
   orderText?: string;
   sourceDate?: string;
   debtReceipt?: {
@@ -23,6 +24,14 @@ export interface AgentActionSignal {
     amount?: number;
     paymentMethod?: 'transfer' | 'cash';
     noteText?: string;
+  };
+  expenseVoucher?: {
+    title?: string;
+    category?: string;
+    amount?: number;
+    expenseDate?: string;
+    paymentMethod?: 'transfer' | 'cash';
+    note?: string;
   };
 }
 
@@ -232,6 +241,54 @@ export class TelegramAgentService {
                   type: 'STRING',
                   description: 'Ghi chú ngắn gọn kèm theo phiếu thu',
                 },
+              },
+            },
+          },
+          {
+            name: 'create_expense_voucher_draft',
+            description:
+              'Khi người dùng muốn tạo PHIẾU CHI / ghi nhận khoản chi tiền / đặt cọc / mua sắm thiết bị, xăng xe, sửa chữa (VD: "Cọc 1.000.000 mua nồi cánh khuấy", hoặc gửi ảnh bill CK kèm nội dung chi). Hệ thống sẽ đọc ảnh (nếu có) và hiện nút Duyệt.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                title: {
+                  type: 'STRING',
+                  description: 'Tên khoản chi ngắn gọn, rõ ràng (VD: Cọc mua nồi cánh khuấy, Đổ xăng xe tải)',
+                },
+                category: {
+                  type: 'STRING',
+                  description:
+                    'Tên loại chi ngắn gọn: ưu tiên dùng đúng 1 loại chi đã có trong hệ thống nếu khớp, nếu chưa có thì tự đặt tên loại chi ngắn gọn phù hợp (VD: Cọc thiết bị, Xăng xe, Sửa chữa)',
+                },
+                amount: {
+                  type: 'NUMBER',
+                  description: 'Số tiền chi bằng VNĐ (bỏ trống nếu cần đọc từ ảnh bill CK vừa gửi)',
+                },
+                expenseDate: {
+                  type: 'STRING',
+                  description: 'Ngày chi YYYY-MM-DD (mặc định hôm nay)',
+                },
+                paymentMethod: {
+                  type: 'STRING',
+                  description: 'transfer (chuyển khoản, mặc định) hoặc cash (tiền mặt)',
+                },
+                note: {
+                  type: 'STRING',
+                  description: 'Ghi chú thêm nếu có',
+                },
+              },
+            },
+          },
+          {
+            name: 'query_expenses',
+            description:
+              'Tra cứu tổng tiền chi và danh sách các phiếu chi theo khoảng ngày hoặc theo loại chi (VD: "Tháng này đã chi bao nhiêu?", "Chi sửa máy hết bao nhiêu?").',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                dateFrom: { type: 'STRING', description: 'YYYY-MM-DD (mặc định đầu tháng hiện tại)' },
+                dateTo: { type: 'STRING', description: 'YYYY-MM-DD (mặc định hôm nay)' },
+                category: { type: 'STRING', description: 'Lọc theo loại chi (tùy chọn)' },
               },
             },
           },
@@ -571,6 +628,62 @@ export class TelegramAgentService {
       };
     }
 
+    if (name === 'query_expenses') {
+      const monthStart = `${todayIso.slice(0, 7)}-01`;
+      const fromIso =
+        typeof args.dateFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dateFrom)
+          ? args.dateFrom
+          : monthStart;
+      const toIso =
+        typeof args.dateTo === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dateTo)
+          ? args.dateTo
+          : todayIso;
+      const catFilter = String(args.category ?? '').trim().toLowerCase();
+
+      const vouchers = await this.prisma.expenseVoucher.findMany({
+        where: {
+          isHidden: false,
+          expenseDate: {
+            gte: new Date(`${fromIso}T00:00:00.000Z`),
+            lte: new Date(`${toIso}T23:59:59.999Z`),
+          },
+        },
+        orderBy: [{ expenseDate: 'desc' }, { id: 'desc' }],
+      });
+
+      const filtered = catFilter
+        ? vouchers.filter(
+            (v) =>
+              v.category.toLowerCase().includes(catFilter) ||
+              v.title.toLowerCase().includes(catFilter),
+          )
+        : vouchers;
+
+      const byCategory = new Map<string, number>();
+      let totalAmount = 0;
+      for (const v of filtered) {
+        const amt = Math.round(Number(v.amount ?? 0));
+        totalAmount += amt;
+        byCategory.set(v.category, (byCategory.get(v.category) ?? 0) + amt);
+      }
+
+      return {
+        dateRange: `${fromIso}..${toIso}`,
+        count: filtered.length,
+        totalExpense: totalAmount,
+        byCategory: Array.from(byCategory.entries())
+          .map(([category, amount]) => ({ category, amount }))
+          .sort((a, b) => b.amount - a.amount),
+        items: filtered.slice(0, 20).map((v) => ({
+          code: v.code,
+          date: v.expenseDate.toISOString().slice(0, 10),
+          title: v.title,
+          category: v.category,
+          amount: Math.round(Number(v.amount ?? 0)),
+        })),
+      };
+    }
+
     return { error: `Unknown tool: ${name}` };
   }
 
@@ -612,6 +725,26 @@ export class TelegramAgentService {
             amount: typeof fnArgs.amount === 'number' && Number.isFinite(fnArgs.amount) ? fnArgs.amount : undefined,
             paymentMethod: fnArgs.paymentMethod === 'cash' ? 'cash' : 'transfer',
             noteText: typeof fnArgs.noteText === 'string' ? fnArgs.noteText : userText,
+          },
+        },
+      };
+    }
+    if (fnName === 'create_expense_voucher_draft') {
+      this.pushHistory(chatId, 'model', `[Đã tạo bản nháp Phiếu chi chờ duyệt]`);
+      return {
+        action: {
+          type: 'create_expense_voucher_draft',
+          expenseVoucher: {
+            title: typeof fnArgs.title === 'string' ? fnArgs.title : userText,
+            category: typeof fnArgs.category === 'string' ? fnArgs.category : 'Khác',
+            amount:
+              typeof fnArgs.amount === 'number' && Number.isFinite(fnArgs.amount)
+                ? fnArgs.amount
+                : undefined,
+            expenseDate:
+              typeof fnArgs.expenseDate === 'string' ? fnArgs.expenseDate : undefined,
+            paymentMethod: fnArgs.paymentMethod === 'cash' ? 'cash' : 'transfer',
+            note: typeof fnArgs.note === 'string' ? fnArgs.note : undefined,
           },
         },
       };
@@ -755,12 +888,26 @@ export class TelegramAgentService {
     }
 
     const todayIso = this.getVnTodayIso();
+    // Lấy nhanh danh sách loại chi hiện có trong MySQL (nếu người dùng đã từng tạo) để AI ưu tiên khớp đúng tên
+    const existingCats = await this.prisma.expenseVoucher
+      .findMany({
+        where: { isHidden: false },
+        distinct: ['category'],
+        select: { category: true },
+        take: 30,
+      })
+      .then((rows) => rows.map((r) => r.category).filter(Boolean))
+      .catch(() => [] as string[]);
+
     const systemInstruction = [
       `Bạn là Trợ lý AI Agent ERP của VietThangFood (nhà xưởng trà sữa & nước đóng chai tại Việt Nam). Hôm nay: ${todayIso} (giờ VN).`,
       `QUY TẮC:`,
       `- Trả lời ngắn gọn bằng tiếng Việt, định dạng VNĐ (VD: 1.500.000 đ). Chỉ dùng HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>.`,
       `- Luôn gọi Tool để lấy số liệu thật từ MySQL, không bịa số.`,
-      `- Lên đơn / tạo PGH -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
+      `- Lên đơn / tạo PGH -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chi tiền / đặt cọc / mua đồ (ảnh bill CK hoặc tin nhắn như "Cọc 1.000.000 mua nồi...") -> create_expense_voucher_draft. Hỏi đã chi bao nhiêu -> query_expenses. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
+      existingCats.length > 0
+        ? `- Các loại chi hiện có trong hệ thống: ${existingCats.join(', ')}.`
+        : '',
       hasPendingPhotos ? `- Trong nhóm vừa có ${pendingPhotoCount} ảnh được gửi lên.` : '',
     ]
       .filter(Boolean)

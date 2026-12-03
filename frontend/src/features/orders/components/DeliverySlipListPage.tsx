@@ -354,31 +354,6 @@ export const DeliverySlipListPage: React.FC = () => {
   // Lấy toàn bộ danh mục Khách hàng / Địa điểm / Ship dùng chung từ Master Store
   const orderFilterOptions = useMasterFilterOptions(filterCustomer);
 
-  // Xử lý chọn tuần (theo ngày hệ thống thực tế)
-  const handleSelectWeekPreset = (weekId: string) => {
-    setSelectedWeek(weekId);
-    setSelectedDayTab(null);
-    const base = getSystemToday();
-    let offsetWeeks = 0;
-    if (weekId === "week_4_ago") offsetWeeks = -4;
-    else if (weekId === "week_3_ago") offsetWeeks = -3;
-    else if (weekId === "week_2_ago") offsetWeeks = -2;
-    else if (weekId === "last_week") offsetWeeks = -1;
-    else if (weekId === "this_week") offsetWeeks = 0;
-    else if (weekId === "next_week") offsetWeeks = 1;
-
-    const dayOfWeek = base.getDay() || 7;
-    const monday = new Date(base);
-    monday.setDate(base.getDate() - dayOfWeek + 1 + offsetWeeks * 7);
-    monday.setHours(0, 0, 0, 0);
-
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    sunday.setHours(23, 59, 59, 999);
-
-    setDateRange({ from: monday, to: sunday });
-  };
-
   // Xử lý nút toggle Hôm nay / Ngày mai (theo ngày hệ thống thực tế)
   const handleToggleDay = (tab: "today" | "tomorrow") => {
     setSelectedDayTab(tab);
@@ -1053,9 +1028,9 @@ export const DeliverySlipListPage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate("/orders/ai-import")}
-            className="h-10 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+            className="h-11 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold transition flex items-center gap-2 cursor-pointer shadow-sm whitespace-nowrap"
           >
-            <ThunderboltOutlined />
+            <ThunderboltOutlined className="text-base" />
             <span>Nhập đơn AI</span>
           </button>
 
@@ -1100,28 +1075,17 @@ export const DeliverySlipListPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Nhóm bên phải: Nút Xem đơn bếp, In all đơn & Nút toggle HÔM NAY / NGÀY MAI */}
+        {/* Nhóm bên phải: Nút Duyệt GH, Tổng ĐH, In all đơn, Clone PGH & Nút toggle HÔM NAY / NGÀY MAI */}
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
-          {/* NÚT TỔNG BẾP SẢN XUẤT (MÀU TÍM PURPLE SANG TRỌNG) */}
-          <button
-            type="button"
-            onClick={() => navigate("/kitchen/production")}
-            className="px-2.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-purple-500 uppercase tracking-wide whitespace-nowrap"
-            title="Đến trang Tổng Bếp Sản Xuất (đơn cần SX + bù định mức an toàn)"
-          >
-            <FireOutlined />
-            <span>Tổng bếp</span>
-          </button>
-
-          {/* NÚT BẢNG GIAO HÀNG (POPUP GỘP Ô ĐỊA ĐIỂM - ĐỊA CHỈ - SẢN PHẨM - SL) */}
+          {/* NÚT DUYỆT GIAO HÀNG (POPUP GỘP Ô ĐỊA ĐIỂM - ĐỊA CHỈ - SẢN PHẨM - SL - XÁC NHẬN GIAO) */}
           <button
             type="button"
             onClick={() => setIsDeliveryBoardOpen(true)}
             className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-emerald-500 uppercase tracking-wide whitespace-nowrap"
-            title="Xem bảng tổng hợp Địa điểm - Địa chỉ - Sản phẩm - Số lượng của các PGH theo bộ lọc"
+            title="Xem bảng tổng hợp & duyệt giao hàng nhanh (tạo PXK) theo bộ lọc"
           >
             <TableOutlined />
-            <span>Bảng GH</span>
+            <span>Duyệt GH</span>
           </button>
 
           {/* NÚT XEM TỔNG ĐƠN HÀNG (MÀU ĐỎ NỔI BẬT) */}
@@ -1352,32 +1316,7 @@ export const DeliverySlipListPage: React.FC = () => {
           />
         </div>
 
-        {/* HÀNG 3: DẢI NÚT TUẦN (CHỮ ĐẬM FONT-BOLD THEO YÊU CẦU) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1 text-xs sm:text-[13.5px] font-bold text-center">
-          {[
-            { id: "week_4_ago", label: "4 TUẦN TRƯỚC" },
-            { id: "week_3_ago", label: "3 TUẦN TRƯỚC" },
-            { id: "week_2_ago", label: "2 TUẦN TRƯỚC" },
-            { id: "last_week", label: "TUẦN TRƯỚC" },
-            { id: "this_week", label: "TUẦN NÀY" },
-            { id: "next_week", label: "TUẦN TỚI" },
-          ].map((w) => (
-            <button
-              key={w.id}
-              type="button"
-              onClick={() => handleSelectWeekPreset(w.id)}
-              className={`py-2 rounded-xl transition cursor-pointer border font-bold ${
-                selectedWeek === w.id
-                  ? "bg-slate-900 text-white border-slate-900 shadow-xs"
-                  : "bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200"
-              }`}
-            >
-              {w.label}
-            </button>
-          ))}
-        </div>
-
-        {/* HÀNG 4: THANH TÌM KIẾM CHẠY DÀI TOÀN BỘ (FULL WIDTH) CHO NHANH */}
+        {/* HÀNG 3: THANH TÌM KIẾM CHẠY DÀI TOÀN BỘ (FULL WIDTH) CHO NHANH */}
         <div className="pt-1">
           <div className="relative">
             <SearchOutlined className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none" />

@@ -177,37 +177,45 @@ export const DeliverySlipSingleView: React.FC<{
 
   return (
     <div className="space-y-4 print:space-y-3 text-slate-800 text-xs">
-      {/* PHẦN 1: LOGO CÔNG TY BÊN TRÁI & THÔNG TIN ĐƠN VỊ GIAO HÀNG */}
-      <div className="flex items-center gap-5">
-        <img
-          src="/logo-leaf-512.png"
-          alt="VietThangFoods Logo"
-          className="h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
-        />
-        <div className="space-y-0.5 text-slate-700 leading-relaxed text-xs text-left">
-          <div>
-            <span className="text-slate-600">Đơn vị giao hàng: </span>
-            <strong className="text-slate-900 font-bold uppercase tracking-wide">
-              {companyInfo.companyName}
-            </strong>
-          </div>
-          <div className="text-slate-600">
-            <span>Địa chỉ: </span>
-            <span className="text-slate-800">{companyInfo.address}</span>
-          </div>
-          <div className="text-slate-600">
-            <span>MST: </span>
-            <span className="text-slate-800 font-medium">{companyInfo.taxId}</span>
-          </div>
-          <div className="text-slate-600">
-            <span>Đại diện: </span>
-            <span className="text-slate-800 font-medium">{companyInfo.representative}</span>
-          </div>
-          <div className="text-slate-600">
-            <span>Liên hệ: </span>
-            <span className="text-slate-800 font-semibold">{companyInfo.phone}</span>
+      {/* PHẦN 1: LOGO CÔNG TY BÊN TRÁI, THÔNG TIN ĐƠN VỊ GIAO HÀNG & MÃ QR GÓC PHẢI */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-5 min-w-0">
+          <img
+            src="/logo-leaf-512.png"
+            alt="VietThangFoods Logo"
+            className="h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
+          />
+          <div className="space-y-0.5 text-slate-700 leading-relaxed text-xs text-left">
+            <div>
+              <span className="text-slate-600">Đơn vị giao hàng: </span>
+              <strong className="text-slate-900 font-bold uppercase tracking-wide">
+                {companyInfo.companyName}
+              </strong>
+            </div>
+            <div className="text-slate-600">
+              <span>Địa chỉ: </span>
+              <span className="text-slate-800">{companyInfo.address}</span>
+            </div>
+            <div className="text-slate-600">
+              <span>MST: </span>
+              <span className="text-slate-800 font-medium">{companyInfo.taxId}</span>
+            </div>
+            <div className="text-slate-600">
+              <span>Đại diện: </span>
+              <span className="text-slate-800 font-medium">{companyInfo.representative}</span>
+            </div>
+            <div className="text-slate-600">
+              <span>Liên hệ: </span>
+              <span className="text-slate-800 font-semibold">{companyInfo.phone}</span>
+            </div>
           </div>
         </div>
+
+        <img
+          src="/qr-company.png"
+          alt="VietThangFoods QR"
+          className="h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
+        />
       </div>
 
       {/* PHẦN 2: TIÊU ĐỀ PHIẾU GIAO HÀNG (KHI IN BỎ KHUNG VIỀN NỀN XÁM) */}

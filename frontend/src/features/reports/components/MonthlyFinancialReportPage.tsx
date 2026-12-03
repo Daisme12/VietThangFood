@@ -55,6 +55,11 @@ import {
   DebtReceiptModalDefaults,
   DebtReceiptRecord,
 } from './DebtReceiptModal';
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  ExpenseVoucherModal,
+  ExpenseVoucherRecord,
+} from './ExpenseVoucherModal';
 import { showNotify } from '../../../lib/notify';
 
 const STORAGE_KEY_MONTHLY_EXPENSES = 'vietthang_monthly_report_expenses_v1';
@@ -277,6 +282,20 @@ export const MonthlyFinancialReportPage: React.FC = () => {
 
   // Danh sách phiếu thu công nợ (tải toàn bộ từ MySQL để tính dư nợ gốc lũy kế chính xác)
   const [debtReceipts, setDebtReceipts] = useState<DebtReceiptRecord[]>([]);
+  // Danh sách phiếu chi (Mục B — lưu trong MySQL, đồng bộ với Telegram AI Agent)
+  const [expenseVouchers, setExpenseVouchers] = useState<ExpenseVoucherRecord[]>([]);
+  const [expenseCategoryFilter, setExpenseCategoryFilter] = useState<string>('');
+  const [customExpenseCategories, setCustomExpenseCategories] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('vietthang_custom_expense_categories_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [expenseModalOpen, setExpenseModalOpen] = useState<boolean>(false);
+  const [editingExpenseVoucher, setEditingExpenseVoucher] =
+    useState<ExpenseVoucherRecord | null>(null);
   const [editingOpeningDebt, setEditingOpeningDebt] = useState<Record<string, string>>({});
   const [savingOpeningDebtId, setSavingOpeningDebtId] = useState<number | null>(null);
 
@@ -303,15 +322,19 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     }
   };
 
-  // State Chi phí cố định & không cố định theo tháng đang chọn
+  const loadExpenseVouchers = async () => {
+    try {
+      const rows = await httpRequest<ExpenseVoucherRecord[]>('/expense-vouchers');
+      if (Array.isArray(rows)) setExpenseVouchers(rows);
+    } catch {
+      // ignore
+    }
+  };
+
+  // State Chi phí cố định theo tháng đang chọn
   const [expenseSheet, setExpenseSheet] = useState<MonthlyExpenseSheet>(() =>
     getExpenseSheetForMonth(defaultMonthKey),
   );
-
-  // Form thêm nhanh chi phí không cố định (phát sinh khác)
-  const [newVarName, setNewVarName] = useState<string>('');
-  const [newVarAmountStr, setNewVarAmountStr] = useState<string>('');
-  const [newVarNote, setNewVarNote] = useState<string>('');
 
   // Tải lại bảng chi phí khi đổi tháng & đồng bộ từ MySQL
   useEffect(() => {
@@ -323,12 +346,25 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           localStorage.setItem(STORAGE_KEY_MONTHLY_EXPENSES, remoteRaw);
           setExpenseSheet(getExpenseSheetForMonth(selectedMonthKey));
         }
+        const remoteCatsRaw = res?.values?.['vietthang_custom_expense_categories_v1'];
+        if (remoteCatsRaw) {
+          try {
+            const parsed = JSON.parse(remoteCatsRaw);
+            if (Array.isArray(parsed)) {
+              localStorage.setItem('vietthang_custom_expense_categories_v1', remoteCatsRaw);
+              setCustomExpenseCategories(parsed);
+            }
+          } catch {
+            // ignore
+          }
+        }
       })
       .catch(() => {});
   }, [selectedMonthKey]);
 
   useEffect(() => {
     void loadDebtReceipts();
+    void loadExpenseVouchers();
     const reload = () => {
       setAllOrders(getUnifiedOrdersList());
       setMasterProducts(readMasterList<MasterProduct>(MASTER_KEYS.products));
@@ -363,69 +399,49 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     });
   };
 
-  // Thêm khoản chi phí không cố định mới
-  const handleAddVariableExpense = () => {
-    const trimmedName = newVarName.trim();
-    const amount = parseRawNumber(newVarAmountStr);
-    if (!trimmedName) {
-      showNotify('error', 'Vui lòng nhập tên khoản chi phí phát sinh!');
-      return;
-    }
-    if (amount <= 0) {
-      showNotify('error', 'Vui lòng nhập số tiền lớn hơn 0!');
-      return;
-    }
-
-    const newItem: VariableExpenseItem = {
-      id: `var_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: trimmedName,
-      amount,
-      note: newVarNote.trim() || undefined,
-    };
-
-    setExpenseSheet((prev) => {
-      const next: MonthlyExpenseSheet = {
-        ...prev,
-        variable: [...prev.variable, newItem],
-      };
-      saveExpenseSheetForMonth(next);
-      return next;
-    });
-
-    setNewVarName('');
-    setNewVarAmountStr('');
-    setNewVarNote('');
-    showNotify('success', `Đã thêm chi phí "${trimmedName}"`);
-  };
-
-  // Sửa trực tiếp số tiền hoặc tên của chi phí không cố định
-  const handleUpdateVariableExpense = (
-    id: string,
-    patch: Partial<VariableExpenseItem>,
-  ) => {
-    setExpenseSheet((prev) => {
-      const next: MonthlyExpenseSheet = {
-        ...prev,
-        variable: prev.variable.map((item) =>
-          item.id === id ? { ...item, ...patch } : item,
-        ),
-      };
-      saveExpenseSheetForMonth(next);
+  const handleAddCustomExpenseCategory = (newCat: string) => {
+    const trimmed = newCat.trim();
+    if (!trimmed) return;
+    setCustomExpenseCategories((prev) => {
+      if (prev.includes(trimmed)) return prev;
+      const next = [...prev, trimmed];
+      const rawJson = JSON.stringify(next);
+      try {
+        localStorage.setItem('vietthang_custom_expense_categories_v1', rawJson);
+      } catch {
+        // ignore
+      }
+      void httpRequest('/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          settings: [
+            {
+              settingKey: 'vietthang_custom_expense_categories_v1',
+              settingValue: rawJson,
+              description: 'Danh sách loại chi phí người dùng tự thêm',
+            },
+          ],
+        }),
+      }).catch(() => {});
       return next;
     });
   };
 
-  // Xóa khoản chi phí không cố định
-  const handleDeleteVariableExpense = (id: string) => {
-    setExpenseSheet((prev) => {
-      const next: MonthlyExpenseSheet = {
-        ...prev,
-        variable: prev.variable.filter((item) => item.id !== id),
-      };
-      saveExpenseSheetForMonth(next);
-      return next;
-    });
-    showNotify('success', 'Đã xoá khoản chi phí');
+  const handleDeleteExpenseVoucher = async (voucher: ExpenseVoucherRecord) => {
+    if (
+      !window.confirm(
+        `Xoá phiếu chi ${voucher.code} — "${voucher.title}" (${fmtSpace(voucher.amount)} đ)?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await httpRequest(`/expense-vouchers/${voucher.id}`, { method: 'DELETE' });
+      setExpenseVouchers((prev) => prev.filter((v) => v.id !== voucher.id));
+      showNotify('success', `Đã xoá phiếu chi ${voucher.code}`);
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không thể xoá phiếu chi!');
+    }
   };
 
   // Lưu trực tiếp Dư nợ cũ (openingDebt) vào bản ghi Khách hàng trong MySQL
@@ -906,10 +922,16 @@ export const MonthlyFinancialReportPage: React.FC = () => {
       (Number(expenseSheet.fixed.utilities) || 0) +
       totalShipSalary;
 
-    const totalVariableExpenses = expenseSheet.variable.reduce(
+    const periodVoucherTotal = expenseVouchers
+      .filter((v) => v.expenseDate >= periodStartIso && v.expenseDate <= periodEndIso)
+      .reduce((sum, v) => sum + (Number(v.amount) || 0), 0);
+
+    const legacyVarTotal = expenseSheet.variable.reduce(
       (sum, item) => sum + (Number(item.amount) || 0),
       0,
     );
+
+    const totalVariableExpenses = periodVoucherTotal + legacyVarTotal;
 
     const totalOperatingExpenses = totalFixedExpenses + totalVariableExpenses;
     const grossProfit = totalRevenueBeforeVat - totalProductCost;
@@ -940,10 +962,44 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     masterCustomers,
     masterLocations,
     debtReceipts,
+    expenseVouchers,
     costPriceMap,
     expenseSheet,
     totalShipSalary,
   ]);
+
+  // Danh sách phiếu chi trong kỳ đang chọn & theo bộ lọc Loại chi (Mục B)
+  const allExpenseCategories = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...DEFAULT_EXPENSE_CATEGORIES,
+          ...customExpenseCategories,
+          ...expenseVouchers.map((v) => v.category).filter(Boolean),
+        ]),
+      ),
+    [customExpenseCategories, expenseVouchers],
+  );
+
+  const periodExpenseVouchers = useMemo(
+    () =>
+      expenseVouchers.filter(
+        (v) => v.expenseDate >= periodStartIso && v.expenseDate <= periodEndIso,
+      ),
+    [expenseVouchers, periodStartIso, periodEndIso],
+  );
+
+  const filteredExpenseVouchers = useMemo(() => {
+    if (!expenseCategoryFilter) return periodExpenseVouchers;
+    return periodExpenseVouchers.filter(
+      (v) => v.category === expenseCategoryFilter,
+    );
+  }, [periodExpenseVouchers, expenseCategoryFilter]);
+
+  const filteredExpenseTotal = useMemo(
+    () => filteredExpenseVouchers.reduce((s, v) => s + (Number(v.amount) || 0), 0),
+    [filteredExpenseVouchers],
+  );
 
   // Popup 1: Chi tiết công nợ theo từng địa điểm trong khoảng thời gian lọc
   const detailCustomerObj = useMemo(
@@ -1119,10 +1175,11 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           `"  - ${g.shipperName} (${g.feeType === 'per_qty' ? 'Theo SL' : 'Khoan'} • ${g.tripCount} chuyen • ${g.totalQty} chai)",${g.totalSalary}`,
       ),
       '',
-      'III. CHI TIET CHI PHI KHONG CO DINH (CHI PHI KHAC)',
-      'Ten khoan chi,So tien,Ghi chu',
-      ...expenseSheet.variable.map(
-        (v) => `"${v.name}",${v.amount},"${v.note || ''}"`,
+      'III. DANH SACH PHIEU CHI TRONG KY',
+      'Ma PC,Ngay chi,Khoan chi,Loai chi,So tien,Hinh thuc,Ghi chu',
+      ...periodExpenseVouchers.map(
+        (v) =>
+          `"${v.code}","${formatIsoToVn(v.expenseDate)}","${v.title.replace(/"/g, '""')}","${v.category}",${v.amount},"${v.paymentMethod === 'cash' ? 'Tien mat' : 'Chuyen khoan'}","${(v.note || '').replace(/"/g, '""')}"`,
       ),
       '',
       'IV. CONG NO KHACH HANG TRONG THANG',
@@ -1543,166 +1600,153 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           </div>
         </div>
 
-        {/* CỘT PHẢI (7 CỘT): CHI PHÍ KHÔNG CỐ ĐỊNH (CHO PHÉP THÊM KHOẢN CHI & SỐ TIỀN) */}
+        {/* CỘT PHẢI (7 CỘT): B. DANH SÁCH PHIẾU CHI (LỌC LOẠI CHI + POPUP THÊM NHANH) */}
         <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden flex flex-col justify-between">
           <div>
-            <div className="bg-[#0f172a] text-white px-5 py-3 flex items-center justify-between">
-              <div
-                className="flex items-center gap-2"
-                title="Các loại chi phí phát sinh khác — cho phép thêm khoản chi & số tiền"
-              >
+            <div className="bg-[#0f172a] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <ToolOutlined className="text-emerald-400" />
                 <span className="text-xs font-extrabold uppercase tracking-wider">
-                  B. CHI PHÍ KHÔNG CỐ ĐỊNH
+                  B. DANH SÁCH PHIẾU CHI ({periodExpenseVouchers.length} PHIẾU)
                 </span>
               </div>
-              <span className="text-xs font-black text-emerald-300">
-                {fmtSpace(financialSummary.totalVariableExpenses)} đ
-              </span>
-            </div>
-
-            {/* Form thêm dòng chi phí phát sinh mới */}
-            <div className="p-4 bg-slate-50 border-b border-slate-200 print:hidden">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                <div className="sm:col-span-5">
-                  <input
-                    type="text"
-                    value={newVarName}
-                    onChange={(e) => setNewVarName(e.target.value)}
-                    placeholder="Tên khoản chi (VD: Sửa máy, Xăng xe, Đá cây, Bao bì...)"
-                    className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-3 relative">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={
-                      parseRawNumber(newVarAmountStr) > 0
-                        ? fmtSpace(parseRawNumber(newVarAmountStr))
-                        : ''
-                    }
-                    onChange={(e) => setNewVarAmountStr(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleAddVariableExpense();
-                    }}
-                    placeholder="Số tiền (đ)..."
-                    className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 pr-7 text-right text-xs font-black text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                    đ
-                  </span>
-                </div>
-                <div className="sm:col-span-2">
-                  <input
-                    type="text"
-                    value={newVarNote}
-                    onChange={(e) => setNewVarNote(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleAddVariableExpense();
-                    }}
-                    placeholder="Ghi chú..."
-                    className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <button
-                    type="button"
-                    onClick={handleAddVariableExpense}
-                    className="w-full h-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
-                  >
-                    <PlusOutlined />
-                    <span>Thêm</span>
-                  </button>
-                </div>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-black text-emerald-300">
+                  Tổng chi: {fmtSpace(financialSummary.totalVariableExpenses)} đ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingExpenseVoucher(null);
+                    setExpenseModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 text-xs font-extrabold text-white shadow-xs transition cursor-pointer print:hidden"
+                >
+                  <PlusOutlined />
+                  <span>Thêm khoản chi</span>
+                </button>
               </div>
             </div>
 
-            {/* Bảng danh sách các khoản chi phí không cố định */}
-            <div className="overflow-x-auto max-h-[300px]">
+            {/* Thanh lọc theo Loại chi + hiển thị Tổng tiền chi theo bộ lọc */}
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+              <div className="w-full sm:w-64">
+                <SearchableFilterSelect
+                  value={expenseCategoryFilter}
+                  onChange={(val) => setExpenseCategoryFilter(val)}
+                  options={allExpenseCategories.map(
+                    (c): FilterSelectOption => ({ value: c, label: c }),
+                  )}
+                  placeholder="Tất cả loại chi"
+                  searchPlaceholder="Tìm nhanh loại chi..."
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="h-10 rounded-xl bg-white border border-slate-200 px-3.5 flex items-center gap-2 text-xs">
+                  <span className="font-bold text-slate-500">
+                    {expenseCategoryFilter
+                      ? `Tổng "${expenseCategoryFilter}":`
+                      : 'Tổng tiền chi:'}
+                  </span>
+                  <span className="text-sm font-black text-rose-700 tabular-nums">
+                    {fmtSpace(filteredExpenseTotal)} đ
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingExpenseVoucher(null);
+                    setExpenseModalOpen(true);
+                  }}
+                  className="h-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                >
+                  <PlusOutlined />
+                  <span>Thêm</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bảng danh sách phiếu chi */}
+            <div className="overflow-x-auto max-h-[320px]">
               <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px]">
+                <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] sticky top-0 z-10">
                   <tr>
-                    <th className="px-4 py-2.5 w-12 text-center">STT</th>
-                    <th className="px-4 py-2.5">Khoản Chi Phí Phát Sinh</th>
-                    <th className="px-4 py-2.5">Ghi Chú</th>
-                    <th
-                      className="px-4 py-2.5 text-right w-44"
-                      title="Cho phép sửa trực tiếp số tiền"
-                    >
-                      Số Tiền
-                    </th>
-                    <th className="px-3 py-2.5 text-center w-14 print:hidden">Xoá</th>
+                    <th className="px-3 py-2.5 w-10 text-center">STT</th>
+                    <th className="px-3 py-2.5 w-24">Ngày Chi</th>
+                    <th className="px-3 py-2.5">Khoản Chi</th>
+                    <th className="px-3 py-2.5 w-36">Loại Chi</th>
+                    <th className="px-3 py-2.5 text-right w-32">Số Tiền</th>
+                    <th className="px-3 py-2.5 text-center w-20 print:hidden">Thao Tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {expenseSheet.variable.length === 0 ? (
+                  {filteredExpenseVouchers.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
                         className="px-4 py-10 text-center text-slate-400 font-medium"
                       >
-                        Chưa có khoản chi phí không cố định nào trong {monthDisplayLabel}. Hãy nhập tên khoản chi và số tiền ở ô phía trên để thêm.
+                        Chưa có phiếu chi nào{' '}
+                        {expenseCategoryFilter ? `thuộc loại "${expenseCategoryFilter}" ` : ''}
+                        trong {monthDisplayLabel}. Bấm nút &quot;+ Thêm&quot; hoặc nhắn Telegram AI Agent để tạo phiếu chi.
                       </td>
                     </tr>
                   ) : (
-                    expenseSheet.variable.map((item, idx) => (
+                    filteredExpenseVouchers.map((item, idx) => (
                       <tr key={item.id} className="hover:bg-slate-50/80">
-                        <td className="px-4 py-2.5 text-center font-bold text-slate-400">
+                        <td className="px-3 py-2.5 text-center font-bold text-slate-400">
                           {idx + 1}
                         </td>
-                        <td className="px-4 py-2.5">
-                          <input
-                            type="text"
-                            value={item.name}
-                            onChange={(e) =>
-                              handleUpdateVariableExpense(item.id, {
-                                name: e.target.value,
-                              })
-                            }
-                            className="w-full bg-transparent font-bold text-slate-900 focus:bg-white focus:border focus:border-blue-500 rounded-lg px-2 py-1 focus:outline-none"
-                          />
+                        <td className="px-3 py-2.5 font-semibold text-slate-600 whitespace-nowrap">
+                          {formatIsoToVn(item.expenseDate)}
                         </td>
-                        <td className="px-4 py-2.5">
-                          <input
-                            type="text"
-                            value={item.note ?? ''}
-                            placeholder="—"
-                            onChange={(e) =>
-                              handleUpdateVariableExpense(item.id, {
-                                note: e.target.value,
-                              })
-                            }
-                            className="w-full bg-transparent text-slate-600 focus:bg-white focus:border focus:border-blue-500 rounded-lg px-2 py-1 focus:outline-none"
-                          />
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <div className="relative inline-block w-36">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={fmtSpace(item.amount)}
-                              onChange={(e) =>
-                                handleUpdateVariableExpense(item.id, {
-                                  amount: parseRawNumber(e.target.value),
-                                })
-                              }
-                              className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 pr-6 text-right font-black text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
-                            />
-                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
-                              đ
+                        <td className="px-3 py-2.5">
+                          <div className="font-bold text-slate-900">{item.title}</div>
+                          <div className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-0.5">
+                            <span className="font-mono font-semibold text-slate-500">
+                              {item.code}
                             </span>
+                            <span>•</span>
+                            <span>{item.paymentMethod === 'cash' ? 'Tiền mặt' : 'CK'}</span>
+                            {item.note ? (
+                              <>
+                                <span>•</span>
+                                <span className="truncate max-w-[200px]">{item.note}</span>
+                              </>
+                            ) : null}
                           </div>
                         </td>
+                        <td className="px-3 py-2.5">
+                          <span className="inline-block rounded-lg bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-800 whitespace-nowrap">
+                            {item.category}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-black text-slate-900 tabular-nums whitespace-nowrap">
+                          {fmtSpace(item.amount)} đ
+                        </td>
                         <td className="px-3 py-2.5 text-center print:hidden">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteVariableExpense(item.id)}
-                            className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center transition cursor-pointer"
-                            title="Xoá khoản chi này"
-                          >
-                            <DeleteOutlined />
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingExpenseVoucher(item);
+                                setExpenseModalOpen(true);
+                              }}
+                              className="h-7 w-7 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition cursor-pointer"
+                              title="Sửa phiếu chi"
+                            >
+                              <EditOutlined />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteExpenseVoucher(item)}
+                              className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center transition cursor-pointer"
+                              title="Xoá phiếu chi"
+                            >
+                              <DeleteOutlined />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1714,10 +1758,12 @@ export const MonthlyFinancialReportPage: React.FC = () => {
 
           <div className="bg-slate-100 border-t border-slate-200 px-5 py-3 flex items-center justify-between text-xs">
             <span className="font-extrabold uppercase text-slate-700">
-              TỔNG CHI PHÍ KHÔNG CỐ ĐỊNH ({expenseSheet.variable.length} KHOẢN):
+              {expenseCategoryFilter
+                ? `TỔNG CHI "${expenseCategoryFilter.toUpperCase()}" (${filteredExpenseVouchers.length} KHOẢN):`
+                : `TỔNG DANH SÁCH CHI (${periodExpenseVouchers.length} KHOẢN):`}
             </span>
-            <span className="text-base font-black text-emerald-800">
-              {fmtSpace(financialSummary.totalVariableExpenses)} đ
+            <span className="text-base font-black text-emerald-800 tabular-nums">
+              {fmtSpace(filteredExpenseTotal)} đ
             </span>
           </div>
         </div>
@@ -2355,6 +2401,25 @@ export const MonthlyFinancialReportPage: React.FC = () => {
         debtReceipts={debtReceipts}
         onClose={() => setCollectModalOpen(false)}
         onCreated={(created) => setDebtReceipts((prev) => [created, ...prev])}
+      />
+
+      {/* POPUP 3: THÊM / SỬA NHANH KHOẢN CHI (ExpenseVoucherModal) */}
+      <ExpenseVoucherModal
+        open={expenseModalOpen}
+        editingVoucher={editingExpenseVoucher}
+        availableCategories={allExpenseCategories}
+        onClose={() => {
+          setExpenseModalOpen(false);
+          setEditingExpenseVoucher(null);
+        }}
+        onSaved={(saved, isEdit) => {
+          setExpenseVouchers((prev) =>
+            isEdit
+              ? prev.map((v) => (v.id === saved.id ? saved : v))
+              : [saved, ...prev],
+          );
+        }}
+        onAddCustomCategory={handleAddCustomExpenseCategory}
       />
       {/* POPUP CHI TIẾT LƯƠNG SHIP THEO TỪNG PXK TRONG THÁNG */}
       {selectedShipperDetail && (
