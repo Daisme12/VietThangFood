@@ -19,7 +19,6 @@ import {
   CompanyDeliveryInfo,
   DeliveryPrintLayout,
 } from '../../../lib/companySettings';
-import { getCopiesForLocation } from '../../../lib/locationSettings';
 import { convertNumberToVietnameseWords, getTodayDateStr } from '../../../lib/formatters';
 import {
   MASTER_KEYS,
@@ -187,45 +186,29 @@ export const DeliverySlipSingleView: React.FC<{
 
   return (
     <div className="space-y-3 print:space-y-2 text-slate-800 text-xs">
-      {/* PHẦN 1: LOGO CÔNG TY BÊN TRÁI, THÔNG TIN ĐƠN VỊ GIAO HÀNG & MÃ QR GÓC PHẢI */}
-      <div className="flex items-center justify-between gap-4 print:gap-2">
-        <div className="flex items-center gap-5 print:gap-2.5 min-w-0">
-          <img
-            src="/logo-leaf-512.png"
-            alt="VietThangFoods Logo"
-            className="slip-logo h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
-          />
-          <div className="slip-company-info space-y-0.5 text-slate-700 leading-relaxed text-xs text-left">
-            <div>
-              <span className="text-slate-600">Đơn vị giao hàng: </span>
-              <strong className="text-slate-900 font-bold uppercase tracking-wide">
-                {companyInfo.companyName}
-              </strong>
-            </div>
-            <div className="text-slate-600">
-              <span>Địa chỉ: </span>
-              <span className="text-slate-800">{companyInfo.address}</span>
-            </div>
-            <div className="text-slate-600">
-              <span>MST: </span>
-              <span className="text-slate-800 font-medium">{companyInfo.taxId}</span>
-            </div>
-            <div className="text-slate-600">
-              <span>Đại diện: </span>
-              <span className="text-slate-800 font-medium">{companyInfo.representative}</span>
-            </div>
-            <div className="text-slate-600">
-              <span>Liên hệ: </span>
-              <span className="text-slate-800 font-semibold">{companyInfo.phone}</span>
-            </div>
+      {/* PHẦN 1: LOGO FULL CĂN GIỮA PHÍA TRÊN & THÔNG TIN CÔNG TY CĂN GIỮA PHÍA DƯỚI */}
+      <div className="flex flex-col items-center text-center space-y-4 print:space-y-3 pb-2.5 border-b border-slate-300 print:border-slate-700 print:pb-2">
+        <img
+          src="/logo-full.png"
+          alt="VietThangFoods Logo"
+          className="slip-logo h-5 sm:h-6 w-auto object-contain"
+        />
+        <div className="slip-company-info space-y-0.5 text-slate-700 leading-snug text-xs text-center">
+          <div className="slip-company-name text-sm sm:text-base font-black uppercase tracking-wide text-[#133827]">
+            {companyInfo.companyName}
+          </div>
+          <div className="text-slate-700">
+            <strong className="font-bold text-slate-800">Địa chỉ: </strong>
+            <span>{companyInfo.address}</span>
+          </div>
+          <div className="text-slate-700">
+            <strong className="font-bold text-slate-800">Mã số thuế: </strong>
+            <span>{companyInfo.taxId}</span>
+            <span className="mx-1.5 text-slate-400">|</span>
+            <strong className="font-bold text-slate-800">Hotline: </strong>
+            <span>{companyInfo.phone}</span>
           </div>
         </div>
-
-        <img
-          src="/qr-company.png"
-          alt="VietThangFoods QR"
-          className="slip-qr h-28 w-28 sm:h-32 sm:w-32 object-contain shrink-0"
-        />
       </div>
 
       {/* PHẦN 2: TIÊU ĐỀ PHIẾU GIAO HÀNG (KHI IN BỎ KHUNG VIỀN NỀN XÁM) */}
@@ -235,7 +218,7 @@ export const DeliverySlipSingleView: React.FC<{
             {activeOrder.orderCode.startsWith('PXK') ? 'PHIẾU XUẤT KHO' : 'PHIẾU GIAO HÀNG'}
           </h2>
         </div>
-        <div className={`text-base font-black tracking-wider flex items-center justify-center gap-2 flex-wrap ${activeOrder.orderCode.startsWith('PXK') ? 'text-emerald-700' : 'text-rose-600'}`}>
+        <div className={`slip-order-code text-base sm:text-[17px] font-black tracking-wider flex items-center justify-center gap-2 flex-wrap ${activeOrder.orderCode.startsWith('PXK') ? 'text-emerald-700' : 'text-rose-600'}`}>
           <span>{activeOrder.orderCode}</span>
         </div>
         <div className="text-[13px] font-medium text-slate-500 flex items-center justify-center gap-1.5">
@@ -290,19 +273,18 @@ export const DeliverySlipSingleView: React.FC<{
         <table className="w-full text-left text-xs border-collapse table-fixed">
           <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider print:tracking-normal border-b border-slate-200">
             <tr>
-              <th className="w-[6%] px-1 py-2.5 text-center">STT</th>
-              <th className="w-[20%] px-2 py-2.5 text-center">MÃ SẢN PHẨM</th>
-              <th className={`${shouldHideVat ? 'w-[28%]' : 'w-[22%]'} px-2.5 py-2.5 text-center`}>TÊN SẢN PHẨM</th>
-              <th className="w-[7%] px-1 py-2.5 text-center">ĐVT</th>
-              <th className="w-[8%] px-1 py-2.5 text-center">SL GIAO</th>
-              <th className="w-[8%] px-1 py-2.5 text-center">
+              <th className="w-[6%] px-1 py-3 text-center">STT</th>
+              <th className={`${shouldHideVat ? 'w-[44%]' : 'w-[38%]'} px-2.5 py-3 text-center`}>TÊN SẢN PHẨM</th>
+              <th className="w-[8%] px-1 py-3 text-center">ĐVT</th>
+              <th className="w-[9%] px-1 py-3 text-center">SL GIAO</th>
+              <th className="w-[9%] px-1 py-3 text-center">
                 {activeOrder.orderCode.startsWith('PXK') ? 'SL TRẢ' : 'SL THỰC'}
               </th>
-              <th className="w-[10%] px-2 py-2.5 text-center">GIÁ</th>
+              <th className="w-[11%] px-2 py-3 text-center">GIÁ</th>
               {!shouldHideVat && (
-                <th className="w-[6%] px-1 py-2.5 text-center">VAT</th>
+                <th className="w-[6%] px-1 py-3 text-center">VAT</th>
               )}
-              <th className="w-[13%] px-2 py-2.5 text-center">THÀNH TIỀN</th>
+              <th className="w-[13%] px-2 py-3 text-center">THÀNH TIỀN</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
@@ -317,9 +299,6 @@ export const DeliverySlipSingleView: React.FC<{
                   <tr key={item.id || idx} className="hover:bg-slate-50/60 transition">
                     <td className="px-1 py-2 text-center text-slate-600">
                       {idx + 1}
-                    </td>
-                    <td className="slip-sku px-2 py-2 font-bold text-slate-900 whitespace-nowrap text-[11px]" title={item.sku}>
-                      {item.sku}
                     </td>
                     <td className="px-2.5 py-2 font-bold text-slate-900 break-words">
                       {item.name}
@@ -349,7 +328,7 @@ export const DeliverySlipSingleView: React.FC<{
               })
             ) : (
               <tr>
-                <td colSpan={shouldHideVat ? 8 : 9} className="px-4 py-8 text-center text-slate-400">
+                <td colSpan={shouldHideVat ? 7 : 8} className="px-4 py-8 text-center text-slate-400">
                   Chưa có mặt hàng nào trong phiếu
                 </td>
               </tr>
@@ -359,7 +338,7 @@ export const DeliverySlipSingleView: React.FC<{
               <>
                 {/* DÒNG 1: TỔNG GIÁ TRỊ TRƯỚC THUẾ */}
                 <tr className="border-t border-slate-200 bg-slate-50/40">
-                  <td colSpan={6} className="px-3 py-2 text-right font-bold text-slate-800">
+                  <td colSpan={5} className="px-3 py-2 text-left font-bold text-slate-800">
                     Tổng giá trị trước thuế:
                   </td>
                   <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
@@ -369,7 +348,7 @@ export const DeliverySlipSingleView: React.FC<{
 
                 {/* DÒNG 2: TỔNG VAT */}
                 <tr className="bg-slate-50/40">
-                  <td colSpan={6} className="px-3 py-2 text-right font-bold text-slate-800">
+                  <td colSpan={5} className="px-3 py-2 text-left font-bold text-slate-800">
                     Tổng VAT:
                   </td>
                   <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
@@ -381,7 +360,7 @@ export const DeliverySlipSingleView: React.FC<{
 
             {/* DÒNG 3: TỔNG GIÁ TRỊ ĐƠN HÀNG */}
             <tr className="bg-slate-100/60 border-t border-slate-200">
-              <td colSpan={shouldHideVat ? 5 : 6} className="px-3 py-2 text-right font-black text-slate-900">
+              <td colSpan={shouldHideVat ? 4 : 5} className="px-3 py-2 text-left font-black text-slate-900">
                 Tổng giá trị đơn hàng:
               </td>
               <td colSpan={3} className="px-3 py-2 text-right font-black text-slate-900">
@@ -391,7 +370,7 @@ export const DeliverySlipSingleView: React.FC<{
 
             {/* DÒNG 4: SỐ TIỀN BẰNG CHỮ */}
             <tr className="bg-slate-50/20">
-              <td colSpan={shouldHideVat ? 8 : 9} className="px-4 py-2.5 text-right text-slate-700">
+              <td colSpan={shouldHideVat ? 7 : 8} className="px-4 py-2.5 text-right text-slate-700">
                 <span className="font-semibold text-slate-800">Số tiền bằng chữ: </span>
                 <span className="font-bold text-slate-900 italic">{amountInWords}</span>
               </td>
@@ -461,14 +440,9 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
   const printableAreaRef = useRef<HTMLDivElement | null>(null);
   const autoExportTriggeredRef = useRef(false);
 
-  // Xác định số bản in mặc định theo địa điểm của phiếu (hoặc mặc định 2 bản)
-  const defaultCopies = useMemo(() => {
-    const sampleLoc = order?.customerName || order?.address || batchOrders?.[0]?.customerName;
-    return getCopiesForLocation(sampleLoc);
-  }, [order, batchOrders]);
-
+  // Mặc định in 1 bản/phiếu (có thể chọn đổi sang 2, 3, 4 bản ngay trên thanh công cụ)
   const [customCopies, setCustomCopies] = useState<number | null>(null);
-  const activeCopies = customCopies !== null ? customCopies : defaultCopies;
+  const activeCopies = customCopies !== null ? customCopies : 1;
 
   // Reset custom copies khi mở phiếu mới
   useEffect(() => {
@@ -485,8 +459,8 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
     const expanded: DeliverySlipData[] = [];
 
     baseList.forEach((ord) => {
-      // Số bản in theo địa điểm của từng đơn (hoặc activeCopies nếu người dùng chọn thủ công)
-      const copiesForThisOrder = customCopies !== null ? customCopies : getCopiesForLocation(ord.customerName || ord.address);
+      // Mặc định 1 bản/phiếu (hoặc theo số bản người dùng chọn trên thanh công cụ)
+      const copiesForThisOrder = customCopies !== null ? customCopies : 1;
       const safeCopies = Math.max(1, copiesForThisOrder);
 
       for (let i = 1; i <= safeCopies; i++) {
@@ -746,17 +720,24 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             overflow: visible !important;
             font-size: ${is2Up ? '9.5px' : paperSize === 'A5' ? '10px' : '13px'} !important;
           }
-          #delivery-slip-printable-area .slip-logo,
-          #delivery-slip-printable-area .slip-qr {
-            width: ${is2Up ? '18mm' : paperSize === 'A5' ? '20mm' : '32mm'} !important;
-            height: ${is2Up ? '18mm' : paperSize === 'A5' ? '20mm' : '32mm'} !important;
+          #delivery-slip-printable-area .slip-logo {
+            height: ${is2Up ? '5mm' : paperSize === 'A5' ? '5.5mm' : '8mm'} !important;
+            width: auto !important;
+          }
+          #delivery-slip-printable-area .slip-company-name {
+            font-size: ${is2Up ? '12px' : paperSize === 'A5' ? '13px' : '18px'} !important;
+            line-height: 1.25 !important;
           }
           #delivery-slip-printable-area .slip-company-info {
-            font-size: ${is2Up ? '9px' : paperSize === 'A5' ? '9.5px' : '13px'} !important;
-            line-height: ${is2Up ? '1.28' : paperSize === 'A5' ? '1.35' : '1.5'} !important;
+            font-size: ${is2Up ? '9px' : paperSize === 'A5' ? '9.5px' : '12.5px'} !important;
+            line-height: ${is2Up ? '1.3' : paperSize === 'A5' ? '1.35' : '1.45'} !important;
           }
           #delivery-slip-printable-area h2 {
             font-size: ${is2Up ? '14px' : paperSize === 'A5' ? '15px' : '21px'} !important;
+          }
+          #delivery-slip-printable-area .slip-order-code {
+            font-size: ${is2Up ? '14px' : paperSize === 'A5' ? '15px' : '20px'} !important;
+            line-height: 1.2 !important;
           }
           #delivery-slip-printable-area .slip-sig-gap {
             height: ${is2Up ? '28px' : paperSize === 'A5' ? '36px' : '64px'} !important;
@@ -828,7 +809,7 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             color: #000 !important;
             font-weight: 700 !important;
             font-size: ${is2Up ? '8.5px' : paperSize === 'A5' ? '9px' : '11.5px'} !important;
-            padding: ${is2Up ? '4px 2px' : paperSize === 'A5' ? '5px 2px' : '7px 6px'} !important;
+            padding: ${is2Up ? '7px 2px' : paperSize === 'A5' ? '8px 2px' : '10px 6px'} !important;
             letter-spacing: 0 !important;
             line-height: 1.2 !important;
             vertical-align: middle !important;
@@ -883,10 +864,13 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
           box-sizing: border-box !important;
           min-width: 0 !important;
         }
-        #delivery-slip-printable-area.pdf-capturing .slip-logo,
-        #delivery-slip-printable-area.pdf-capturing .slip-qr {
-          width: 68px !important;
-          height: 68px !important;
+        #delivery-slip-printable-area.pdf-capturing .slip-logo {
+          height: 18px !important;
+          width: auto !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .slip-company-name {
+          font-size: 12.5px !important;
+          line-height: 1.25 !important;
         }
         #delivery-slip-printable-area.pdf-capturing .slip-company-info {
           font-size: 9px !important;
@@ -894,6 +878,10 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
         }
         #delivery-slip-printable-area.pdf-capturing h2 {
           font-size: 14px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .slip-order-code {
+          font-size: 14.5px !important;
+          line-height: 1.2 !important;
         }
         #delivery-slip-printable-area.pdf-capturing .slip-sig-gap {
           height: 28px !important;
@@ -921,7 +909,7 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
           color: #000000 !important;
           font-weight: 700 !important;
           font-size: 8.5px !important;
-          padding: 4px 2px !important;
+          padding: 7px 2px !important;
           letter-spacing: 0 !important;
           line-height: 1.2 !important;
           vertical-align: middle !important;
@@ -984,8 +972,8 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
               onChange={(e) => setCustomCopies(Number(e.target.value))}
               className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-bold text-slate-800 cursor-pointer focus:outline-none"
             >
-              <option value={1}>1 bản</option>
-              <option value={2}>2 bản (Mặc định)</option>
+              <option value={1}>1 bản (Mặc định)</option>
+              <option value={2}>2 bản</option>
               <option value={3}>3 bản</option>
               <option value={4}>4 bản</option>
             </select>

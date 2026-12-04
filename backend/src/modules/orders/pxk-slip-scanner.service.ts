@@ -92,17 +92,17 @@ export class PxkSlipScannerService {
    */
   private buildCompactPrompt(): string {
     return [
-      `Read Vietnamese delivery slip ("PHIẾU GIAO HÀNG", may be blurry or have handwritten edits). Ignore signatures.`,
+      `Read Vietnamese delivery slip ("PHIẾU GIAO HÀNG", usually printed in black & white with handwritten pen edits, may be blurry). Ignore signatures.`,
       `Extract:`,
-      `- code: bold slip number below "PHIẾU GIAO HÀNG" (e.g. "0211").`,
-      `- loc: store/location name below date.`,
-      `- date: YYYY-MM-DD if visible.`,
-      `- items: each row {stt, name, pQty: printed "SL GIAO", aQty: actual delivered/received qty, rQty: returned qty (0 unless explicitly written under column "SL TRẢ" or note says "trả X"), note: short Vietnamese handwritten note if any}.`,
-      `CRITICAL COLUMN RULE: If the 6th column header is "SL THỰC" (actual received), a handwritten number in that column IS aQty (with rQty=0); if blank or checkmark ✓, aQty = pQty. Only put a number in rQty if the column header is "SL TRẢ" or a handwritten note explicitly says returned ("trả").`,
+      `- code: bold slip number directly below "PHIẾU GIAO HÀNG" (printed in black/gray or red, e.g. "0148").`,
+      `- loc: bold store/location name below "Ngày tạo phiếu" (next to shop icon).`,
+      `- date: YYYY-MM-DD from "Ngày tạo phiếu: DD/MM/YYYY" (use handwritten corrected date if edited).`,
+      `- items: table columns are [STT | TÊN SẢN PHẨM | ĐVT | SL GIAO | SL THỰC (or old SL TRẢ) | GIÁ | VAT | THÀNH TIỀN] (older slips may also have MÃ SẢN PHẨM). Return each row as {stt, name, pQty: printed "SL GIAO", aQty: actual delivered/received qty, rQty: returned qty (0 unless written under "SL TRẢ" or note says "trả X"), note: short Vietnamese handwritten note if any}.`,
+      `CRITICAL HANDWRITING & COLUMN RULE: Look carefully for handwritten pen edits on each row: (1) If the column right next to "SL GIAO" is "SL THỰC" and has a handwritten number, that number IS aQty (with rQty=0); (2) If the printed "SL GIAO" is crossed out and replaced by a handwritten number nearby, that handwritten number IS aQty (with rQty=0); (3) If blank or checkmark ✓, aQty = pQty; (4) Only set rQty > 0 if the column header is "SL TRẢ" or a handwritten note explicitly says returned ("trả").`,
       `- status: "full" (all aQty==pQty and rQty==0), "short" (any aQty!=pQty, rQty>0, or shortage note), or "blurry" (unreadable).`,
       `- note: any overall handwritten delivery note.`,
       `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit null/empty fields):`,
-      `{"code":"0211","loc":"...","date":"YYYY-MM-DD","status":"full","note":"...","items":[{"stt":1,"name":"...","pQty":24,"aQty":24,"rQty":0,"note":"..."}]}`,
+      `{"code":"0148","loc":"...","date":"YYYY-MM-DD","status":"full","note":"...","items":[{"stt":1,"name":"...","pQty":24,"aQty":24,"rQty":0,"note":"..."}]}`,
     ].join('\n');
   }
 
