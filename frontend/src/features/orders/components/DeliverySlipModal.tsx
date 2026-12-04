@@ -19,7 +19,7 @@ import {
   CompanyDeliveryInfo,
   DeliveryPrintLayout,
 } from '../../../lib/companySettings';
-import { convertNumberToVietnameseWords, getTodayDateStr } from '../../../lib/formatters';
+import { getTodayDateStr } from '../../../lib/formatters';
 import {
   MASTER_KEYS,
   MasterLocation,
@@ -126,49 +126,11 @@ export const DeliverySlipSingleView: React.FC<{
     });
   }, [activeOrder]);
 
-  const shouldHideVat = useMemo(() => {
-    if (activeOrder.hideVat !== undefined) return activeOrder.hideVat;
-    return matchedLocation ? matchedLocation.applyVat === false : false;
-  }, [activeOrder.hideVat, matchedLocation]);
-
   const effectiveAddress = matchedLocation?.address || activeOrder.address;
   const effectiveContactPerson =
     matchedLocation?.contactName || activeOrder.contactPerson;
   const effectiveSalesPerson =
     matchedLocation?.salesPerson || activeOrder.salesPerson;
-
-  // Tính toán số liệu Giá, VAT, Thành tiền (tự động theo SL Giao - SL Trả thực tế)
-  const subtotalPrice = useMemo(() => {
-    return activeOrder.items.reduce((sum, item) => {
-      const priceNum = Number(item.price) || 0;
-      const qtyNum = Number(item.quantity) || 0;
-      const returnedNum = Number(item.returnedQty) || 0;
-      const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
-      return sum + priceNum * effectiveQty;
-    }, 0);
-  }, [activeOrder]);
-
-  const totalVat = useMemo(() => {
-    if (shouldHideVat) return 0;
-    return activeOrder.items.reduce((sum, item) => {
-      const priceNum = Number(item.price) || 0;
-      const qtyNum = Number(item.quantity) || 0;
-      const returnedNum = Number(item.returnedQty) || 0;
-      const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
-      return (
-        sum +
-        Math.round(priceNum * effectiveQty * ((Number(item.vatRate) || 0) / 100))
-      );
-    }, 0);
-  }, [activeOrder, shouldHideVat]);
-
-  const grandTotal = useMemo(() => {
-    return subtotalPrice + totalVat;
-  }, [subtotalPrice, totalVat]);
-
-  const amountInWords = useMemo(() => {
-    return convertNumberToVietnameseWords(grandTotal);
-  }, [grandTotal]);
 
   // Gom ghi chú nếu có ở từng item hoặc ở order level
   const slipNote = useMemo(() => {
@@ -268,113 +230,51 @@ export const DeliverySlipSingleView: React.FC<{
         </div>
       </div>
 
-      {/* PHẦN 4: BẢNG SẢN PHẨM CÓ ĐẦY ĐỦ GIÁ & THÀNH TIỀN (BỎ CỘT NHÓM, CĂN VỪA TRỌN KHỔ) */}
+      {/* PHẦN 4: BẢNG SẢN PHẨM 6 CỘT RỘNG THOÁNG (CÓ CỘT GHI CHÚ, KHÔNG HIỂN THỊ GIÁ / VAT / THÀNH TIỀN) */}
       <div className="rounded-xl border border-slate-200 overflow-hidden print-no-box">
         <table className="w-full text-left text-xs border-collapse table-fixed">
           <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider print:tracking-normal border-b border-slate-200">
             <tr>
-              <th className="w-[6%] px-1 py-3 text-center">STT</th>
-              <th className={`${shouldHideVat ? 'w-[44%]' : 'w-[38%]'} px-2.5 py-3 text-center`}>TÊN SẢN PHẨM</th>
-              <th className="w-[8%] px-1 py-3 text-center">ĐVT</th>
-              <th className="w-[9%] px-1 py-3 text-center">SL GIAO</th>
-              <th className="w-[9%] px-1 py-3 text-center">
+              <th className="w-[7%] px-2 py-3.5 text-center">STT</th>
+              <th className="w-[42%] px-3 py-3.5 text-center">TÊN SẢN PHẨM</th>
+              <th className="w-[9%] px-2 py-3.5 text-center">ĐVT</th>
+              <th className="w-[11%] px-2 py-3.5 text-center">SL GIAO</th>
+              <th className="w-[11%] px-2 py-3.5 text-center">
                 {activeOrder.orderCode.startsWith('PXK') ? 'SL TRẢ' : 'SL THỰC'}
               </th>
-              <th className="w-[11%] px-2 py-3 text-center">GIÁ</th>
-              {!shouldHideVat && (
-                <th className="w-[6%] px-1 py-3 text-center">VAT</th>
-              )}
-              <th className="w-[13%] px-2 py-3 text-center">THÀNH TIỀN</th>
+              <th className="w-[20%] px-2 py-3.5 text-center">GHI CHÚ</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
             {activeOrder.items.length > 0 ? (
-              activeOrder.items.map((item, idx) => {
-                const priceNum = Number(item.price) || 0;
-                const qtyNum = Number(item.quantity) || 0;
-                const returnedNum = Number(item.returnedQty) || 0;
-                const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
-                const lineTotal = priceNum * effectiveQty;
-                return (
-                  <tr key={item.id || idx} className="hover:bg-slate-50/60 transition">
-                    <td className="px-1 py-2 text-center text-slate-600">
-                      {idx + 1}
-                    </td>
-                    <td className="px-2.5 py-2 font-bold text-slate-900 break-words">
-                      {item.name}
-                    </td>
-                    <td className="px-1 py-2 text-center text-slate-600">
-                      {item.unit}
-                    </td>
-                    <td className="px-1 py-2 text-center font-bold text-slate-900">
-                      {item.quantity}
-                    </td>
-                    <td className="px-1 py-2 text-center text-slate-700 font-bold">
-                      {item.returnedQty || ''}
-                    </td>
-                    <td className="px-2 py-2 text-right font-semibold text-slate-900 whitespace-nowrap">
-                      {priceNum.toLocaleString('vi-VN')}
-                    </td>
-                    {!shouldHideVat && (
-                      <td className="px-1 py-2 text-center font-semibold text-slate-800">
-                        {item.vatRate}%
-                      </td>
-                    )}
-                    <td className="px-2 py-2 text-right font-bold text-slate-900 whitespace-nowrap">
-                      {lineTotal.toLocaleString('vi-VN')}
-                    </td>
-                  </tr>
-                );
-              })
+              activeOrder.items.map((item, idx) => (
+                <tr key={item.id || idx} className="hover:bg-slate-50/60 transition">
+                  <td className="px-2 py-2.5 text-center text-slate-600">
+                    {idx + 1}
+                  </td>
+                  <td className="px-3 py-2.5 font-bold text-slate-900 break-words">
+                    {item.name}
+                  </td>
+                  <td className="px-2 py-2.5 text-center text-slate-600">
+                    {item.unit}
+                  </td>
+                  <td className="px-2 py-2.5 text-center font-bold text-slate-900">
+                    {item.quantity}
+                  </td>
+                  <td className="px-2 py-2.5 text-center text-slate-700 font-bold">
+                    {item.returnedQty || ''}
+                  </td>
+                  <td className="px-2 py-2.5 text-left text-slate-700 break-words">
+                  </td>
+                </tr>
+              ))
             ) : (
               <tr>
-                <td colSpan={shouldHideVat ? 7 : 8} className="px-4 py-8 text-center text-slate-400">
+                <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
                   Chưa có mặt hàng nào trong phiếu
                 </td>
               </tr>
             )}
-
-            {!shouldHideVat && (
-              <>
-                {/* DÒNG 1: TỔNG GIÁ TRỊ TRƯỚC THUẾ */}
-                <tr className="border-t border-slate-200 bg-slate-50/40">
-                  <td colSpan={5} className="px-3 py-2 text-left font-bold text-slate-800">
-                    Tổng giá trị trước thuế:
-                  </td>
-                  <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
-                    {subtotalPrice.toLocaleString('vi-VN')} đ
-                  </td>
-                </tr>
-
-                {/* DÒNG 2: TỔNG VAT */}
-                <tr className="bg-slate-50/40">
-                  <td colSpan={5} className="px-3 py-2 text-left font-bold text-slate-800">
-                    Tổng VAT:
-                  </td>
-                  <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
-                    {totalVat.toLocaleString('vi-VN')} đ
-                  </td>
-                </tr>
-              </>
-            )}
-
-            {/* DÒNG 3: TỔNG GIÁ TRỊ ĐƠN HÀNG */}
-            <tr className="bg-slate-100/60 border-t border-slate-200">
-              <td colSpan={shouldHideVat ? 4 : 5} className="px-3 py-2 text-left font-black text-slate-900">
-                Tổng giá trị đơn hàng:
-              </td>
-              <td colSpan={3} className="px-3 py-2 text-right font-black text-slate-900">
-                {grandTotal.toLocaleString('vi-VN')} đ
-              </td>
-            </tr>
-
-            {/* DÒNG 4: SỐ TIỀN BẰNG CHỮ */}
-            <tr className="bg-slate-50/20">
-              <td colSpan={shouldHideVat ? 7 : 8} className="px-4 py-2.5 text-right text-slate-700">
-                <span className="font-semibold text-slate-800">Số tiền bằng chữ: </span>
-                <span className="font-bold text-slate-900 italic">{amountInWords}</span>
-              </td>
-            </tr>
           </tbody>
         </table>
       </div>
@@ -788,28 +688,25 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             box-sizing: border-box !important;
             min-width: 0 !important;
           }
-          /* BẢNG IN: ĐƯỜNG KẺ MÀU ĐEN SẮC NÉT, TỰ CO GIÃN THEO KHỔ A4 / A4_2UP / A5 */
+          /* BẢNG IN: ĐƯỜNG KẺ MÀU ĐEN SẮC NÉT, KHOẢNG CÁCH RỘNG THOÁNG THEO KHỔ A4 / A4_2UP / A5 */
           #delivery-slip-printable-area table {
             border-collapse: collapse !important;
             border: 1px solid #000 !important;
             width: 100% !important;
-            font-size: ${is2Up ? '9.5px' : paperSize === 'A5' ? '10px' : '12.5px'} !important;
+            font-size: ${is2Up ? '10.5px' : paperSize === 'A5' ? '11px' : '13.5px'} !important;
           }
           #delivery-slip-printable-area th,
           #delivery-slip-printable-area td {
             border: 1px solid #000 !important;
-            padding: ${is2Up ? '4px 3px' : paperSize === 'A5' ? '5px 4px' : '8px 8px'} !important;
-            line-height: ${is2Up ? '1.25' : paperSize === 'A5' ? '1.3' : '1.45'} !important;
-          }
-          #delivery-slip-printable-area .slip-sku {
-            font-size: ${is2Up ? '8.5px' : paperSize === 'A5' ? '9.5px' : '12px'} !important;
+            padding: ${is2Up ? '6px 5px' : paperSize === 'A5' ? '7px 6px' : '10px 10px'} !important;
+            line-height: ${is2Up ? '1.35' : paperSize === 'A5' ? '1.4' : '1.5'} !important;
           }
           #delivery-slip-printable-area thead th {
             background-color: #f1f5f9 !important;
             color: #000 !important;
             font-weight: 700 !important;
-            font-size: ${is2Up ? '8.5px' : paperSize === 'A5' ? '9px' : '11.5px'} !important;
-            padding: ${is2Up ? '7px 2px' : paperSize === 'A5' ? '8px 2px' : '10px 6px'} !important;
+            font-size: ${is2Up ? '9.5px' : paperSize === 'A5' ? '10px' : '12.5px'} !important;
+            padding: ${is2Up ? '8px 4px' : paperSize === 'A5' ? '9px 5px' : '11px 8px'} !important;
             letter-spacing: 0 !important;
             line-height: 1.2 !important;
             vertical-align: middle !important;
@@ -893,23 +790,20 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
           border-collapse: collapse !important;
           border: 1px solid #000000 !important;
           width: 100% !important;
-          font-size: 9.5px !important;
+          font-size: 10.5px !important;
         }
         #delivery-slip-printable-area.pdf-capturing th,
         #delivery-slip-printable-area.pdf-capturing td {
           border: 1px solid #000000 !important;
-          padding: 4px 3px !important;
-          line-height: 1.25 !important;
-        }
-        #delivery-slip-printable-area.pdf-capturing .slip-sku {
-          font-size: 8.5px !important;
+          padding: 6px 5px !important;
+          line-height: 1.35 !important;
         }
         #delivery-slip-printable-area.pdf-capturing thead th {
           background-color: #f1f5f9 !important;
           color: #000000 !important;
           font-weight: 700 !important;
-          font-size: 8.5px !important;
-          padding: 7px 2px !important;
+          font-size: 9.5px !important;
+          padding: 8px 4px !important;
           letter-spacing: 0 !important;
           line-height: 1.2 !important;
           vertical-align: middle !important;
