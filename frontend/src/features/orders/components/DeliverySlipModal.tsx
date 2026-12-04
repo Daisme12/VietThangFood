@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ShopOutlined,
@@ -6,7 +6,12 @@ import {
   UserOutlined,
   PhoneOutlined,
   PrinterOutlined,
+  FilePdfOutlined,
+  LoadingOutlined,
 } from '@ant-design/icons';
+import { jsPDF } from 'jspdf';
+import { toPng } from 'html-to-image';
+import { showNotify } from '../../../lib/notify';
 import {
   getCompanyDeliveryInfo,
   getDeliveryPrintLayout,
@@ -61,6 +66,8 @@ export interface DeliverySlipModalProps {
   order?: DeliverySlipData | null;
   batchOrders?: DeliverySlipData[];
   autoPrint?: boolean;
+  autoExportPdf?: boolean;
+  initialLayout?: DeliveryPrintLayout;
   onOpenSettingsPage?: () => void;
 }
 
@@ -179,7 +186,7 @@ export const DeliverySlipSingleView: React.FC<{
   }, [activeOrder]);
 
   return (
-    <div className="space-y-4 print:space-y-3 text-slate-800 text-xs">
+    <div className="space-y-3 print:space-y-2 text-slate-800 text-xs">
       {/* PHẦN 1: LOGO CÔNG TY BÊN TRÁI, THÔNG TIN ĐƠN VỊ GIAO HÀNG & MÃ QR GÓC PHẢI */}
       <div className="flex items-center justify-between gap-4 print:gap-2">
         <div className="flex items-center gap-5 print:gap-2.5 min-w-0">
@@ -237,13 +244,13 @@ export const DeliverySlipSingleView: React.FC<{
       </div>
 
       {/* PHẦN 3: THÔNG TIN KHÁCH HÀNG & ĐỊA ĐIỂM GIAO HÀNG (KHI IN BỎ KHUNG VIỀN NỀN XÁM) */}
-      <div className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 space-y-2 shadow-2xs print-no-box">
+      <div className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-3 space-y-1 shadow-2xs print-no-box">
         <div className="flex items-center gap-2 text-slate-900 font-extrabold text-xs uppercase tracking-wide">
           <ShopOutlined className="text-slate-900 text-sm" />
           <span>{activeOrder.locationName || activeOrder.customerName}</span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1 text-slate-700">
+        <div className="grid grid-cols-1 md:grid-cols-2 items-start gap-x-2 gap-y-1 text-xs text-slate-700 leading-snug">
           <div className="flex items-start gap-1.5">
             <EnvironmentOutlined className="text-slate-600 mt-0.5 shrink-0" />
             <span>
@@ -252,15 +259,15 @@ export const DeliverySlipSingleView: React.FC<{
           </div>
 
           {effectiveContactPerson ? (
-            <div className="flex items-center gap-1.5">
-              <PhoneOutlined className="text-slate-600 shrink-0" />
+            <div className="flex items-start gap-1.5">
+              <PhoneOutlined className="text-slate-600 mt-0.5 shrink-0" />
               <span>
                 <strong>Liên hệ : </strong> {effectiveContactPerson}
               </span>
             </div>
           ) : effectiveSalesPerson ? (
-            <div className="flex items-center gap-1.5">
-              <UserOutlined className="text-slate-600 shrink-0" />
+            <div className="flex items-start gap-1.5">
+              <UserOutlined className="text-slate-600 mt-0.5 shrink-0" />
               <span>
                 <strong>Phụ trách bán hàng : </strong> {effectiveSalesPerson}
               </span>
@@ -268,8 +275,8 @@ export const DeliverySlipSingleView: React.FC<{
           ) : null}
 
           {effectiveSalesPerson && effectiveContactPerson && (
-            <div className="flex items-center gap-1.5">
-              <UserOutlined className="text-slate-600 shrink-0" />
+            <div className="flex items-start gap-1.5">
+              <UserOutlined className="text-slate-600 mt-0.5 shrink-0" />
               <span>
                 <strong>Phụ trách bán hàng : </strong> {effectiveSalesPerson}
               </span>
@@ -445,9 +452,14 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
   order,
   batchOrders,
   autoPrint = false,
+  autoExportPdf = false,
+  initialLayout,
 }) => {
   // Thông tin đơn vị giao hàng lấy từ Cài đặt hệ thống (mặc định cấu hình ở trang Cài đặt)
   const [companyInfo, setCompanyInfo] = useState<CompanyDeliveryInfo>(getCompanyDeliveryInfo);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const printableAreaRef = useRef<HTMLDivElement | null>(null);
+  const autoExportTriggeredRef = useRef(false);
 
   // Xác định số bản in mặc định theo địa điểm của phiếu (hoặc mặc định 2 bản)
   const defaultCopies = useMemo(() => {
@@ -500,13 +512,131 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
 
   // Tự động mở hộp thoại in ngay khi mở phiếu với autoPrint = true
   useEffect(() => {
-    if (isOpen && autoPrint && ordersToRender.length > 0) {
+    if (isOpen && autoPrint && !autoExportPdf && ordersToRender.length > 0) {
       const timer = setTimeout(() => {
         window.print();
       }, 250);
       return () => clearTimeout(timer);
     }
-  }, [isOpen, autoPrint, ordersToRender]);
+  }, [isOpen, autoPrint, autoExportPdf, ordersToRender]);
+
+  // Hàm xuất file PDF trực tiếp (mặc định 1 tờ A4 ngang = 2 bản in A5 giống hệt bản in)
+  const handleExportPdf = useCallback(
+    async (closeAfterDone = false) => {
+      if (isExportingPdf) return;
+      try {
+        setIsExportingPdf(true);
+        // Mặc định luôn chuyển về kiểu A4 ngang 2 bản/tờ khi xuất PDF
+        if (paperSize !== 'A4_2UP') {
+          setPaperSize('A4_2UP');
+        }
+        // Chờ DOM render xong ở trạng thái .pdf-capturing và ảnh (logo/QR) load xong
+        await new Promise((r) => setTimeout(r, 120));
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+
+        const container = printableAreaRef.current;
+        if (!container) {
+          throw new Error('Không tìm thấy vùng dữ liệu phiếu giao hàng để xuất PDF.');
+        }
+
+        const imgs = Array.from(container.querySelectorAll('img'));
+        await Promise.all(
+          imgs.map(
+            (img) =>
+              img.complete
+                ? Promise.resolve()
+                : new Promise<void>((res) => {
+                    img.onload = () => res();
+                    img.onerror = () => res();
+                    setTimeout(() => res(), 1500);
+                  }),
+          ),
+        );
+
+        const sheets = Array.from(
+          container.querySelectorAll<HTMLElement>('.a4-2up-sheet'),
+        );
+        if (sheets.length === 0) {
+          throw new Error('Không có trang phiếu nào để xuất PDF.');
+        }
+
+        const pdf = new jsPDF({
+          orientation: 'landscape',
+          unit: 'mm',
+          format: 'a4',
+          compress: true,
+        });
+        const pageW = 297;
+        const pageH = 210;
+        const marginX = 5;
+        const marginY = 5;
+        const maxW = pageW - marginX * 2;
+        const maxH = pageH - marginY * 2;
+
+        for (let i = 0; i < sheets.length; i++) {
+          const sheetEl = sheets[i];
+          const dataUrl = await toPng(sheetEl, {
+            pixelRatio: 2,
+            backgroundColor: '#ffffff',
+            cacheBust: true,
+            width: sheetEl.offsetWidth,
+            height: sheetEl.scrollHeight,
+          });
+
+          const imgRatio = sheetEl.offsetWidth / Math.max(1, sheetEl.scrollHeight);
+          let drawW = maxW;
+          let drawH = drawW / imgRatio;
+          if (drawH > maxH) {
+            drawH = maxH;
+            drawW = drawH * imgRatio;
+          }
+          const offsetX = marginX + (maxW - drawW) / 2;
+
+          if (i > 0) pdf.addPage('a4', 'landscape');
+          pdf.addImage(dataUrl, 'PNG', offsetX, marginY, drawW, drawH, undefined, 'FAST');
+        }
+
+        const dateTag = getTodayDateStr().replace(/\//g, '-');
+        const singleCode =
+          !batchOrders || batchOrders.length === 0
+            ? (order?.orderCode || 'PGH').replace(/[^a-zA-Z0-9_-]/g, '')
+            : `${batchOrders.length}don`;
+        const fileName = `PhieuGiaoHang-A4-2Ban-${singleCode}-${dateTag}.pdf`;
+        pdf.save(fileName);
+        showNotify(
+          'success',
+          `Đã xuất PDF thành công (${sheets.length} tờ A4 ngang — ${ordersToRender.length} bản in)!`,
+        );
+        if (closeAfterDone) {
+          onClose();
+        }
+      } catch (err: any) {
+        console.error('Export PDF error:', err);
+        showNotify('error', err?.message || 'Không thể xuất file PDF, vui lòng thử lại!');
+      } finally {
+        setIsExportingPdf(false);
+      }
+    },
+    [isExportingPdf, paperSize, batchOrders, order, ordersToRender.length, onClose],
+  );
+
+  // Tự động xuất PDF khi mở modal từ nút "Xuất PDF" ngoài danh sách đơn
+  useEffect(() => {
+    if (!isOpen) {
+      autoExportTriggeredRef.current = false;
+      return;
+    }
+    if (autoExportPdf && ordersToRender.length > 0 && !autoExportTriggeredRef.current) {
+      autoExportTriggeredRef.current = true;
+      setPaperSize('A4_2UP');
+      const timer = setTimeout(() => {
+        void handleExportPdf(true);
+      }, 220);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen, autoExportPdf, ordersToRender.length, handleExportPdf]);
 
   // Đồng bộ cấu hình công ty & kiểu in mặc định từ MySQL ngay khi mount
   useEffect(() => {
@@ -526,9 +656,11 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setCompanyInfo(getCompanyDeliveryInfo());
-      setPaperSize(getDeliveryPrintLayout());
+      setPaperSize(
+        initialLayout || (autoExportPdf ? 'A4_2UP' : getDeliveryPrintLayout()),
+      );
     }
-  }, [isOpen]);
+  }, [isOpen, autoExportPdf, initialLayout]);
 
   // Hỗ trợ phím ESC để đóng modal
   const handleKeyDown = useCallback(
@@ -585,6 +717,20 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             overflow: visible !important;
             inset: auto !important;
             z-index: auto !important;
+          }
+          .delivery-slip-modal-card {
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            max-height: none !important;
+            height: auto !important;
+            overflow: visible !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            background: #ffffff !important;
           }
           #delivery-slip-printable-area {
             position: static !important;
@@ -701,14 +847,118 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             padding-bottom: ${isCompact ? '2px' : '5px'} !important;
           }
         }
+
+        /* CHẾ ĐỘ XUẤT FILE PDF A4 NGANG 2 BẢN/TỜ (Y HỆT BẢN IN) */
+        #delivery-slip-printable-area.pdf-capturing {
+          width: 1122px !important;
+          max-width: none !important;
+          max-height: none !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          background: #ffffff !important;
+          box-shadow: none !important;
+          border: none !important;
+          border-radius: 0 !important;
+          font-size: 9.5px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .a4-2up-sheet {
+          display: grid !important;
+          grid-template-columns: 1fr 1fr !important;
+          column-gap: 0 !important;
+          width: 1122px !important;
+          box-sizing: border-box !important;
+          padding: 8px 6px !important;
+          margin: 0 !important;
+          border: none !important;
+          background: #ffffff !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .a4-2up-cell-left {
+          padding-right: 16px !important;
+          border-right: 1px dashed #94a3b8 !important;
+          box-sizing: border-box !important;
+          min-width: 0 !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .a4-2up-cell-right {
+          padding-left: 16px !important;
+          box-sizing: border-box !important;
+          min-width: 0 !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .slip-logo,
+        #delivery-slip-printable-area.pdf-capturing .slip-qr {
+          width: 68px !important;
+          height: 68px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .slip-company-info {
+          font-size: 9px !important;
+          line-height: 1.3 !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing h2 {
+          font-size: 14px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .slip-sig-gap {
+          height: 28px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .slip-sig-gap-sm {
+          height: 20px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing table {
+          border-collapse: collapse !important;
+          border: 1px solid #000000 !important;
+          width: 100% !important;
+          font-size: 9.5px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing th,
+        #delivery-slip-printable-area.pdf-capturing td {
+          border: 1px solid #000000 !important;
+          padding: 4px 3px !important;
+          line-height: 1.25 !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .slip-sku {
+          font-size: 8.5px !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing thead th {
+          background-color: #f1f5f9 !important;
+          color: #000000 !important;
+          font-weight: 700 !important;
+          font-size: 8.5px !important;
+          padding: 4px 2px !important;
+          letter-spacing: 0 !important;
+          line-height: 1.2 !important;
+          vertical-align: middle !important;
+        }
+        #delivery-slip-printable-area.pdf-capturing .print-no-box {
+          border: none !important;
+          background: transparent !important;
+          box-shadow: none !important;
+          border-radius: 0 !important;
+          padding-left: 0 !important;
+          padding-right: 0 !important;
+          padding-top: 2px !important;
+          padding-bottom: 2px !important;
+        }
       `}</style>
+      {isExportingPdf && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 backdrop-blur-[2px] print:hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="bg-white rounded-2xl px-6 py-4 shadow-2xl border border-slate-200 flex items-center gap-3 text-slate-800">
+            <LoadingOutlined className="text-xl text-rose-600" />
+            <div>
+              <div className="text-sm font-black">Đang xuất file PDF (A4 ngang — 2 bản/tờ)...</div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                Vui lòng đợi giây lát để trình duyệt tải file PDF xuống máy
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div
-        id="delivery-slip-printable-area"
-        className="relative w-full max-w-[96vw] max-h-[96vh] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-y-auto p-6 sm:p-8 print:p-0 print:border-none print:shadow-none print:max-w-none print:max-h-none print:w-full space-y-8 print:space-y-0"
+        className="delivery-slip-modal-card relative w-full max-w-[96vw] max-h-[96vh] bg-white rounded-xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden print:block print:max-w-none print:max-h-none print:overflow-visible print:border-none print:shadow-none"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* NÚT THAO TÁC Ở GÓC TRÊN BÊN PHẢI (CHỌN KHỔ GIẤY + SỐ BẢN + IN + ĐÓNG) */}
-        <div className="absolute top-4 right-4 sm:top-5 sm:right-6 flex items-center gap-2.5 print:hidden z-20">
+        {/* THANH CÔNG CỤ CỐ ĐỊNH SÁT MÉP TRÊN CÙNG (KHÔNG BAO GIỜ CHE NỘI DUNG, ẨN KHI IN / XUẤT PDF) */}
+        <div className="shrink-0 z-20 px-6 sm:px-8 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-end gap-2.5 print:hidden">
           {/* Chọn kiểu in (Đồng bộ mặc định từ Cài đặt hệ thống) */}
           <div className="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200">
             <span>Kiểu in:</span>
@@ -743,12 +993,34 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
 
           <button
             type="button"
+            disabled={isExportingPdf}
+            onClick={() => void handleExportPdf(false)}
+            className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+            title="Xuất file PDF trực tiếp (mặc định 1 tờ A4 ngang 2 bản A5)"
+          >
+            {isExportingPdf ? (
+              <LoadingOutlined className="text-sm" />
+            ) : (
+              <FilePdfOutlined className="text-sm" />
+            )}
+            <span>
+              Xuất PDF ({slipPairs.length} trang)
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => window.print()}
             className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
             title="In phiếu ngay (Ctrl + P)"
           >
             <PrinterOutlined className="text-sm" />
-            <span>In {ordersToRender.length > 1 ? `(${ordersToRender.length} bản)` : 'phiếu'}</span>
+            <span>
+              {is2Up
+                ? `In (${slipPairs.length} trang · ${ordersToRender.length} bản)`
+                : ordersToRender.length > 1
+                  ? `In (${ordersToRender.length} trang)`
+                  : 'In phiếu'}
+            </span>
           </button>
           <button
             type="button"
@@ -760,6 +1032,13 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
           </button>
         </div>
 
+        <div
+          ref={printableAreaRef}
+          id="delivery-slip-printable-area"
+          className={`flex-1 overflow-y-auto p-6 sm:p-8 print:p-0 print:overflow-visible space-y-8 print:space-y-0 ${
+            isExportingPdf ? 'pdf-capturing' : ''
+          }`}
+        >
         {/* NỘI DUNG TỪNG PHIẾU GIAO HÀNG (HỖ TRỢ IN GỘP NHIỀU ĐƠN + A4 NGANG 2 PHIẾU A5) */}
         {is2Up
           ? slipPairs.map(([leftOrder, rightOrder], pairIdx) => (
@@ -785,6 +1064,7 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
                 <DeliverySlipSingleView order={ord} companyInfo={companyInfo} />
               </div>
             ))}
+        </div>
       </div>
     </div>,
     document.body

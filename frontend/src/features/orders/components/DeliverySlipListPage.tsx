@@ -18,6 +18,7 @@ import {
   FileDoneOutlined,
   ExclamationCircleOutlined,
   PrinterOutlined,
+  FilePdfOutlined,
   UserOutlined,
   EnvironmentOutlined,
   CarOutlined,
@@ -259,6 +260,7 @@ export const DeliverySlipListPage: React.FC = () => {
     DeliverySlipData[] | null
   >(null);
   const [autoPrintSlip, setAutoPrintSlip] = useState(false);
+  const [slipInitialLayout, setSlipInitialLayout] = useState<'A4' | 'A4_2UP' | 'A5' | undefined>(undefined);
 
   // Modal xem đơn bếp (Tổng lượng hàng cần sản xuất)
   const [isKitchenModalOpen, setIsKitchenModalOpen] = useState(false);
@@ -933,6 +935,7 @@ export const DeliverySlipListPage: React.FC = () => {
       showNotify("warning", "Chỉ hỗ trợ in Phiếu giao hàng (PGH)!");
       return;
     }
+    setSlipInitialLayout(undefined);
     if (pghOrders.length === 1) {
       handleOpenSlip(pghOrders[0], true);
     } else {
@@ -941,20 +944,39 @@ export const DeliverySlipListPage: React.FC = () => {
     }
   };
 
-  // Nút In all đơn (CHỈ IN PHIẾU GIAO HÀNG PGH, KHÔNG IN PXK)
-  const handlePrintAllOrders = () => {
+  // Nút Xuất PDF các đơn đã chọn -> mở trình xem trước mặc định A4 ngang 2 bản/tờ (chọn In hoặc Xuất PDF)
+  const handleExportPdfSelectedOrders = () => {
+    const pghOrders = selectedOrders.filter(
+      (o) => o.kind !== "pxk" && !o.code.startsWith("PXK"),
+    );
+    if (pghOrders.length === 0) {
+      showNotify("warning", "Chỉ hỗ trợ xuất PDF Phiếu giao hàng (PGH)!");
+      return;
+    }
+    setAutoPrintSlip(false);
+    setSlipInitialLayout("A4_2UP");
+    if (pghOrders.length === 1) {
+      setViewingSlipData(mapOrderRecordToSlipData(pghOrders[0]));
+    } else {
+      setViewingBatchSlipData(pghOrders.map(mapOrderRecordToSlipData));
+    }
+  };
+
+  // Nút Xuất PDF tất cả đơn đang hiển thị -> mở trình xem trước mặc định A4 ngang 2 bản/tờ (chọn In hoặc Xuất PDF)
+  const handleExportPdfAllOrders = () => {
     const pghOrders = filteredOrders.filter(
       (o) => o.kind !== "pxk" && !o.code.startsWith("PXK"),
     );
     if (pghOrders.length === 0) {
-      showNotify("warning", "Không tìm thấy Phiếu giao hàng (PGH) nào để in!");
+      showNotify("warning", "Không tìm thấy Phiếu giao hàng (PGH) nào để xuất PDF!");
       return;
     }
+    setAutoPrintSlip(false);
+    setSlipInitialLayout("A4_2UP");
     if (pghOrders.length === 1) {
-      handleOpenSlip(pghOrders[0], true);
+      setViewingSlipData(mapOrderRecordToSlipData(pghOrders[0]));
     } else {
       setViewingBatchSlipData(pghOrders.map(mapOrderRecordToSlipData));
-      setAutoPrintSlip(true);
     }
   };
 
@@ -1102,15 +1124,15 @@ export const DeliverySlipListPage: React.FC = () => {
             <span>Tổng ĐH</span>
           </button>
 
-          {/* NÚT IN ALL ĐƠN (MÀU XANH DƯƠNG NỔI BẬT) */}
+          {/* NÚT XUẤT PDF TẤT CẢ ĐƠN (MẶC ĐỊNH A4 NGANG 2 BẢN/TỜ) */}
           <button
             type="button"
-            onClick={handlePrintAllOrders}
-            className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-blue-500 uppercase tracking-wide whitespace-nowrap"
-            title="In tất cả các đơn hàng đang hiển thị"
+            onClick={handleExportPdfAllOrders}
+            className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-rose-500 uppercase tracking-wide whitespace-nowrap"
+            title="Xuất file PDF tất cả PGH đang hiển thị (mặc định 1 tờ A4 ngang 2 bản A5)"
           >
-            <PrinterOutlined />
-            <span>In all đơn</span>
+            <FilePdfOutlined />
+            <span>Xuất PDF</span>
           </button>
 
           {/* NÚT CLONE PGH CHƯA CÓ PXK SANG NGÀY KHÁC */}
@@ -2005,6 +2027,17 @@ export const DeliverySlipListPage: React.FC = () => {
               <span>In đã chọn</span>
             </button>
 
+            {/* 3B. XUẤT PDF CÁC ĐƠN ĐÃ CHỌN (A4 NGANG 2 BẢN/TỜ) */}
+            <button
+              type="button"
+              onClick={handleExportPdfSelectedOrders}
+              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title="Xuất file PDF các phiếu giao hàng đã chọn (1 tờ A4 ngang = 2 bản A5)"
+            >
+              <FilePdfOutlined className="text-xs" />
+              <span>Xuất PDF</span>
+            </button>
+
             {/* 4. XÓA (ẨN) NHANH CÁC ĐƠN ĐÃ CHỌN */}
             <button
               type="button"
@@ -2036,10 +2069,12 @@ export const DeliverySlipListPage: React.FC = () => {
           setViewingSlipData(null);
           setViewingBatchSlipData(null);
           setAutoPrintSlip(false);
+          setSlipInitialLayout(undefined);
         }}
         order={viewingSlipData}
         batchOrders={viewingBatchSlipData || undefined}
         autoPrint={autoPrintSlip}
+        initialLayout={slipInitialLayout}
       />
 
       {/* POPUP CLONE PGH CHƯA CÓ PXK SANG NGÀY KHÁC */}
