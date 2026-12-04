@@ -362,6 +362,7 @@ export const PxkSlipScanPage: React.FC = () => {
         orders: readyCards.map((c) => ({
           orderId: Number(c.matchedOrderId),
           note: c.handwrittenSummary || undefined,
+          slipImageBase64: c.previewUrl || undefined,
           items: c.items
             .filter((it) => it.productId)
             .map((it) => ({

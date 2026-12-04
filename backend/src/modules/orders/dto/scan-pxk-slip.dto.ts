@@ -62,6 +62,18 @@ export class ConfirmPxkBatchOrderDto {
   @IsString()
   note?: string;
 
+  @IsOptional()
+  @IsString()
+  slipImageBase64?: string;
+
+  @IsOptional()
+  @IsString()
+  slipImageMimeType?: string;
+
+  @IsOptional()
+  @IsString()
+  slipImageUrl?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

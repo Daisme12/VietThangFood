@@ -94,6 +94,7 @@ export interface SharedApprovedOrderRecord {
   shipFeeType?: 'fixed' | 'per_qty' | null;
   shippingFee?: number;
   note?: string;
+  slipImageUrl?: string | null;
   hasTagE?: boolean;
   totalAmount: number;
   items: SharedApprovedOrderItem[];
@@ -258,6 +259,7 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
       shipFeeType: o.shipFeeType === 'per_qty' ? 'per_qty' : o.shipFeeType === 'fixed' ? 'fixed' : null,
       shippingFee: Number(o.shippingFee ?? 0),
       note: o.note ?? '',
+      slipImageUrl: o.slipImageUrl ?? null,
       totalAmount: Number(o.totalAmount ?? 0),
       items: (o.items ?? []).map((it: any) => ({
         id: String(it.id),

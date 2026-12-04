@@ -19,6 +19,10 @@ import {
   ExclamationCircleOutlined,
   PrinterOutlined,
   FilePdfOutlined,
+  PictureOutlined,
+  DownloadOutlined,
+  LinkOutlined,
+  LoadingOutlined,
   UserOutlined,
   EnvironmentOutlined,
   CarOutlined,
@@ -91,6 +95,7 @@ export interface ApprovedOrderRecord {
   shipperId?: string;
   shipperName?: string;
   note?: string;
+  slipImageUrl?: string | null;
   hasTagE?: boolean;
   totalAmount: number;
   items: ApprovedOrderItem[];
@@ -261,6 +266,55 @@ export const DeliverySlipListPage: React.FC = () => {
   >(null);
   const [autoPrintSlip, setAutoPrintSlip] = useState(false);
   const [slipInitialLayout, setSlipInitialLayout] = useState<'A4' | 'A4_2UP' | 'A5' | undefined>(undefined);
+  const [viewingSlipImage, setViewingSlipImage] = useState<{
+    code: string;
+    locationName: string;
+    url: string;
+  } | null>(null);
+  const [slipImageLoading, setSlipImageLoading] = useState(false);
+  const [slipImageError, setSlipImageError] = useState(false);
+  const [slipImageDownloading, setSlipImageDownloading] = useState(false);
+
+  const handleOpenSlipImage = (ord: ApprovedOrderRecord) => {
+    if (!ord.slipImageUrl) return;
+    setSlipImageLoading(true);
+    setSlipImageError(false);
+    setViewingSlipImage({
+      code: ord.code,
+      locationName: ord.locationName || ord.customerName || '',
+      url: ord.slipImageUrl,
+    });
+  };
+
+  const handleDownloadSlipImage = async () => {
+    if (!viewingSlipImage || slipImageDownloading) return;
+    const safeCode = (viewingSlipImage.code || 'PXK').replace(/[^a-zA-Z0-9_-]/g, '');
+    const extMatch = viewingSlipImage.url.match(/\.([a-z0-9]{2,5})(?:[?#]|$)/i);
+    const ext = extMatch?.[1]?.toLowerCase() || 'webp';
+    const fileName = `AnhPhieu-${safeCode}.${ext}`;
+    try {
+      setSlipImageDownloading(true);
+      const res = await fetch(viewingSlipImage.url);
+      if (!res.ok) throw new Error('Fetch failed');
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      // Fallback dùng Cloudinary fl_attachment để ép tải trực tiếp
+      const downloadUrl = viewingSlipImage.url.includes('/image/upload/')
+        ? viewingSlipImage.url.replace('/image/upload/', '/image/upload/fl_attachment/')
+        : viewingSlipImage.url;
+      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setSlipImageDownloading(false);
+    }
+  };
 
   // Modal xem đơn bếp (Tổng lượng hàng cần sản xuất)
   const [isKitchenModalOpen, setIsKitchenModalOpen] = useState(false);
@@ -1503,6 +1557,16 @@ export const DeliverySlipListPage: React.FC = () => {
                         <FileDoneOutlined className="text-sm" />
                       </button>
                     )}
+                    {ord.slipImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSlipImage(ord)}
+                        className="h-8 w-8 flex items-center justify-center rounded-lg text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
+                        title="Xem & tải ảnh phiếu gốc"
+                      >
+                        <PictureOutlined className="text-sm" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleOpenSlip(ord, false)}
@@ -1624,6 +1688,18 @@ export const DeliverySlipListPage: React.FC = () => {
                                 <FileDoneOutlined className="text-sm" />
                               </button>
                             ) : null}
+
+                            {/* 4B. NÚT XEM & TẢI ẢNH PHIẾU GỐC (CHỈ HIỆN KHI PXK CÓ ẢNH LƯU TRÊN CLOUDINARY, BẤM VÀO MỚI LOAD) */}
+                            {ord.slipImageUrl && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSlipImage(ord)}
+                                className="w-7 h-7 flex items-center justify-center rounded-lg text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
+                                title="Xem & tải ảnh phiếu gốc đã lưu"
+                              >
+                                <PictureOutlined className="text-sm" />
+                              </button>
+                            )}
 
                             {/* 5. NÚT XEM ĐƠN (CHỈ XEM KHÔNG TỰ ĐỘNG IN) */}
                             <button
@@ -2076,6 +2152,103 @@ export const DeliverySlipListPage: React.FC = () => {
         autoPrint={autoPrintSlip}
         initialLayout={slipInitialLayout}
       />
+
+      {/* POPUP 4B: XEM & TẢI ẢNH PHIẾU GỐC TỪ CLOUDINARY (LAZY LOAD KHI BẤM NÚT) */}
+      {viewingSlipImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-[2px] p-4"
+          onClick={() => setViewingSlipImage(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0b1329] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <PictureOutlined className="text-indigo-300 text-base" />
+                  <h3 className="text-sm font-black uppercase tracking-wide truncate">
+                    ẢNH PHIẾU GỐC — #{viewingSlipImage.code}
+                  </h3>
+                </div>
+                {viewingSlipImage.locationName && (
+                  <p className="text-xs text-slate-300 mt-0.5 truncate">
+                    {viewingSlipImage.locationName}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <a
+                  href={viewingSlipImage.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                  title="Mở link ảnh gốc ở tab mới"
+                >
+                  <LinkOutlined />
+                  <span>Mở link</span>
+                </a>
+                <button
+                  type="button"
+                  disabled={slipImageDownloading}
+                  onClick={() => void handleDownloadSlipImage()}
+                  className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  {slipImageDownloading ? <LoadingOutlined /> : <DownloadOutlined />}
+                  <span>Tải ảnh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingSlipImage(null)}
+                  className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-sm font-bold cursor-pointer"
+                  title="Đóng"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto bg-slate-100 p-4 flex items-center justify-center min-h-[320px] relative">
+              {slipImageLoading && !slipImageError && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-600">
+                  <LoadingOutlined className="text-2xl text-indigo-600" />
+                  <span className="text-xs font-semibold">Đang tải ảnh phiếu từ Cloudinary...</span>
+                </div>
+              )}
+              {slipImageError ? (
+                <div className="text-center space-y-2 py-10">
+                  <div className="text-sm font-bold text-rose-600">
+                    Không tải được ảnh phiếu từ đường dẫn đã lưu.
+                  </div>
+                  <a
+                    href={viewingSlipImage.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 underline"
+                  >
+                    <LinkOutlined />
+                    <span>Thử mở trực tiếp đường dẫn ảnh</span>
+                  </a>
+                </div>
+              ) : (
+                <img
+                  src={viewingSlipImage.url}
+                  alt={`Ảnh phiếu ${viewingSlipImage.code}`}
+                  onLoad={() => setSlipImageLoading(false)}
+                  onError={() => {
+                    setSlipImageLoading(false);
+                    setSlipImageError(true);
+                  }}
+                  className={`max-w-full max-h-[75vh] object-contain rounded-lg shadow-md bg-white transition-opacity duration-200 ${
+                    slipImageLoading ? 'opacity-0' : 'opacity-100'
+                  }`}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* POPUP CLONE PGH CHƯA CÓ PXK SANG NGÀY KHÁC */}
       {isRolloverModalOpen && (

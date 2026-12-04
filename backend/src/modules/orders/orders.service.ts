@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { CloudinaryService } from './cloudinary.service';
 import {
   CancelOrderDto,
   CreateOrderDto,
@@ -29,6 +30,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly inventoryService?: InventoryService,
+    @Optional() private readonly cloudinaryService?: CloudinaryService,
   ) {}
 
   /**
@@ -103,6 +105,7 @@ export class OrdersService {
       cancelledAt: o.cancelledAt?.toISOString() ?? null,
       deliveryCode: o.deliveryCode,
       deliveredAt: o.deliveredAt?.toISOString() ?? null,
+      slipImageUrl: o.slipImageUrl ?? null,
       totalBeforeVat: o.totalBeforeVat.toFixed(2),
       totalVat: o.totalVat.toFixed(2),
       totalAmount: o.totalAmount.toFixed(2),
@@ -1729,6 +1732,9 @@ export class OrdersService {
     orders: Array<{
       orderId: number;
       note?: string;
+      slipImageBase64?: string;
+      slipImageMimeType?: string;
+      slipImageUrl?: string;
       items: Array<{
         productId: number;
         qtyDelivered: number;
@@ -1744,6 +1750,41 @@ export class OrdersService {
     for (const req of orders) {
       try {
         const parentId = BigInt(req.orderId);
+        // Upload ảnh phiếu lên Cloudinary trước khi mở transaction (nếu có ảnh và PGH chưa có PXK)
+        let resolvedSlipImageUrl: string | null =
+          typeof req.slipImageUrl === 'string' && req.slipImageUrl.trim()
+            ? req.slipImageUrl.trim()
+            : null;
+        if (!resolvedSlipImageUrl && req.slipImageBase64 && this.cloudinaryService) {
+          const preCheckParent = await this.prisma.order.findFirst({
+            where: { id: parentId, isHidden: false },
+            select: { id: true, code: true },
+          });
+          if (preCheckParent) {
+            const existingPre = await this.prisma.order.findFirst({
+              where: {
+                kind: 'pxk',
+                isHidden: false,
+                status: { not: OrderStatus.cancelled },
+                OR: [{ parentOrderId: preCheckParent.id }, { code: preCheckParent.code }],
+              },
+              select: { id: true },
+            });
+            if (!existingPre) {
+              const uploaded = await this.cloudinaryService.uploadPxkSlipImage(
+                req.slipImageBase64,
+                {
+                  mimeType: req.slipImageMimeType,
+                  orderCode: preCheckParent.code,
+                },
+              );
+              if (uploaded?.secureUrl) {
+                resolvedSlipImageUrl = uploaded.secureUrl;
+              }
+            }
+          }
+        }
+
         const result = await this.prisma.$transaction(async (tx) => {
           const parent = await tx.order.findFirst({
             where: { id: parentId, isHidden: false },
@@ -1857,6 +1898,7 @@ export class OrdersService {
               deliveryAt: parent.deliveryAt,
               status: OrderStatus.delivered,
               checkLevel: parent.checkLevel,
+              slipImageUrl: resolvedSlipImageUrl,
               note: req.note !== undefined ? req.note : parent.note || null,
               totalBeforeVat,
               totalVat,

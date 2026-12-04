@@ -70,7 +70,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   >();
   private readonly pendingPxkBatches = new Map<
     string,
-    { cards: ScannedPxkCard[]; createdAt: number }
+    {
+      cards: ScannedPxkCard[];
+      images?: Array<{ imageBase64: string; mimeType?: string; fileName?: string }>;
+      createdAt: number;
+    }
   >();
   private readonly pxkConfirmInProgress = new Set<string>();
   private readonly pendingDebtReceipts = new Map<
@@ -1935,7 +1939,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
 
       const draftId = `pxk${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-      this.pendingPxkBatches.set(draftId, { cards, createdAt: now });
+      this.pendingPxkBatches.set(draftId, { cards, images, createdAt: now });
 
       lines.push('', `👇 Bấm nút bên dưới để tạo ngay <b>${readyCards.length} PXK</b>:`);
 
@@ -1977,17 +1981,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
       const payload = draft.cards
         .filter((c) => c.matchedOrderId && !c.alreadyHasPxk)
-        .map((c) => ({
-          orderId: Number(c.matchedOrderId),
-          note: c.handwrittenSummary || undefined,
-          items: c.items
-            .filter((it) => it.productId != null)
-            .map((it) => ({
-              productId: it.productId!,
-              qtyDelivered: it.actualQty,
-              qtyReturned: it.returnedQty,
-            })),
-        }))
+        .map((c) => {
+          const srcImg = draft.images?.[c.imageIndex];
+          return {
+            orderId: Number(c.matchedOrderId),
+            note: c.handwrittenSummary || undefined,
+            slipImageBase64: srcImg?.imageBase64,
+            slipImageMimeType: srcImg?.mimeType,
+            items: c.items
+              .filter((it) => it.productId != null)
+              .map((it) => ({
+                productId: it.productId!,
+                qtyDelivered: it.actualQty,
+                qtyReturned: it.returnedQty,
+              })),
+          };
+        })
         .filter((o) => Number.isFinite(o.orderId) && o.items.length > 0);
 
       if (payload.length === 0) {
