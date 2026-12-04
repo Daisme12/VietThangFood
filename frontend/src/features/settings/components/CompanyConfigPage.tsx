@@ -5,6 +5,7 @@ import {
   EyeOutlined,
   ShopOutlined,
   ReloadOutlined,
+  PrinterOutlined,
 } from '@ant-design/icons';
 import {
   getCompanyDeliveryInfo,
@@ -12,6 +13,7 @@ import {
   syncCompanyDeliveryInfoFromBackend,
   CompanyDeliveryInfo,
   DEFAULT_COMPANY_DELIVERY_INFO,
+  DeliveryPrintLayout,
 } from '../../../lib/companySettings';
 import { showNotify } from '../../../lib/notify';
 import { DeliverySlipModal } from '../../orders/components/DeliverySlipModal';
@@ -162,6 +164,72 @@ export const CompanyConfigPage: React.FC = () => {
               placeholder="Ví dụ: 086.709.9978"
               className="w-full h-11 px-3.5 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-slate-900 focus:border-blue-500 focus:outline-none transition shadow-2xs"
             />
+          </div>
+
+          {/* CẤU HÌNH KIỂU IN PHIẾU GIAO HÀNG MẶC ĐỊNH */}
+          <div className="pt-3 border-t border-slate-100">
+            <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase mb-2">
+              <PrinterOutlined className="text-blue-600" />
+              <span>Kiểu in Phiếu giao hàng mặc định (In All / In tích chọn / In từng đơn)</span>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {(
+                [
+                  {
+                    value: 'A4' as DeliveryPrintLayout,
+                    title: 'A4 dọc — 1 phiếu / tờ',
+                    desc: 'Kiểu cũ: mỗi phiếu in to rõ đầy 1 trang A4 dọc.',
+                  },
+                  {
+                    value: 'A4_2UP' as DeliveryPrintLayout,
+                    title: 'A4 ngang — 2 phiếu A5 / tờ',
+                    desc: 'Xếp 2 bản in cạnh nhau trên 1 tờ A4 ngang (có đường kẻ cắt đôi thành 2 tờ A5).',
+                  },
+                  {
+                    value: 'A5' as DeliveryPrintLayout,
+                    title: 'A5 dọc — 1 phiếu / tờ',
+                    desc: 'Thu gọn vừa khuôn giấy A5 dọc (dành cho khay giấy A5).',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = formData.printLayout === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setFormData({ ...formData, printLayout: opt.value })}
+                    className={`text-left rounded-xl border p-3.5 transition cursor-pointer ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs font-extrabold ${
+                          active ? 'text-blue-700' : 'text-slate-800'
+                        }`}
+                      >
+                        {opt.title}
+                      </span>
+                      <span
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          active ? 'border-blue-600 bg-blue-600' : 'border-slate-300 bg-white'
+                        }`}
+                      >
+                        {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                      {opt.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1.5">
+              Cài đặt này đồng bộ toàn hệ thống; bạn vẫn có thể đổi nhanh kiểu in ngay trong cửa sổ xem trước khi bấm In, hoặc quay lại đây để về kiểu cũ bất cứ lúc nào.
+            </p>
           </div>
 
           <div className="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">

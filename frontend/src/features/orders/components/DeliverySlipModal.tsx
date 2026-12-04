@@ -9,7 +9,10 @@ import {
 } from '@ant-design/icons';
 import {
   getCompanyDeliveryInfo,
+  getDeliveryPrintLayout,
+  syncCompanyDeliveryInfoFromBackend,
   CompanyDeliveryInfo,
+  DeliveryPrintLayout,
 } from '../../../lib/companySettings';
 import { getCopiesForLocation } from '../../../lib/locationSettings';
 import { convertNumberToVietnameseWords, getTodayDateStr } from '../../../lib/formatters';
@@ -415,7 +418,7 @@ export const DeliverySlipSingleView: React.FC<{
               BÊN MUA HÀNG
             </div>
             <div className="text-[11px] text-slate-400 italic">(Ký, ghi rõ họ tên)</div>
-            <div className="h-16" />
+            <div className="slip-sig-gap h-16" />
           </div>
 
           <div className="text-center space-y-1">
@@ -423,7 +426,7 @@ export const DeliverySlipSingleView: React.FC<{
               NHÂN VIÊN GIAO HÀNG
             </div>
             <div className="text-[11px] text-slate-400 italic">(Ký, ghi rõ họ tên)</div>
-            <div className="h-12" />
+            <div className="slip-sig-gap-sm h-12" />
             <div className="font-bold text-slate-900 text-xs min-h-[16px]">
               {activeOrder.shipperName && activeOrder.shipperName !== 'Chưa chọn ship'
                 ? activeOrder.shipperName
@@ -460,7 +463,10 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
     setCustomCopies(null);
   }, [isOpen, order, batchOrders]);
 
-  const [paperSize, setPaperSize] = useState<'A4' | 'A5'>('A4');
+  const [paperSize, setPaperSize] = useState<DeliveryPrintLayout>(getDeliveryPrintLayout);
+
+  const is2Up = paperSize === 'A4_2UP';
+  const isCompact = paperSize === 'A5' || is2Up;
 
   const ordersToRender = useMemo(() => {
     const baseList = batchOrders && batchOrders.length > 0 ? batchOrders : [order || DEFAULT_PREVIEW_SLIP];
@@ -483,6 +489,15 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
     return expanded;
   }, [batchOrders, order, customCopies]);
 
+  // Ghép thành từng cặp 2 phiếu trên 1 tờ A4 ngang khi chọn kiểu A4_2UP
+  const slipPairs = useMemo(() => {
+    const pairs: [DeliverySlipData, DeliverySlipData | null][] = [];
+    for (let i = 0; i < ordersToRender.length; i += 2) {
+      pairs.push([ordersToRender[i], ordersToRender[i + 1] || null]);
+    }
+    return pairs;
+  }, [ordersToRender]);
+
   // Tự động mở hộp thoại in ngay khi mở phiếu với autoPrint = true
   useEffect(() => {
     if (isOpen && autoPrint && ordersToRender.length > 0) {
@@ -493,10 +508,16 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
     }
   }, [isOpen, autoPrint, ordersToRender]);
 
-  // Lắng nghe sự kiện cập nhật cấu hình công ty từ Setting
+  // Đồng bộ cấu hình công ty & kiểu in mặc định từ MySQL ngay khi mount
+  useEffect(() => {
+    void syncCompanyDeliveryInfoFromBackend();
+  }, []);
+
+  // Lắng nghe sự kiện cập nhật cấu hình công ty & kiểu in từ Setting
   useEffect(() => {
     const handleUpdate = () => {
       setCompanyInfo(getCompanyDeliveryInfo());
+      setPaperSize(getDeliveryPrintLayout());
     };
     window.addEventListener('company_info_updated', handleUpdate);
     return () => window.removeEventListener('company_info_updated', handleUpdate);
@@ -505,6 +526,7 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setCompanyInfo(getCompanyDeliveryInfo());
+      setPaperSize(getDeliveryPrintLayout());
     }
   }, [isOpen]);
 
@@ -535,8 +557,8 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
       <style>{`
         @media print {
           @page {
-            size: ${paperSize} portrait;
-            margin: ${paperSize === 'A5' ? '6mm 6mm' : '10mm 12mm'};
+            size: ${is2Up ? 'A4 landscape' : `${paperSize} portrait`};
+            margin: ${is2Up ? '5mm 5mm' : paperSize === 'A5' ? '6mm 6mm' : '10mm 12mm'};
           }
           /* Ẩn hoàn toàn cây DOM bên ngoài modal in */
           body > *:not(.delivery-slip-modal-root) {
@@ -576,19 +598,25 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             border: none !important;
             max-height: none !important;
             overflow: visible !important;
-            font-size: ${paperSize === 'A5' ? '10px' : '13px'} !important;
+            font-size: ${is2Up ? '9.5px' : paperSize === 'A5' ? '10px' : '13px'} !important;
           }
           #delivery-slip-printable-area .slip-logo,
           #delivery-slip-printable-area .slip-qr {
-            width: ${paperSize === 'A5' ? '20mm' : '32mm'} !important;
-            height: ${paperSize === 'A5' ? '20mm' : '32mm'} !important;
+            width: ${is2Up ? '18mm' : paperSize === 'A5' ? '20mm' : '32mm'} !important;
+            height: ${is2Up ? '18mm' : paperSize === 'A5' ? '20mm' : '32mm'} !important;
           }
           #delivery-slip-printable-area .slip-company-info {
-            font-size: ${paperSize === 'A5' ? '9.5px' : '13px'} !important;
-            line-height: ${paperSize === 'A5' ? '1.35' : '1.5'} !important;
+            font-size: ${is2Up ? '9px' : paperSize === 'A5' ? '9.5px' : '13px'} !important;
+            line-height: ${is2Up ? '1.28' : paperSize === 'A5' ? '1.35' : '1.5'} !important;
           }
           #delivery-slip-printable-area h2 {
-            font-size: ${paperSize === 'A5' ? '15px' : '21px'} !important;
+            font-size: ${is2Up ? '14px' : paperSize === 'A5' ? '15px' : '21px'} !important;
+          }
+          #delivery-slip-printable-area .slip-sig-gap {
+            height: ${is2Up ? '28px' : paperSize === 'A5' ? '36px' : '64px'} !important;
+          }
+          #delivery-slip-printable-area .slip-sig-gap-sm {
+            height: ${is2Up ? '20px' : paperSize === 'A5' ? '28px' : '48px'} !important;
           }
           /* MỖI PHIẾU GIAO HÀNG ĐƯỢC IN TRÊN 1 TRANG RIÊNG BIỆT (A5 THU GỌN / A4 TO RÕ) */
           .single-slip-page {
@@ -605,30 +633,58 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             page-break-after: always !important;
             break-after: page !important;
           }
-          /* BẢNG IN: ĐƯỜNG KẺ MÀU ĐEN SẮC NÉT, TỰ CO GIÃN THEO KHỔ A5 / A4 */
+          /* KIỂU A4 NGANG 2-UP: 2 PHIẾU A5 CẠNH NHAU TRÊN 1 TỜ A4 NGANG + ĐƯỜNG KẺ CẮT ĐÔI */
+          .a4-2up-sheet {
+            display: grid !important;
+            grid-template-columns: 1fr 1fr !important;
+            column-gap: 0 !important;
+            width: 100% !important;
+            box-sizing: border-box !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: none !important;
+          }
+          .a4-2up-sheet:not(:last-child) {
+            page-break-after: always !important;
+            break-after: page !important;
+          }
+          .a4-2up-cell-left {
+            padding-right: 4.5mm !important;
+            border-right: 1px dashed #94a3b8 !important;
+            box-sizing: border-box !important;
+            min-width: 0 !important;
+          }
+          .a4-2up-cell-right {
+            padding-left: 4.5mm !important;
+            box-sizing: border-box !important;
+            min-width: 0 !important;
+          }
+          /* BẢNG IN: ĐƯỜNG KẺ MÀU ĐEN SẮC NÉT, TỰ CO GIÃN THEO KHỔ A4 / A4_2UP / A5 */
           #delivery-slip-printable-area table {
             border-collapse: collapse !important;
             border: 1px solid #000 !important;
             width: 100% !important;
-            font-size: ${paperSize === 'A5' ? '10px' : '12.5px'} !important;
+            font-size: ${is2Up ? '9.5px' : paperSize === 'A5' ? '10px' : '12.5px'} !important;
           }
           #delivery-slip-printable-area th,
           #delivery-slip-printable-area td {
             border: 1px solid #000 !important;
-            padding: ${paperSize === 'A5' ? '5px 4px' : '8px 8px'} !important;
-            line-height: ${paperSize === 'A5' ? '1.3' : '1.45'} !important;
+            padding: ${is2Up ? '4px 3px' : paperSize === 'A5' ? '5px 4px' : '8px 8px'} !important;
+            line-height: ${is2Up ? '1.25' : paperSize === 'A5' ? '1.3' : '1.45'} !important;
           }
           #delivery-slip-printable-area .slip-sku {
-            font-size: ${paperSize === 'A5' ? '9.5px' : '12px'} !important;
+            font-size: ${is2Up ? '8.5px' : paperSize === 'A5' ? '9.5px' : '12px'} !important;
           }
           #delivery-slip-printable-area thead th {
             background-color: #f1f5f9 !important;
             color: #000 !important;
             font-weight: 700 !important;
-            font-size: ${paperSize === 'A5' ? '9px' : '11.5px'} !important;
-            padding: ${paperSize === 'A5' ? '5px 2px' : '7px 6px'} !important;
+            font-size: ${is2Up ? '8.5px' : paperSize === 'A5' ? '9px' : '11.5px'} !important;
+            padding: ${is2Up ? '4px 2px' : paperSize === 'A5' ? '5px 2px' : '7px 6px'} !important;
             letter-spacing: 0 !important;
-            line-height: 1.25 !important;
+            line-height: 1.2 !important;
             vertical-align: middle !important;
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
@@ -641,8 +697,8 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
             border-radius: 0 !important;
             padding-left: 0 !important;
             padding-right: 0 !important;
-            padding-top: ${paperSize === 'A5' ? '2px' : '5px'} !important;
-            padding-bottom: ${paperSize === 'A5' ? '2px' : '5px'} !important;
+            padding-top: ${isCompact ? '2px' : '5px'} !important;
+            padding-bottom: ${isCompact ? '2px' : '5px'} !important;
           }
         }
       `}</style>
@@ -653,16 +709,20 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
       >
         {/* NÚT THAO TÁC Ở GÓC TRÊN BÊN PHẢI (CHỌN KHỔ GIẤY + SỐ BẢN + IN + ĐÓNG) */}
         <div className="absolute top-4 right-4 sm:top-5 sm:right-6 flex items-center gap-2.5 print:hidden z-20">
-          {/* Chọn khổ giấy (Mặc định A4 đầy trang, có thể thu xuống A5) */}
+          {/* Chọn kiểu in (Đồng bộ mặc định từ Cài đặt hệ thống) */}
           <div className="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200">
-            <span>Khổ giấy:</span>
+            <span>Kiểu in:</span>
             <select
               value={paperSize}
-              onChange={(e) => setPaperSize(e.target.value === 'A5' ? 'A5' : 'A4')}
+              onChange={(e) => {
+                const v = e.target.value;
+                setPaperSize(v === 'A4_2UP' ? 'A4_2UP' : v === 'A5' ? 'A5' : 'A4');
+              }}
               className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-bold text-slate-800 cursor-pointer focus:outline-none"
             >
-              <option value="A4">A4 (Mặc định)</option>
-              <option value="A5">A5 (Thu nhỏ)</option>
+              <option value="A4">A4 dọc (1 phiếu/tờ)</option>
+              <option value="A4_2UP">A4 ngang — 2 phiếu A5 (cắt đôi)</option>
+              <option value="A5">A5 dọc (1 phiếu/tờ)</option>
             </select>
           </div>
 
@@ -700,15 +760,31 @@ export const DeliverySlipModal: React.FC<DeliverySlipModalProps> = ({
           </button>
         </div>
 
-        {/* NỘI DUNG TỪNG PHIẾU GIAO HÀNG (HỖ TRỢ IN GỘP NHIỀU ĐƠN CÙNG LÚC) */}
-        {ordersToRender.map((ord, idx) => (
-          <div
-            key={`${ord.orderCode || 'slip'}-${idx}`}
-            className="single-slip-page pb-8 mb-8 border-b-2 border-dashed border-slate-300 print:border-none print:pb-0 print:mb-0 print:m-0"
-          >
-            <DeliverySlipSingleView order={ord} companyInfo={companyInfo} />
-          </div>
-        ))}
+        {/* NỘI DUNG TỪNG PHIẾU GIAO HÀNG (HỖ TRỢ IN GỘP NHIỀU ĐƠN + A4 NGANG 2 PHIẾU A5) */}
+        {is2Up
+          ? slipPairs.map(([leftOrder, rightOrder], pairIdx) => (
+              <div
+                key={`pair-${leftOrder.orderCode || 'slip'}-${pairIdx}`}
+                className="a4-2up-sheet grid grid-cols-1 lg:grid-cols-2 gap-6 pb-8 mb-8 border-b-2 border-dashed border-slate-300 print:border-none print:pb-0 print:mb-0 print:m-0"
+              >
+                <div className="a4-2up-cell-left lg:pr-6 lg:border-r lg:border-dashed lg:border-slate-300 min-w-0">
+                  <DeliverySlipSingleView order={leftOrder} companyInfo={companyInfo} />
+                </div>
+                <div className="a4-2up-cell-right min-w-0">
+                  {rightOrder ? (
+                    <DeliverySlipSingleView order={rightOrder} companyInfo={companyInfo} />
+                  ) : null}
+                </div>
+              </div>
+            ))
+          : ordersToRender.map((ord, idx) => (
+              <div
+                key={`${ord.orderCode || 'slip'}-${idx}`}
+                className="single-slip-page pb-8 mb-8 border-b-2 border-dashed border-slate-300 print:border-none print:pb-0 print:mb-0 print:m-0"
+              >
+                <DeliverySlipSingleView order={ord} companyInfo={companyInfo} />
+              </div>
+            ))}
       </div>
     </div>,
     document.body
