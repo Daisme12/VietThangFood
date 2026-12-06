@@ -19,7 +19,7 @@ import {
   CompanyDeliveryInfo,
   DeliveryPrintLayout,
 } from '../../../lib/companySettings';
-import { getTodayDateStr } from '../../../lib/formatters';
+import { convertNumberToVietnameseWords, getTodayDateStr } from '../../../lib/formatters';
 import {
   MASTER_KEYS,
   MasterLocation,
@@ -126,11 +126,52 @@ export const DeliverySlipSingleView: React.FC<{
     });
   }, [activeOrder]);
 
+  const shouldShowPrice = useMemo(() => {
+    return matchedLocation?.showPriceOnSlip === true;
+  }, [matchedLocation]);
+
+  const shouldHideVat = useMemo(() => {
+    if (activeOrder.hideVat !== undefined) return activeOrder.hideVat;
+    return matchedLocation ? matchedLocation.applyVat === false : false;
+  }, [activeOrder.hideVat, matchedLocation]);
+
   const effectiveAddress = matchedLocation?.address || activeOrder.address;
   const effectiveContactPerson =
     matchedLocation?.contactName || activeOrder.contactPerson;
   const effectiveSalesPerson =
     matchedLocation?.salesPerson || activeOrder.salesPerson;
+
+  const subtotalPrice = useMemo(() => {
+    if (!shouldShowPrice) return 0;
+    return activeOrder.items.reduce((sum, item) => {
+      const priceNum = Number(item.price) || 0;
+      const qtyNum = Number(item.quantity) || 0;
+      const returnedNum = Number(item.returnedQty) || 0;
+      const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
+      return sum + priceNum * effectiveQty;
+    }, 0);
+  }, [activeOrder, shouldShowPrice]);
+
+  const totalVat = useMemo(() => {
+    if (!shouldShowPrice || shouldHideVat) return 0;
+    return activeOrder.items.reduce((sum, item) => {
+      const priceNum = Number(item.price) || 0;
+      const qtyNum = Number(item.quantity) || 0;
+      const returnedNum = Number(item.returnedQty) || 0;
+      const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
+      return (
+        sum +
+        Math.round(priceNum * effectiveQty * ((Number(item.vatRate) || 0) / 100))
+      );
+    }, 0);
+  }, [activeOrder, shouldShowPrice, shouldHideVat]);
+
+  const grandTotal = useMemo(() => subtotalPrice + totalVat, [subtotalPrice, totalVat]);
+
+  const amountInWords = useMemo(
+    () => (shouldShowPrice ? convertNumberToVietnameseWords(grandTotal) : ''),
+    [grandTotal, shouldShowPrice],
+  );
 
   // Gom ghi chú nếu có ở từng item hoặc ở order level
   const slipNote = useMemo(() => {
@@ -230,53 +271,158 @@ export const DeliverySlipSingleView: React.FC<{
         </div>
       </div>
 
-      {/* PHẦN 4: BẢNG SẢN PHẨM 6 CỘT RỘNG THOÁNG (CÓ CỘT GHI CHÚ, KHÔNG HIỂN THỊ GIÁ / VAT / THÀNH TIỀN) */}
+      {/* PHẦN 4: BẢNG SẢN PHẨM (MẶC ĐỊNH 6 CỘT KHÔNG GIÁ CÓ GHI CHÚ | TÍCH CHỌN ĐIỂM IN GIÁ -> KIỂU CŨ CÓ GIÁ & VAT, BỎ GHI CHÚ) */}
       <div className="rounded-xl border border-slate-200 overflow-hidden print-no-box">
-        <table className="w-full text-left text-xs border-collapse table-fixed">
-          <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider print:tracking-normal border-b border-slate-200">
-            <tr>
-              <th className="w-[7%] px-2 py-3.5 text-center">STT</th>
-              <th className="w-[42%] px-3 py-3.5 text-center">TÊN SẢN PHẨM</th>
-              <th className="w-[9%] px-2 py-3.5 text-center">ĐVT</th>
-              <th className="w-[11%] px-2 py-3.5 text-center">SL GIAO</th>
-              <th className="w-[11%] px-2 py-3.5 text-center">
-                {activeOrder.orderCode.startsWith('PXK') ? 'SL TRẢ' : 'SL THỰC'}
-              </th>
-              <th className="w-[20%] px-2 py-3.5 text-center">GHI CHÚ</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
-            {activeOrder.items.length > 0 ? (
-              activeOrder.items.map((item, idx) => (
-                <tr key={item.id || idx} className="hover:bg-slate-50/60 transition">
-                  <td className="px-2 py-2.5 text-center text-slate-600">
-                    {idx + 1}
-                  </td>
-                  <td className="px-3 py-2.5 font-bold text-slate-900 break-words">
-                    {item.name}
-                  </td>
-                  <td className="px-2 py-2.5 text-center text-slate-600">
-                    {item.unit}
-                  </td>
-                  <td className="px-2 py-2.5 text-center font-bold text-slate-900">
-                    {item.quantity}
-                  </td>
-                  <td className="px-2 py-2.5 text-center text-slate-700 font-bold">
-                    {item.returnedQty || ''}
-                  </td>
-                  <td className="px-2 py-2.5 text-left text-slate-700 break-words">
+        {shouldShowPrice ? (
+          <table className="w-full text-left text-xs border-collapse table-fixed">
+            <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider print:tracking-normal border-b border-slate-200">
+              <tr>
+                <th className="w-[6%] px-1 py-3.5 text-center">STT</th>
+                <th className={`${shouldHideVat ? 'w-[44%]' : 'w-[38%]'} px-2.5 py-3.5 text-center`}>TÊN SẢN PHẨM</th>
+                <th className="w-[8%] px-1 py-3.5 text-center">ĐVT</th>
+                <th className="w-[9%] px-1 py-3.5 text-center">SL GIAO</th>
+                <th className="w-[9%] px-1 py-3.5 text-center">
+                  {activeOrder.orderCode.startsWith('PXK') ? 'SL TRẢ' : 'SL THỰC'}
+                </th>
+                <th className="w-[11%] px-2 py-3.5 text-center">GIÁ</th>
+                {!shouldHideVat && (
+                  <th className="w-[6%] px-1 py-3.5 text-center">VAT</th>
+                )}
+                <th className="w-[13%] px-2 py-3.5 text-center">THÀNH TIỀN</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
+              {activeOrder.items.length > 0 ? (
+                activeOrder.items.map((item, idx) => {
+                  const priceNum = Number(item.price) || 0;
+                  const qtyNum = Number(item.quantity) || 0;
+                  const returnedNum = Number(item.returnedQty) || 0;
+                  const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
+                  const lineTotal = priceNum * effectiveQty;
+                  return (
+                    <tr key={item.id || idx} className="hover:bg-slate-50/60 transition">
+                      <td className="px-1 py-2.5 text-center text-slate-600">
+                        {idx + 1}
+                      </td>
+                      <td className="px-2.5 py-2.5 font-bold text-slate-900 break-words">
+                        {item.name}
+                      </td>
+                      <td className="px-1 py-2.5 text-center text-slate-600">
+                        {item.unit}
+                      </td>
+                      <td className="px-1 py-2.5 text-center font-bold text-slate-900">
+                        {item.quantity}
+                      </td>
+                      <td className="px-1 py-2.5 text-center text-slate-700 font-bold">
+                        {item.returnedQty || ''}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
+                        {priceNum.toLocaleString('vi-VN')}
+                      </td>
+                      {!shouldHideVat && (
+                        <td className="px-1 py-2.5 text-center font-semibold text-slate-800">
+                          {item.vatRate}%
+                        </td>
+                      )}
+                      <td className="px-2 py-2.5 text-right font-bold text-slate-900 whitespace-nowrap">
+                        {lineTotal.toLocaleString('vi-VN')}
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={shouldHideVat ? 7 : 8} className="px-4 py-8 text-center text-slate-400">
+                    Chưa có mặt hàng nào trong phiếu
                   </td>
                 </tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                  Chưa có mặt hàng nào trong phiếu
+              )}
+
+              {!shouldHideVat && (
+                <>
+                  <tr className="border-t border-slate-200 bg-slate-50/40">
+                    <td colSpan={5} className="px-3 py-2 text-left font-bold text-slate-800">
+                      Tổng giá trị trước thuế:
+                    </td>
+                    <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
+                      {subtotalPrice.toLocaleString('vi-VN')} đ
+                    </td>
+                  </tr>
+                  <tr className="bg-slate-50/40">
+                    <td colSpan={5} className="px-3 py-2 text-left font-bold text-slate-800">
+                      Tổng VAT:
+                    </td>
+                    <td colSpan={3} className="px-3 py-2 text-right font-bold text-slate-900">
+                      {totalVat.toLocaleString('vi-VN')} đ
+                    </td>
+                  </tr>
+                </>
+              )}
+
+              <tr className="bg-slate-100/60 border-t border-slate-200">
+                <td colSpan={shouldHideVat ? 4 : 5} className="px-3 py-2 text-left font-black text-slate-900">
+                  Tổng giá trị đơn hàng:
+                </td>
+                <td colSpan={3} className="px-3 py-2 text-right font-black text-slate-900">
+                  {grandTotal.toLocaleString('vi-VN')} đ
                 </td>
               </tr>
-            )}
-          </tbody>
-        </table>
+
+              <tr className="bg-slate-50/20">
+                <td colSpan={shouldHideVat ? 7 : 8} className="px-4 py-2.5 text-right text-slate-700">
+                  <span className="font-semibold text-slate-800">Số tiền bằng chữ: </span>
+                  <span className="font-bold text-slate-900 italic">{amountInWords}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        ) : (
+          <table className="w-full text-left text-xs border-collapse table-fixed">
+            <thead className="bg-[#f8fafc] text-slate-700 font-bold uppercase tracking-wider print:tracking-normal border-b border-slate-200">
+              <tr>
+                <th className="w-[7%] px-2 py-3.5 text-center">STT</th>
+                <th className="w-[42%] px-3 py-3.5 text-center">TÊN SẢN PHẨM</th>
+                <th className="w-[9%] px-2 py-3.5 text-center">ĐVT</th>
+                <th className="w-[11%] px-2 py-3.5 text-center">SL GIAO</th>
+                <th className="w-[11%] px-2 py-3.5 text-center">
+                  {activeOrder.orderCode.startsWith('PXK') ? 'SL TRẢ' : 'SL THỰC'}
+                </th>
+                <th className="w-[20%] px-2 py-3.5 text-center">GHI CHÚ</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
+              {activeOrder.items.length > 0 ? (
+                activeOrder.items.map((item, idx) => (
+                  <tr key={item.id || idx} className="hover:bg-slate-50/60 transition">
+                    <td className="px-2 py-2.5 text-center text-slate-600">
+                      {idx + 1}
+                    </td>
+                    <td className="px-3 py-2.5 font-bold text-slate-900 break-words">
+                      {item.name}
+                    </td>
+                    <td className="px-2 py-2.5 text-center text-slate-600">
+                      {item.unit}
+                    </td>
+                    <td className="px-2 py-2.5 text-center font-bold text-slate-900">
+                      {item.quantity}
+                    </td>
+                    <td className="px-2 py-2.5 text-center text-slate-700 font-bold">
+                      {item.returnedQty || ''}
+                    </td>
+                    <td className="px-2 py-2.5 text-left text-slate-700 break-words">
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                    Chưa có mặt hàng nào trong phiếu
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* PHẦN 5: CHÂN PHIẾU - GHI CHÚ & NGÀY THÁNG SÁT LÊN TRÊN & CHỮ KÝ */}

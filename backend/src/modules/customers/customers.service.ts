@@ -173,6 +173,7 @@ export class CustomersService {
         shipperId: dto.shipperId ?? null,
         printCopies: dto.printCopies ?? 2,
         applyVat: dto.applyVat ?? true,
+        showPriceOnSlip: dto.showPriceOnSlip ?? false,
         fixedShipFee: dto.fixedShipFee ?? 0,
         isHidden: false,
       },
@@ -219,6 +220,9 @@ export class CustomersService {
           ? { printCopies: dto.printCopies }
           : {}),
         ...(dto.applyVat !== undefined ? { applyVat: dto.applyVat } : {}),
+        ...(dto.showPriceOnSlip !== undefined
+          ? { showPriceOnSlip: dto.showPriceOnSlip }
+          : {}),
         ...(dto.fixedShipFee !== undefined
           ? { fixedShipFee: Math.max(0, Number(dto.fixedShipFee) || 0) }
           : {}),
@@ -226,8 +230,8 @@ export class CustomersService {
       },
     });
 
-    // Tự động đồng bộ lại VAT cho tất cả đơn chưa thu của điểm giao hàng này
-    if (dto.applyVat !== undefined) {
+    // Tự động đồng bộ lại VAT cho tất cả đơn chưa thu của điểm giao hàng này (chỉ khi applyVat thực sự thay đổi)
+    if (dto.applyVat !== undefined && dto.applyVat !== location.applyVat) {
       await syncUnpaidOrdersVat(this.prisma, { locationId });
     }
 

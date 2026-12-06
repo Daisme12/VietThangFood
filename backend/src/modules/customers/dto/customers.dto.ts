@@ -72,6 +72,10 @@ export class CreateCustomerLocationDto {
   applyVat?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  showPriceOnSlip?: boolean;
+
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
@@ -126,6 +130,10 @@ export class UpdateCustomerLocationDto {
   @IsOptional()
   @IsBoolean()
   applyVat?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  showPriceOnSlip?: boolean;
 
   @IsOptional()
   @Type(() => Number)

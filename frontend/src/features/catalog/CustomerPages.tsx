@@ -275,6 +275,7 @@ export const LocationListPage: React.FC = () => {
         salesPerson: v.salesPerson.trim(),
         address: v.address.trim(),
         applyVat: old?.applyVat ?? true,
+        showPriceOnSlip: old?.showPriceOnSlip === true,
         active: old?.active ?? true,
       })}
       onSave={locs.upsert}

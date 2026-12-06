@@ -14,6 +14,7 @@ import { httpRequest } from '../../../lib/httpClient';
 import {
   formatSpaceNumber as fmtSpace,
   getSystemToday,
+  parseRawNumber,
 } from '../../../lib/formatters';
 import {
   FilterSelectOption,
@@ -48,12 +49,6 @@ export interface ExpenseVoucherModalProps {
   onAddCustomCategory?: (newCategory: string) => void;
   onRenameCustomCategory?: (oldCategory: string, newCategory: string) => void | Promise<void>;
   onDeleteCustomCategory?: (categoryToDelete: string) => void;
-}
-
-function parseRawNumber(input: string): number {
-  const digits = (input || '').replace(/[^\d]/g, '');
-  if (!digits) return 0;
-  return Number(digits) || 0;
 }
 
 function getTodayIso(): string {

@@ -102,6 +102,7 @@ export interface MasterLocation {
   copies: number;
   print: number;
   applyVat?: boolean;
+  showPriceOnSlip?: boolean;
   fixedShipFee?: number;
   active: boolean;
 }
@@ -331,6 +332,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
             copies: Number(loc.printCopies ?? 2),
             print: Number(loc.printCopies ?? 2),
             applyVat: loc.applyVat !== false,
+            showPriceOnSlip: loc.showPriceOnSlip === true,
             fixedShipFee: Number(loc.fixedShipFee ?? 0),
             active: !loc.isHidden,
           });
@@ -571,6 +573,7 @@ async function pushUpsertToBackend(
         shipperId: item.shipperId ? Number(item.shipperId) : null,
         printCopies: Number(item.print ?? item.copies ?? 2),
         applyVat: item.applyVat !== false,
+        showPriceOnSlip: item.showPriceOnSlip === true,
         fixedShipFee: Math.max(0, Number(item.fixedShipFee ?? 0) || 0),
         ...hiddenPatch,
       };

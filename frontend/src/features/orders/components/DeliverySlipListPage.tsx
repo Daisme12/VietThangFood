@@ -54,6 +54,8 @@ import {
   calcOrderTotals,
   KITCHEN_PRODUCTION_EVENT,
   ProductionSourceOrder,
+  SharedApprovedOrderItem,
+  SharedApprovedOrderRecord,
 } from "../../../lib/kitchenProductionStore";
 import {
   DateRangePicker,
@@ -68,38 +70,8 @@ import {
   useMasterList,
 } from "../../../lib/masterDataStore";
 
-export interface ApprovedOrderItem {
-  id: string;
-  sku: string;
-  name: string;
-  category: string;
-  unit: string;
-  quantity: number;
-  returnedQty?: number;
-  price: number;
-  vatRate: number;
-  note?: string;
-}
-
-export interface ApprovedOrderRecord {
-  id: string;
-  code: string;
-  parentCode?: string;
-  kind?: "pgh" | "pxk"; // pgh: Phiếu giao hàng, pxk: Phiếu xuất kho
-  dateStr: string;
-  customerName: string;
-  locationName: string;
-  locationAddress: string;
-  contactPerson?: string;
-  salesPerson?: string;
-  shipperId?: string;
-  shipperName?: string;
-  note?: string;
-  slipImageUrl?: string | null;
-  hasTagE?: boolean;
-  totalAmount: number;
-  items: ApprovedOrderItem[];
-}
+export type ApprovedOrderItem = SharedApprovedOrderItem;
+export type ApprovedOrderRecord = SharedApprovedOrderRecord;
 
 export const DeliverySlipListPage: React.FC = () => {
   const navigate = useNavigate();

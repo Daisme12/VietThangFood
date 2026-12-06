@@ -5,6 +5,12 @@ import {
   fetchJsonWithTimeout,
   resolveGeminiModel,
 } from '../orders/utils/ai-vision.util';
+import {
+  buildAgentToolDeclarations,
+  buildOpenAiAgentTools,
+} from './telegram-agent.tools';
+import { TelegramReportsService } from './telegram-reports.service';
+import { formatVnd, getVnTodayIso } from './utils/telegram-format.util';
 
 export interface ExpenseVoucherDraftItem {
   title?: string;
@@ -53,7 +59,10 @@ export class TelegramAgentService {
   private readonly logger = new Logger(TelegramAgentService.name);
   private readonly chatHistories = new Map<string, ChatHistoryEntry[]>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly reportsService: TelegramReportsService,
+  ) {}
 
   private get geminiApiKey(): string {
     return (process.env.GEMINI_API_KEY ?? '').trim();
@@ -71,12 +80,46 @@ export class TelegramAgentService {
     return (process.env.GROQ_MODEL ?? '').trim() || 'llama-3.3-70b-versatile';
   }
 
-  private getVnTodayIso(): string {
-    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
-    const yyyy = vnNow.getUTCFullYear();
-    const mm = String(vnNow.getUTCMonth() + 1).padStart(2, '0');
-    const dd = String(vnNow.getUTCDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
+  private callGroqChat(payload: Record<string, any>, timeoutMs = 25_000) {
+    return fetchJsonWithTimeout(
+      'https://api.groq.com/openai/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.groqApiKey}`,
+        },
+        body: JSON.stringify({ model: this.groqModel, ...payload }),
+      },
+      timeoutMs,
+    );
+  }
+
+  private callGeminiGenerate(
+    payload: Record<string, any>,
+    generationConfig: Record<string, any>,
+    timeoutMs = 30_000,
+  ) {
+    const modelName = this.geminiModel;
+    const isGemini3 = /^gemini-3/i.test(modelName);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelName,
+    )}:generateContent?key=${encodeURIComponent(this.geminiApiKey)}`;
+    return fetchJsonWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          generationConfig: {
+            ...generationConfig,
+            ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
+          },
+        }),
+      },
+      timeoutMs,
+    );
   }
 
   private getHistory(chatId: number): ChatHistoryEntry[] {
@@ -99,217 +142,8 @@ export class TelegramAgentService {
     this.chatHistories.set(key, list);
   }
 
-  private buildToolDeclarations() {
-    return [
-      {
-        functionDeclarations: [
-          {
-            name: 'query_orders',
-            description:
-              'Tra cứu danh sách đơn hàng (PGH/PXK), số lượng đơn, danh sách điểm giao hoặc các PGH chưa tạo PXK theo ngày/khoảng ngày và tên khách hàng.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                dateFrom: {
-                  type: 'STRING',
-                  description: 'Ngày bắt đầu YYYY-MM-DD (mặc định hôm nay)',
-                },
-                dateTo: {
-                  type: 'STRING',
-                  description: 'Ngày kết thúc YYYY-MM-DD (mặc định bằng dateFrom)',
-                },
-                customerSearch: {
-                  type: 'STRING',
-                  description: 'Tên khách hàng hoặc địa điểm cần lọc (VD: Aladdin, GenZ, LW 21)',
-                },
-                onlyUnfulfilledPgh: {
-                  type: 'BOOLEAN',
-                  description: 'True nếu chỉ muốn xem các PGH chưa tạo PXK',
-                },
-              },
-            },
-          },
-          {
-            name: 'query_revenue_and_debt',
-            description:
-              'Tra cứu tổng doanh thu (PXK và PGH) và công nợ khách hàng chưa thu theo khoảng ngày hoặc tháng.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                dateFrom: { type: 'STRING', description: 'YYYY-MM-DD (mặc định đầu tháng hiện tại)' },
-                dateTo: { type: 'STRING', description: 'YYYY-MM-DD (mặc định hôm nay)' },
-                customerSearch: { type: 'STRING', description: 'Tên khách hàng cần lọc (tùy chọn)' },
-              },
-            },
-          },
-          {
-            name: 'query_shipper_salary',
-            description:
-              'Tính tổng lương ship theo từng anh Ship trong 1 tháng (từ các PXK hiệu lực: Khoán theo chuyến & Theo SL giao).',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                monthKey: {
-                  type: 'STRING',
-                  description: 'Tháng cần xem dạng YYYY-MM (mặc định tháng hiện tại)',
-                },
-              },
-            },
-          },
-          {
-            name: 'query_kitchen_and_stock',
-            description:
-              'Xem tổng bếp sản xuất theo từng món trong ngày và danh sách nguyên vật liệu sắp hết dưới mức tồn tối thiểu.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                date: { type: 'STRING', description: 'Ngày sản xuất YYYY-MM-DD (mặc định hôm nay)' },
-              },
-            },
-          },
-          {
-            name: 'create_order_draft',
-            description:
-              'Khi người dùng muốn lên đơn / tạo phiếu giao hàng mới từ tin nhắn hoặc ảnh vừa gửi. Hệ thống sẽ tách đơn và hiện nút Xác nhận.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                orderText: {
-                  type: 'STRING',
-                  description: 'Nội dung đơn hàng người dùng yêu cầu lên đơn',
-                },
-              },
-            },
-          },
-          {
-            name: 'scan_pxk_photos',
-            description:
-              'Khi người dùng yêu cầu kiểm tra / đối soát / đọc các ảnh Phiếu Giao Hàng vừa gửi trong nhóm để tạo PXK.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {},
-            },
-          },
-          {
-            name: 'preview_rollover_pgh',
-            description:
-              'Khi người dùng muốn chuyển / clone các PGH chưa có PXK của 1 ngày sang ngày hôm sau và ẩn phiếu cũ. Hệ thống sẽ hiện danh sách kèm nút xác nhận.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                sourceDate: {
-                  type: 'STRING',
-                  description: 'Ngày nguồn YYYY-MM-DD (mặc định hôm nay)',
-                },
-              },
-            },
-          },
-          {
-            name: 'create_debt_receipt_draft',
-            description:
-              'Khi người dùng muốn lập phiếu thu nợ / ghi nhận khách hàng hoặc địa điểm thanh toán công nợ (từ tin nhắn hoặc ảnh chụp biên lai chuyển khoản vừa gửi). Hệ thống sẽ đọc ảnh (nếu có), đối chiếu khách hàng/địa điểm và hiện nút Duyệt.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                customerQuery: {
-                  type: 'STRING',
-                  description: 'Tên khách hàng (VD: Aladdin, GenZ Cinema, Chú Hùng)',
-                },
-                locationQuery: {
-                  type: 'STRING',
-                  description: 'Tên địa điểm cụ thể nếu có (VD: Tân Khai, LW 21, Bếp trung tâm HCM)',
-                },
-                periodFrom: {
-                  type: 'STRING',
-                  description: 'Ngày bắt đầu kỳ công nợ YYYY-MM-DD (nếu người dùng nhắc từ ngày nào)',
-                },
-                periodTo: {
-                  type: 'STRING',
-                  description: 'Ngày kết thúc kỳ công nợ YYYY-MM-DD (nếu người dùng nhắc đến ngày nào)',
-                },
-                receiptDate: {
-                  type: 'STRING',
-                  description: 'Ngày thu tiền YYYY-MM-DD (mặc định hôm nay)',
-                },
-                amount: {
-                  type: 'NUMBER',
-                  description: 'Số tiền thu bằng VNĐ nếu người dùng có ghi rõ trong tin nhắn (bỏ trống nếu cần đọc từ ảnh bill CK)',
-                },
-                paymentMethod: {
-                  type: 'STRING',
-                  description: 'transfer (chuyển khoản, mặc định) hoặc cash (tiền mặt)',
-                },
-                noteText: {
-                  type: 'STRING',
-                  description: 'Ghi chú ngắn gọn kèm theo phiếu thu',
-                },
-              },
-            },
-          },
-          {
-            name: 'create_expense_voucher_draft',
-            description:
-              'Khi người dùng muốn tạo 1 hoặc NHIỀU PHIẾU CHI cùng lúc (VD: 1 tin nhắn có nhiều dòng: "Đã cọc 1 triệu nồi đun đường / Mua máy in 3 triệu 6 / Thanh toán chai nhựa 7 triệu 2", hoặc gửi ảnh bill CK kèm nội dung chi). Phải tách ĐẦY ĐỦ tất cả các khoản chi vào mảng items.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                items: {
-                  type: 'ARRAY',
-                  description: 'Danh sách TẤT CẢ các khoản chi có trong tin nhắn (1 phần tử nếu chỉ có 1 khoản, nhiều phần tử nếu tin nhắn có nhiều dòng chi)',
-                  items: {
-                    type: 'OBJECT',
-                    properties: {
-                      title: {
-                        type: 'STRING',
-                        description: 'Tên khoản chi ngắn gọn, rõ ràng (VD: Cọc nồi đun đường, Mua máy in)',
-                      },
-                      category: {
-                        type: 'STRING',
-                        description:
-                          'BẮT BUỘC chọn đúng 1 tên loại chi trong danh sách loại chi mặc định đã cấu hình của hệ thống. Tuyệt đối KHÔNG tự bịa hay tạo tên loại chi mới.',
-                      },
-                      amount: {
-                        type: 'NUMBER',
-                        description: 'Số tiền chi bằng VNĐ (VD: 1000000, 3600000; bỏ trống nếu cần đọc từ ảnh bill CK)',
-                      },
-                      expenseDate: {
-                        type: 'STRING',
-                        description: 'Ngày chi YYYY-MM-DD (mặc định hôm nay)',
-                      },
-                      paymentMethod: {
-                        type: 'STRING',
-                        description: 'transfer (chuyển khoản, mặc định) hoặc cash (tiền mặt)',
-                      },
-                      note: {
-                        type: 'STRING',
-                        description: 'Ghi chú thêm nếu có',
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-          {
-            name: 'query_expenses',
-            description:
-              'Tra cứu tổng tiền chi và danh sách các phiếu chi theo khoảng ngày hoặc theo loại chi (VD: "Tháng này đã chi bao nhiêu?", "Chi sửa máy hết bao nhiêu?").',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                dateFrom: { type: 'STRING', description: 'YYYY-MM-DD (mặc định đầu tháng hiện tại)' },
-                dateTo: { type: 'STRING', description: 'YYYY-MM-DD (mặc định hôm nay)' },
-                category: { type: 'STRING', description: 'Lọc theo loại chi (tùy chọn)' },
-              },
-            },
-          },
-        ],
-      },
-    ];
-  }
-
   private async executeReadTool(name: string, args: Record<string, any>) {
-    const todayIso = this.getVnTodayIso();
+    const todayIso = getVnTodayIso();
 
     if (name === 'query_orders') {
       const fromIso =
@@ -695,7 +529,342 @@ export class TelegramAgentService {
       };
     }
 
+    if (name === 'analyze_financial_report') {
+      const todayParts = todayIso.split('-').map(Number);
+      const targetYear = Number(args.year) || todayParts[0];
+      const targetMonth = Number(args.month) || todayParts[1];
+      return this.buildFinancialReportSnapshot(targetYear, targetMonth);
+    }
+
     return { error: `Unknown tool: ${name}` };
+  }
+
+  /**
+   * Tính toàn bộ thông số Báo cáo Tài chính Tháng trực tiếp từ MySQL (khớp 100% trang /reports/monthly)
+   * và đóng gói thành JSON siêu gọn (~250 token) để tiết kiệm tối đa chi phí LLM.
+   */
+  async buildFinancialReportSnapshot(year: number, month: number) {
+    const safeYear = Math.min(2100, Math.max(2020, Math.floor(year)));
+    const safeMonth = Math.min(12, Math.max(1, Math.floor(month)));
+    const monthKey = `${safeYear}-${String(safeMonth).padStart(2, '0')}`;
+
+    const prevDate = new Date(Date.UTC(safeYear, safeMonth - 2, 1));
+    const prevYear = prevDate.getUTCFullYear();
+    const prevMonth = prevDate.getUTCMonth() + 1;
+    const prevMonthKey = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+
+    const curStart = new Date(Date.UTC(safeYear, safeMonth - 1, 1, 0, 0, 0));
+    const curEnd = new Date(Date.UTC(safeYear, safeMonth, 0, 23, 59, 59, 999));
+    const prevStart = new Date(Date.UTC(prevYear, prevMonth - 1, 1, 0, 0, 0));
+    const prevEnd = new Date(Date.UTC(prevYear, prevMonth, 0, 23, 59, 59, 999));
+
+    const [
+      curPxks,
+      prevPxks,
+      products,
+      fixedSetting,
+      curVouchers,
+      prevVouchers,
+      debtSummary,
+      monthReceiptAgg,
+    ] = await Promise.all([
+      this.prisma.order.findMany({
+        where: {
+          kind: 'pxk',
+          isHidden: false,
+          status: { not: OrderStatus.cancelled },
+          orderDate: { gte: curStart, lte: curEnd },
+        },
+        select: {
+          id: true,
+          totalBeforeVat: true,
+          totalVat: true,
+          totalAmount: true,
+          shippingFee: true,
+          items: {
+            select: { productId: true, qtyOrdered: true, qtyReturned: true },
+          },
+        },
+      }),
+      this.prisma.order.findMany({
+        where: {
+          kind: 'pxk',
+          isHidden: false,
+          status: { not: OrderStatus.cancelled },
+          orderDate: { gte: prevStart, lte: prevEnd },
+        },
+        select: {
+          totalBeforeVat: true,
+          totalAmount: true,
+          shippingFee: true,
+          items: {
+            select: { productId: true, qtyOrdered: true, qtyReturned: true },
+          },
+        },
+      }),
+      this.prisma.product.findMany({
+        select: {
+          id: true,
+          costPrice: true,
+          batchSize: true,
+          recipeItems: { select: { qtyPerBatch: true, unitPrice: true } },
+        },
+      }),
+      this.prisma.setting.findUnique({
+        where: { settingKey: 'vietthang_monthly_report_expenses_v1' },
+      }),
+      this.prisma.expenseVoucher.findMany({
+        where: {
+          isHidden: false,
+          expenseDate: { gte: curStart, lte: curEnd },
+        },
+        select: { title: true, category: true, amount: true },
+        orderBy: { amount: 'desc' },
+      }),
+      this.prisma.expenseVoucher.findMany({
+        where: {
+          isHidden: false,
+          expenseDate: { gte: prevStart, lte: prevEnd },
+        },
+        select: { amount: true },
+      }),
+      this.reportsService.computeCustomerDebts(),
+      this.prisma.debtReceipt.aggregate({
+        where: {
+          isHidden: false,
+          receiptDate: { gte: curStart, lte: curEnd },
+        },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    // 1. Giá Cost 1 SP (khớp MonthlyFinancialReportPage)
+    const unitCostByProd = new Map<number, number>();
+    for (const p of products) {
+      const directCost = Number(p.costPrice ?? 0);
+      if (directCost > 0) {
+        unitCostByProd.set(p.id, directCost);
+      } else if (p.batchSize > 0 && p.recipeItems.length > 0) {
+        const batchCost = p.recipeItems.reduce(
+          (s, r) => s + Number(r.qtyPerBatch ?? 0) * Number(r.unitPrice ?? 0),
+          0,
+        );
+        if (batchCost > 0) {
+          unitCostByProd.set(p.id, Math.round(batchCost / p.batchSize));
+        }
+      }
+    }
+
+    const calcOrderStats = (
+      orders: Array<{
+        totalBeforeVat: any;
+        totalAmount: any;
+        shippingFee: any;
+        items: Array<{ productId: number; qtyOrdered: any; qtyReturned: any }>;
+      }>,
+    ) => {
+      let revBeforeVat = 0;
+      let revAfterVat = 0;
+      let cogs = 0;
+      let shipSalary = 0;
+      for (const o of orders) {
+        revBeforeVat += Number(o.totalBeforeVat ?? 0);
+        revAfterVat += Number(o.totalAmount ?? 0);
+        shipSalary += Number(o.shippingFee ?? 0);
+        for (const it of o.items) {
+          const netQty = Math.max(0, Number(it.qtyOrdered ?? 0) - Number(it.qtyReturned ?? 0));
+          cogs += netQty * (unitCostByProd.get(it.productId) ?? 0);
+        }
+      }
+      return {
+        pxkCount: orders.length,
+        revBeforeVat: Math.round(revBeforeVat),
+        revAfterVat: Math.round(revAfterVat),
+        cogs: Math.round(cogs),
+        grossProfit: Math.round(revBeforeVat - cogs),
+        shipSalary: Math.round(shipSalary),
+      };
+    };
+
+    const curStats = calcOrderStats(curPxks);
+    const prevStats = calcOrderStats(prevPxks);
+
+    // 2. Chi phí cố định Mục A (từ settings)
+    let fixedMap: Record<string, any> = {};
+    try {
+      if (fixedSetting?.settingValue) {
+        fixedMap = JSON.parse(fixedSetting.settingValue) || {};
+      }
+    } catch {
+      fixedMap = {};
+    }
+    const readFixed = (mKey: string, shipSal: number) => {
+      const sheet = fixedMap?.[mKey] || {};
+      const salary = Math.round(Number(sheet.salary ?? 0) || 0);
+      const rent = Math.round(Number(sheet.rent ?? 0) || 0);
+      const utilities = Math.round(Number(sheet.utilities ?? 0) || 0);
+      return {
+        salary,
+        rent,
+        utilities,
+        shipSalary: shipSal,
+        total: salary + rent + utilities + shipSal,
+      };
+    };
+    const curFixed = readFixed(monthKey, curStats.shipSalary);
+    const prevFixed = readFixed(prevMonthKey, prevStats.shipSalary);
+
+    // 3. Phiếu chi Mục B
+    const curOtherExp = Math.round(
+      curVouchers.reduce((s, v) => s + Number(v.amount ?? 0), 0),
+    );
+    const prevOtherExp = Math.round(
+      prevVouchers.reduce((s, v) => s + Number(v.amount ?? 0), 0),
+    );
+    const catTotals = new Map<string, number>();
+    for (const v of curVouchers) {
+      const cat = (v.category || 'Khác').trim();
+      catTotals.set(cat, (catTotals.get(cat) || 0) + Math.round(Number(v.amount ?? 0)));
+    }
+    const byCategory = Array.from(catTotals.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([cat, amt]) => ({
+        cat,
+        amt,
+        pct: curOtherExp > 0 ? Math.round((amt / curOtherExp) * 100) : 0,
+      }));
+
+    const curTotalExp = curFixed.total + curOtherExp;
+    const prevTotalExp = prevFixed.total + prevOtherExp;
+    const curNetProfit = curStats.grossProfit - curTotalExp;
+    const prevNetProfit = prevStats.grossProfit - prevTotalExp;
+
+    // 4. Công nợ toàn hệ thống (Mục C - dùng chung từ TelegramReportsService) & Thực thu trong tháng (Mục D)
+    const debtors = debtSummary.items.map((d) => ({ name: d.customerName, debt: d.remainingDebt }));
+    const totalRemainingDebt = debtSummary.totalRemaining;
+    const monthCollected = Math.round(Number(monthReceiptAgg._sum.amount ?? 0));
+    const pctDelta = (cur: number, prev: number) =>
+      prev !== 0 ? Math.round(((cur - prev) / Math.abs(prev)) * 100) : null;
+
+    return {
+      period: `${String(safeMonth).padStart(2, '0')}/${safeYear}`,
+      prevPeriod: `${String(prevMonth).padStart(2, '0')}/${prevYear}`,
+      pxkCount: curStats.pxkCount,
+      rev: curStats.revAfterVat,
+      revBeforeVat: curStats.revBeforeVat,
+      cogs: curStats.cogs,
+      grossProfit: curStats.grossProfit,
+      grossMarginPct:
+        curStats.revBeforeVat > 0
+          ? Math.round((curStats.grossProfit / curStats.revBeforeVat) * 1000) / 10
+          : 0,
+      fixedExp: curFixed,
+      otherExp: curOtherExp,
+      voucherCount: curVouchers.length,
+      totalExp: curTotalExp,
+      netProfit: curNetProfit,
+      netMarginPct:
+        curStats.revBeforeVat > 0
+          ? Math.round((curNetProfit / curStats.revBeforeVat) * 1000) / 10
+          : 0,
+      vsPrev: {
+        prevRev: prevStats.revAfterVat,
+        revPct: pctDelta(curStats.revAfterVat, prevStats.revAfterVat),
+        prevExp: prevTotalExp,
+        expPct: pctDelta(curTotalExp, prevTotalExp),
+        prevNet: prevNetProfit,
+        netPct: pctDelta(curNetProfit, prevNetProfit),
+      },
+      expByCat: byCategory,
+      topExp: curVouchers.slice(0, 3).map((v) => ({
+        title: v.title,
+        amt: Math.round(Number(v.amount ?? 0)),
+      })),
+      debt: {
+        totalRemaining: totalRemainingDebt,
+        debtorCount: debtors.length,
+        monthCollected: Math.round(monthCollected),
+        cashFlow: Math.round(monthCollected - curTotalExp),
+        topDebtors: debtors.slice(0, 5),
+      },
+      missingFixedInput:
+        curFixed.salary === 0 && curFixed.rent === 0 && curFixed.utilities === 0,
+    };
+  }
+
+  /**
+   * Chạy lệnh /bctc trực tiếp bằng 1 lần gọi LLM duy nhất (tối ưu prompt siêu gọn để tiết kiệm tối đa token).
+   * Ưu tiên Groq miễn phí (0đ), fallback Gemini flash-lite, và fallback thuần số nếu mất API.
+   */
+  async analyzeFinancialReportDirect(year?: number, month?: number): Promise<string> {
+    const todayParts = getVnTodayIso().split('-').map(Number);
+    const targetYear = year || todayParts[0];
+    const targetMonth = month || todayParts[1];
+    const snap = await this.buildFinancialReportSnapshot(targetYear, targetMonth);
+
+    const compactPrompt = [
+      `Bạn là CFO phân tích BCTC VietThangFood (VNĐ). Chỉ dùng số từ JSON, không bịa.`,
+      `Chỉ dùng HTML Telegram: <b>đậm</b>, <i>nghiêng</i>. Viết súc tích <= 220 chữ gồm 4 mục:`,
+      `1) <b>Tổng quan ${snap.period}</b> (Doanh thu, Giá vốn, Lãi gộp %, Chi phí, Lãi ròng % & so sánh ${snap.prevPeriod})`,
+      `2) <b>Chi phí & Cảnh báo</b> (nhóm chi lớn nhất; lưu ý nếu missingFixedInput=true thì nhắc chưa nhập Lương/Thuê nhà/Điện nước)`,
+      `3) <b>Công nợ & Dòng tiền</b> (còn nợ, đã thu tháng, dòng tiền thực, Top khách cần ưu tiên đòi)`,
+      `4) <b>Đề xuất</b> (2-3 gạch đầu dòng thực tế ngắn gọn)`,
+    ].join('\n');
+    const userPayload = JSON.stringify(snap);
+
+    // 1. Ưu tiên Groq miễn phí (0đ)
+    if (this.groqApiKey) {
+      try {
+        const { response, json } = await this.callGroqChat({
+          temperature: 0.2,
+          max_tokens: 750,
+          messages: [
+            { role: 'system', content: compactPrompt },
+            { role: 'user', content: userPayload },
+          ],
+        });
+        const text = json?.choices?.[0]?.message?.content?.trim();
+        if (response.ok && text) return text;
+      } catch (err: any) {
+        this.logger.warn(`/bctc Groq lỗi, chuyển Gemini: ${err?.message || err}`);
+      }
+    }
+
+    // 2. Fallback Gemini flash-lite (siêu rẻ)
+    if (this.geminiApiKey) {
+      try {
+        const { response, json } = await this.callGeminiGenerate(
+          {
+            systemInstruction: { parts: [{ text: compactPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPayload }] }],
+          },
+          { temperature: 0.2, maxOutputTokens: 750 },
+          25_000,
+        );
+        const text = json?.candidates?.[0]?.content?.parts
+          ?.map((p: any) => p?.text || '')
+          .join('')
+          .trim();
+        if (response.ok && text) return text;
+      } catch (err: any) {
+        this.logger.warn(`/bctc Gemini lỗi: ${err?.message || err}`);
+      }
+    }
+
+    // 3. Fallback thuần số liệu (0đ, không bao giờ lỗi)
+    const lines = [
+      `📊 <b>BÁO CÁO TÀI CHÍNH THÁNG ${snap.period}</b> (${snap.pxkCount} PXK)`,
+      `• Doanh thu: <b>${formatVnd(snap.rev)}</b> | Giá vốn: <b>${formatVnd(snap.cogs)}</b>`,
+      `• Lãi gộp SP: <b>${formatVnd(snap.grossProfit)}</b> (${snap.grossMarginPct}%)`,
+      `• Tổng chi phí: <b>${formatVnd(snap.totalExp)}</b> (Cố định: ${formatVnd(snap.fixedExp.total)} | Phiếu chi: ${formatVnd(snap.otherExp)})`,
+      `• Lợi nhuận ròng: <b>${formatVnd(snap.netProfit)}</b> (${snap.netMarginPct}%)`,
+      `• Công nợ còn nợ: <b>${formatVnd(snap.debt.totalRemaining)}</b> (${snap.debt.debtorCount} khách) | Đã thu tháng: <b>${formatVnd(snap.debt.monthCollected)}</b>`,
+    ];
+    if (snap.missingFixedInput) {
+      lines.push(`⚠️ <i>Lưu ý: Chưa nhập chi phí cố định tháng ${snap.period} (Lương, Thuê nhà, Điện nước = 0đ).</i>`);
+    }
+    return lines.join('\n');
   }
 
   private mapActionToolCall(
@@ -822,31 +991,6 @@ export class TelegramAgentService {
     return [normalizeOne(fnArgs)];
   }
 
-  private buildOpenAiTools() {
-    const decls = this.buildToolDeclarations()[0].functionDeclarations;
-    const convertSchema = (schema: any): any => {
-      if (!schema || typeof schema !== 'object') return schema;
-      const out: any = { ...schema };
-      if (typeof out.type === 'string') out.type = out.type.toLowerCase();
-      if (out.properties) {
-        const props: Record<string, any> = {};
-        for (const [k, v] of Object.entries(out.properties)) {
-          props[k] = convertSchema(v);
-        }
-        out.properties = props;
-      }
-      return out;
-    };
-    return decls.map((d) => ({
-      type: 'function',
-      function: {
-        name: d.name,
-        description: d.description,
-        parameters: convertSchema(d.parameters),
-      },
-    }));
-  }
-
   private async runGroqAgentLoop(
     chatId: number,
     systemInstruction: string,
@@ -865,28 +1009,16 @@ export class TelegramAgentService {
       { role: 'user', content: userText },
     ];
 
-    const tools = this.buildOpenAiTools();
+    const tools = buildOpenAiAgentTools();
 
     for (let step = 0; step < 3; step++) {
-      const { response, json } = await fetchJsonWithTimeout(
-        'https://api.groq.com/openai/v1/chat/completions',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.groqApiKey}`,
-          },
-          body: JSON.stringify({
-            model: this.groqModel,
-            messages,
-            tools,
-            tool_choice: 'auto',
-            temperature: 0.2,
-            max_tokens: 1024,
-          }),
-        },
-        25_000,
-      );
+      const { response, json } = await this.callGroqChat({
+        messages,
+        tools,
+        tool_choice: 'auto',
+        temperature: 0.2,
+        max_tokens: 1024,
+      });
 
       if (!response.ok) {
         const errMsg = json?.error?.message || `HTTP ${response.status}`;
@@ -994,7 +1126,7 @@ export class TelegramAgentService {
       };
     }
 
-    const todayIso = this.getVnTodayIso();
+    const todayIso = getVnTodayIso();
     // Đọc danh sách loại chi mặc định do người dùng cấu hình (KHÔNG tự bịa loại chi mới)
     const configuredCategories = await this.prisma.setting
       .findUnique({
@@ -1014,7 +1146,7 @@ export class TelegramAgentService {
       `QUY TẮC:`,
       `- Trả lời ngắn gọn bằng tiếng Việt, định dạng VNĐ (VD: 1.500.000 đ). Chỉ dùng HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>.`,
       `- Luôn gọi Tool để lấy số liệu thật từ MySQL, không bịa số.`,
-      `- Lên đơn / tạo PGH -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chi tiền / đặt cọc / mua đồ (ảnh bill CK hoặc tin nhắn như "Cọc 1.000.000 mua nồi...") -> create_expense_voucher_draft. Hỏi đã chi bao nhiêu -> query_expenses. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
+      `- Lên đơn / tạo PGH -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chi tiền / đặt cọc / mua đồ (ảnh bill CK hoặc tin nhắn như "Cọc 1.000.000 mua nồi...") -> create_expense_voucher_draft. Hỏi đã chi bao nhiêu -> query_expenses. Phân tích báo cáo tài chính / lãi lỗ tháng -> analyze_financial_report. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
       configuredCategories.length > 0
         ? `- Danh sách loại chi mặc định (BẮT BUỘC chỉ chọn đúng 1 tên trong danh sách này khi tạo phiếu chi, TUYỆT ĐỐI KHÔNG tự bịa loại chi mới): ${configuredCategories.join(', ')}.`
         : `- Chưa có loại chi mặc định nào được cấu hình: đặt category là "Chưa phân loại", KHÔNG tự bịa tên loại chi.`,
@@ -1053,36 +1185,22 @@ export class TelegramAgentService {
       { role: 'user', parts: [{ text: userText }] },
     ];
 
-    const modelName = this.geminiModel;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      modelName,
-    )}:generateContent?key=${encodeURIComponent(this.geminiApiKey)}`;
-    const isGemini3 = /^gemini-3/i.test(modelName);
-    const tools = this.buildToolDeclarations();
+    const tools = buildAgentToolDeclarations();
 
     for (let step = 0; step < 3; step++) {
-      const { response, json } = await fetchJsonWithTimeout(
-        endpoint,
+      const { response, json } = await this.callGeminiGenerate(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents,
-            tools,
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 1024,
-              ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
-            },
-          }),
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          tools,
         },
+        { temperature: 0.2, maxOutputTokens: 1024 },
         30_000,
       );
 
       if (!response.ok) {
         const errMsg = json?.error?.message || `HTTP ${response.status}`;
-        this.logger.warn(`TelegramAgent Gemini lỗi (${modelName}): ${errMsg}`);
+        this.logger.warn(`TelegramAgent Gemini lỗi (${this.geminiModel}): ${errMsg}`);
         return { replyText: `⚠️ AI Agent đang bận (${errMsg}). Vui lòng thử lại sau!` };
       }
 
@@ -1181,12 +1299,6 @@ export class TelegramAgentService {
       return { amount: null, receiptDate: null, transferNote: null, senderName: null };
     }
 
-    const modelName = this.geminiModel;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      modelName,
-    )}:generateContent?key=${encodeURIComponent(this.geminiApiKey)}`;
-    const isGemini3 = /^gemini-3/i.test(modelName);
-
     const prompt = [
       `Đọc ảnh biên lai chuyển khoản / chứng từ thu tiền sau và trả về JSON thuần (không markdown):`,
       `{"amount": số tiền VNĐ (number, chỉ lấy số nguyên dương, VD: 15000000), "receiptDate": "YYYY-MM-DD hoặc null", "transferNote": "nội dung chuyển khoản hoặc null", "senderName": "tên người chuyển / công ty hoặc null"}`,
@@ -1196,34 +1308,28 @@ export class TelegramAgentService {
       .join('\n');
 
     try {
-      const { response, json } = await fetchJsonWithTimeout(
-        endpoint,
+      const { response, json } = await this.callGeminiGenerate(
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: prompt },
-                  {
-                    inlineData: {
-                      mimeType: mimeType || 'image/jpeg',
-                      data: imageBase64,
-                    },
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType: mimeType || 'image/jpeg',
+                    data: imageBase64,
                   },
-                ],
-              },
-            ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-              maxOutputTokens: 384,
-              mediaResolution: 'MEDIA_RESOLUTION_LOW',
-              ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
+                },
+              ],
             },
-          }),
+          ],
+        },
+        {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          maxOutputTokens: 384,
+          mediaResolution: 'MEDIA_RESOLUTION_LOW',
         },
         30_000,
       );

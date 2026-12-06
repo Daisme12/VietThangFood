@@ -212,3 +212,10 @@ export function formatSpaceNumber(val: number): string {
   );
 }
 
+// Bóc tách số nguyên không âm từ chuỗi người dùng nhập (VD: "1 500 000" -> 1500000)
+export function parseRawNumber(input: string): number {
+  const digits = (input || '').replace(/[^\d]/g, '');
+  if (!digits) return 0;
+  return Number(digits) || 0;
+}
+

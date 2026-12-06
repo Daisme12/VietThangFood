@@ -10,6 +10,7 @@ import {
   formatSpaceNumber as fmtSpace,
   getSystemToday,
   parseOrderDate,
+  parseRawNumber,
 } from '../../../lib/formatters';
 import {
   MASTER_KEYS,
@@ -69,12 +70,6 @@ export interface DebtReceiptModalProps {
   debtReceipts?: DebtReceiptRecord[];
   onClose: () => void;
   onCreated?: (created: DebtReceiptRecord) => void;
-}
-
-function parseRawNumber(input: string): number {
-  const digits = (input || '').replace(/[^\d]/g, '');
-  if (!digits) return 0;
-  return Number(digits) || 0;
 }
 
 function isoToDate(iso?: string | null): Date | undefined {

@@ -23,6 +23,7 @@ import {
 import {
   getSystemToday,
   parseOrderDate,
+  parseRawNumber,
   formatSpaceNumber as fmtSpace,
 } from '../../../lib/formatters';
 import {
@@ -155,11 +156,6 @@ interface ShipperSalaryGroup {
   totalQty: number;
   totalSalary: number;
   trips: ShipperTripDetail[];
-}
-
-function parseRawNumber(input: string): number {
-  const digits = input.replace(/[^\d]/g, '');
-  return digits ? Number(digits) : 0;
 }
 
 function readAllExpenseSheets(): Record<string, MonthlyExpenseSheet> {
