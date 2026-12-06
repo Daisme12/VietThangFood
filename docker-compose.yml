@@ -55,7 +55,7 @@ services:
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       CLOUDINARY_FOLDER: ${CLOUDINARY_FOLDER:-VietThangFoods}
-      DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}@mysql:3306/${MYSQL_DATABASE:-vietthangfood}
+      DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}@mysql:3306/${MYSQL_DATABASE:-vietthangfood}?connection_limit=20&pool_timeout=30
     networks:
       - vietthang_net
 

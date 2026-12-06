@@ -91,18 +91,34 @@ export const VatConfigPage: React.FC = () => {
     );
   };
 
-  const handleBulkToggle = (nextApplyVat: boolean) => {
-    filteredLocations.forEach((loc) => {
-      if ((loc.applyVat !== false) !== nextApplyVat) {
-        locations.upsert({ ...loc, applyVat: nextApplyVat });
-      }
-    });
-    showNotify(
-      'success',
-      nextApplyVat
-        ? `Đã bật VAT (${filteredLocations.length} địa điểm)`
-        : `Đã tắt VAT (${filteredLocations.length} địa điểm)`,
-    );
+  const handleBulkToggle = async (nextApplyVat: boolean) => {
+    const toUpdate = filteredLocations
+      .filter((loc) => (loc.applyVat !== false) !== nextApplyVat)
+      .map((loc) => ({ ...loc, applyVat: nextApplyVat }));
+    if (toUpdate.length === 0) {
+      showNotify(
+        'info',
+        nextApplyVat
+          ? 'Tất cả địa điểm đang lọc đã bật VAT sẵn.'
+          : 'Tất cả địa điểm đang lọc đã tắt VAT sẵn.',
+      );
+      return;
+    }
+    try {
+      setIsSyncingVat(true);
+      await locations.upsertMany(toUpdate);
+      await syncOrdersFromBackend();
+      showNotify(
+        'success',
+        nextApplyVat
+          ? `Đã bật VAT (${toUpdate.length} địa điểm)`
+          : `Đã tắt VAT (${toUpdate.length} địa điểm)`,
+      );
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không thể cập nhật hàng loạt VAT!');
+    } finally {
+      setIsSyncingVat(false);
+    }
   };
 
   return (
