@@ -9,6 +9,11 @@ import {
   MasterShipper,
   useMasterList,
 } from '../../lib/masterDataStore';
+import {
+  formatSalesPersonLabel,
+  UNASSIGNED_SALES_PERSON_VALUE,
+  useSalesPeople,
+} from '../../lib/salesPeopleStore';
 
 export interface FilterSelectOption {
   value: string;
@@ -34,10 +39,13 @@ export function useMasterFilterOptions(selectedCustomer?: string): {
   customers: FilterSelectOption[];
   locations: FilterSelectOption[];
   shippers: FilterSelectOption[];
+  salesPeople: FilterSelectOption[];
+  locationSalesPersonMap: Map<string, string>;
 } {
   const { list: masterCustomers } = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
   const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const { list: masterShippers } = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
+  const { list: configuredSalesPeople } = useSalesPeople();
 
   return useMemo(() => {
     const sortByVi = (a: FilterSelectOption, b: FilterSelectOption) =>
@@ -89,8 +97,43 @@ export function useMasterFilterOptions(selectedCustomer?: string): {
       }))
       .sort(sortByVi);
 
-    return { customers, locations, shippers };
-  }, [masterCustomers, masterLocations, masterShippers, selectedCustomer]);
+    const locationSalesPersonMap = new Map<string, string>();
+    const spMap = new Map<string, FilterSelectOption>();
+    for (const sp of configuredSalesPeople) {
+      const label = formatSalesPersonLabel(sp);
+      if (label) {
+        spMap.set(label.toLowerCase(), {
+          value: label,
+          label: sp.name,
+          subLabel: sp.phone || undefined,
+        });
+      }
+    }
+    for (const loc of masterLocations) {
+      const spVal = (loc.salesPerson || '').trim();
+      if (loc.name && spVal) {
+        locationSalesPersonMap.set(loc.name.trim().toLowerCase(), spVal);
+      }
+      if (spVal && !spMap.has(spVal.toLowerCase())) {
+        spMap.set(spVal.toLowerCase(), { value: spVal, label: spVal });
+      }
+    }
+    const salesPeople: FilterSelectOption[] = [
+      ...Array.from(spMap.values()).sort(sortByVi),
+      {
+        value: UNASSIGNED_SALES_PERSON_VALUE,
+        label: 'Chưa gắn người phụ trách',
+      },
+    ];
+
+    return { customers, locations, shippers, salesPeople, locationSalesPersonMap };
+  }, [
+    masterCustomers,
+    masterLocations,
+    masterShippers,
+    configuredSalesPeople,
+    selectedCustomer,
+  ]);
 }
 
 export interface OrderLikeForFilter {

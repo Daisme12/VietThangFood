@@ -254,6 +254,7 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
       locationName: o.location?.name ?? o.locationName ?? '',
       locationAddress: o.location?.address ?? o.locationAddress ?? '',
       contactPerson: o.location?.receiverName ?? '',
+      salesPerson: o.salesPerson ?? o.location?.salesPerson ?? '',
       shipperId: o.shipperId ? String(o.shipperId) : '',
       shipperName: o.shipperName ?? '',
       shipFeeType: o.shipFeeType === 'per_qty' ? 'per_qty' : o.shipFeeType === 'fixed' ? 'fixed' : null,

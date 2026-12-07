@@ -6,7 +6,7 @@ import {
   SearchOutlined,
   UserOutlined,
   EnvironmentOutlined,
-  CarOutlined,
+  TeamOutlined,
   DownOutlined,
   UpOutlined,
   FileExcelOutlined,
@@ -30,6 +30,7 @@ import {
   MasterLocation,
   useMasterList,
 } from '../../../lib/masterDataStore';
+import { UNASSIGNED_SALES_PERSON_VALUE } from '../../../lib/salesPeopleStore';
 import {
   DebtReceiptModal,
   DebtReceiptModalDefaults,
@@ -376,7 +377,7 @@ export const RevenueReportPage: React.FC = () => {
   // Bộ lọc Khách hàng, Địa điểm, Ship, Từ khóa
   const [filterCustomer, setFilterCustomer] = useState<string>('');
   const [filterLocation, setFilterLocation] = useState<string>('');
-  const [filterShipper, setFilterShipper] = useState<string>('');
+  const [filterSalesPerson, setFilterSalesPerson] = useState<string>('');
   const [bottomKeyword, setBottomKeyword] = useState<string>('');
 
   // Checkbox "HIỂN THỊ BẢNG TỔNG HỢP!" & "BẢNG TỔNG CÔNG NỢ THEO KHÁCH HÀNG"
@@ -620,21 +621,32 @@ export const RevenueReportPage: React.FC = () => {
       // 3. Lọc theo Địa điểm
       if (filterLocation && o.locationName !== filterLocation) return false;
 
-      // 4. Lọc theo Ship (khớp chính xác theo shipperId trước, fallback theo tên ship)
-      if (filterShipper) {
-        const selectedOpt = masterFilterOptions.shippers.find(
-          (s) => String(s.value) === String(filterShipper),
-        );
-        if (o.shipperId) {
-          if (String(o.shipperId) !== String(filterShipper)) return false;
-        } else if ((o.shipperName || '').trim() !== (selectedOpt?.label || filterShipper).trim()) {
+      // 4. Lọc theo Người phụ trách (lấy từ điểm giao hàng hoặc bản ghi đơn hàng)
+      if (filterSalesPerson) {
+        const ordSp = (
+          o.salesPerson ||
+          masterFilterOptions.locationSalesPersonMap.get(
+            (o.locationName || '').trim().toLowerCase(),
+          ) ||
+          ''
+        ).trim();
+        if (filterSalesPerson === UNASSIGNED_SALES_PERSON_VALUE) {
+          if (ordSp) return false;
+        } else if (ordSp.toLowerCase() !== filterSalesPerson.trim().toLowerCase()) {
           return false;
         }
       }
 
       return true;
     });
-  }, [pghOrders, dateRange, filterCustomer, filterLocation, filterShipper]);
+  }, [
+    pghOrders,
+    dateRange,
+    filterCustomer,
+    filterLocation,
+    filterSalesPerson,
+    masterFilterOptions.locationSalesPersonMap,
+  ]);
 
   // Tổng hợp doanh thu toàn kỳ
   const overallTotals = useMemo(() => {
@@ -1145,16 +1157,17 @@ export const RevenueReportPage: React.FC = () => {
             }
           />
 
-          {/* Ô 4: Chọn ship (toàn bộ danh mục, có search nhanh) */}
+          {/* Ô 4: Chọn người phụ trách */}
           <SearchableFilterSelect
-            value={filterShipper}
-            onChange={setFilterShipper}
-            options={masterFilterOptions.shippers}
-            placeholder="Chọn ship (Tất cả)"
-            searchPlaceholder="Tìm nhanh ship giao hàng..."
+            value={filterSalesPerson}
+            onChange={setFilterSalesPerson}
+            options={masterFilterOptions.salesPeople}
+            placeholder="Người phụ trách (Tất cả)"
+            searchPlaceholder="Tìm nhanh người phụ trách..."
+            emptyText="Chưa có người phụ trách nào"
             icon={
-              <div className="w-5 h-5 rounded-md bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
-                <CarOutlined className="text-xs" />
+              <div className="w-5 h-5 rounded-md bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+                <TeamOutlined className="text-xs" />
               </div>
             }
           />

@@ -18,6 +18,10 @@ import {
   useMasterList,
 } from '../../../lib/masterDataStore';
 import { showNotify } from '../../../lib/notify';
+import {
+  formatSalesPersonLabel,
+  useSalesPeople,
+} from '../../../lib/salesPeopleStore';
 
 export type QuickCreateEntityMode = 'customer' | 'location' | 'shipper';
 
@@ -45,6 +49,7 @@ export const QuickCreateEntityModal: React.FC<QuickCreateEntityModalProps> = ({
   const { list: masterCustomers } = useMasterList<MasterCustomer>(
     MASTER_KEYS.customers,
   );
+  const { list: salesPeopleList } = useSalesPeople();
   const { list: masterRegions } = useMasterList<MasterRegion>(
     MASTER_KEYS.regions,
   );
@@ -492,13 +497,37 @@ export const QuickCreateEntityModal: React.FC<QuickCreateEntityModalProps> = ({
                 <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-700">
                   Phụ trách bán hàng
                 </label>
-                <input
-                  type="text"
-                  value={locSalesPerson}
-                  onChange={(e) => setLocSalesPerson(e.target.value)}
-                  placeholder="VD: Nguyễn Văn A - 0912.345.678"
-                  className="w-full h-10 px-3 rounded-xl border border-slate-300 text-xs font-medium text-slate-900 focus:border-blue-500 focus:outline-none"
-                />
+                <FormControl fullWidth size="small">
+                  <Select
+                    displayEmpty
+                    value={locSalesPerson}
+                    onChange={(e) => setLocSalesPerson(String(e.target.value))}
+                    sx={commonSelectSx}
+                    MenuProps={commonMenuProps}
+                    renderValue={(val) => {
+                      if (!val) {
+                        return (
+                          <span className="text-slate-400 font-normal">
+                            -- Chọn người phụ trách --
+                          </span>
+                        );
+                      }
+                      return <span className="font-medium text-slate-800">{val}</span>;
+                    }}
+                  >
+                    <MenuItem value="">
+                      <span className="text-slate-400">-- Không chọn --</span>
+                    </MenuItem>
+                    {salesPeopleList.map((sp) => {
+                      const label = formatSalesPersonLabel(sp);
+                      return (
+                        <MenuItem key={sp.id} value={label}>
+                          {label}
+                        </MenuItem>
+                      );
+                    })}
+                  </Select>
+                </FormControl>
               </div>
               <div>
                 <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-700">

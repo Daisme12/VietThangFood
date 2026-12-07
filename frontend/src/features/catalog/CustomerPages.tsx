@@ -1,6 +1,7 @@
-import React from 'react';
-import { ContactsOutlined, EnvironmentOutlined } from '@ant-design/icons';
+import React, { useMemo, useState } from 'react';
+import { ContactsOutlined, EnvironmentOutlined, TeamOutlined } from '@ant-design/icons';
 import { MasterDataListPage } from './MasterDataListPage';
+import { SalesPeopleManagerModal } from './SalesPeopleManagerModal';
 import { formatCurrencyVnd } from '../../lib/formatters';
 import {
   MASTER_KEYS,
@@ -11,6 +12,11 @@ import {
   newId,
   useMasterList,
 } from '../../lib/masterDataStore';
+import {
+  formatSalesPersonLabel,
+  UNASSIGNED_SALES_PERSON_VALUE,
+  useSalesPeople,
+} from '../../lib/salesPeopleStore';
 
 export const CustomerListPage: React.FC = () => {
   const cus = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
@@ -107,6 +113,8 @@ export const LocationListPage: React.FC = () => {
   const locs = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const regions = useMasterList<MasterRegion>(MASTER_KEYS.regions);
   const shippers = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
+  const salesPeople = useSalesPeople();
+  const [salesManagerOpen, setSalesManagerOpen] = useState(false);
 
   const cusOptions = cus.list.map((c) => ({ value: c.id, label: c.name }));
   const regionOptions = regions.list
@@ -119,11 +127,29 @@ export const LocationListPage: React.FC = () => {
       label: s.vehicleType ? `${s.name} (${s.vehicleType})` : s.name,
     }));
 
+  const salesPersonOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sp of salesPeople.list) {
+      const label = formatSalesPersonLabel(sp);
+      if (label) map.set(label.toLowerCase(), label);
+    }
+    for (const loc of locs.list) {
+      const legacy = (loc.salesPerson || '').trim();
+      if (legacy && !map.has(legacy.toLowerCase())) {
+        map.set(legacy.toLowerCase(), legacy);
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => a.localeCompare(b, 'vi'))
+      .map((label) => ({ value: label, label }));
+  }, [salesPeople.list, locs.list]);
+
   const cusName = (id: string) => cus.list.find((c) => c.id === id)?.name ?? '—';
   const regionName = (id?: string) => regions.list.find((r) => r.id === id)?.name ?? '—';
   const shipperName = (id?: string) => shippers.list.find((s) => s.id === id)?.name ?? '—';
 
   return (
+    <>
     <MasterDataListPage<MasterLocation>
       title="ĐIỂM GIAO HÀNG"
       icon={<EnvironmentOutlined />}
@@ -134,9 +160,31 @@ export const LocationListPage: React.FC = () => {
       searchText={(r) =>
         `${r.code} ${r.name} ${r.warehouseName ?? ''} ${cusName(r.customerId)} ${regionName(r.regionId)} ${shipperName(r.shipperId)} ${r.address} ${r.contactName} ${r.salesPerson ?? ''}`
       }
+      extraHeaderActions={
+        <button
+          type="button"
+          onClick={() => setSalesManagerOpen(true)}
+          className="px-3.5 py-2 rounded-xl bg-blue-600/90 hover:bg-blue-500 text-white text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+        >
+          <TeamOutlined />
+          Người phụ trách ({salesPeople.list.length})
+        </button>
+      }
       filters={[
         { allLabel: 'Chọn khách hàng (Tất cả)', options: cusOptions, predicate: (r, v) => r.customerId === v },
         { allLabel: 'Chọn khu vực (Tất cả)', options: regionOptions, predicate: (r, v) => r.regionId === v },
+        {
+          allLabel: 'Người phụ trách (Tất cả)',
+          options: [
+            ...salesPersonOptions,
+            { value: UNASSIGNED_SALES_PERSON_VALUE, label: '— Chưa gắn người phụ trách —' },
+          ],
+          predicate: (r, v) => {
+            const val = (r.salesPerson || '').trim();
+            if (v === UNASSIGNED_SALES_PERSON_VALUE) return !val;
+            return val.toLowerCase() === v.toLowerCase();
+          },
+        },
       ]}
       columns={[
         { header: 'Mã ĐĐ', render: (r) => <span className="font-mono font-extrabold text-slate-900">{r.code}</span> },
@@ -210,8 +258,9 @@ export const LocationListPage: React.FC = () => {
         {
           key: 'salesPerson',
           label: 'Phụ trách bán hàng',
-          type: 'text',
-          placeholder: 'VD: Nguyễn Văn A - 0912.345.678',
+          type: 'select',
+          options: salesPersonOptions,
+          helperText: 'Thêm/sửa danh sách người phụ trách bằng nút "Người phụ trách" trên thanh tiêu đề.',
         },
         { key: 'regionId', label: 'Khu vực giao hàng', type: 'select', options: regionOptions },
         {
@@ -285,5 +334,13 @@ export const LocationListPage: React.FC = () => {
         return null;
       }}
     />
+    <SalesPeopleManagerModal
+      open={salesManagerOpen}
+      onClose={() => setSalesManagerOpen(false)}
+      customers={cus.list}
+      locations={locs.list}
+      onBulkUpdateLocations={locs.upsertMany}
+    />
+    </>
   );
 };

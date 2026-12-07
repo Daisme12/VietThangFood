@@ -91,6 +91,7 @@ export class OrdersService {
       locationId: o.locationId,
       locationName: o.location.name,
       locationAddress: o.location.address,
+      salesPerson: o.location.salesPerson ?? null,
       shipperId: o.shipperId ?? null,
       shipperName: o.shipperName,
       shipFeeType: o.shipFeeType ?? null,

@@ -25,7 +25,7 @@ import {
   LoadingOutlined,
   UserOutlined,
   EnvironmentOutlined,
-  CarOutlined,
+  TeamOutlined,
   ShoppingOutlined,
   PlusCircleOutlined,
   ThunderboltOutlined,
@@ -43,6 +43,7 @@ import {
 } from "../../../lib/formatters";
 import { showNotify } from "../../../lib/notify";
 import { httpRequest } from "../../../lib/httpClient";
+import { UNASSIGNED_SALES_PERSON_VALUE } from "../../../lib/salesPeopleStore";
 import {
   getUnifiedOrdersList,
   markOrderDeleted,
@@ -79,7 +80,6 @@ export const DeliverySlipListPage: React.FC = () => {
   const {
     customers: DEFAULT_CUSTOMERS,
     locations: DEFAULT_LOCATIONS,
-    shippers: DEFAULT_SHIPPING_METHODS,
   } = useOperationalOptions();
   const { list: masterRegions } = useMasterList<MasterRegion>(
     MASTER_KEYS.regions,
@@ -135,7 +135,7 @@ export const DeliverySlipListPage: React.FC = () => {
           filterRegion: string;
           filterCustomer: string;
           filterLocation: string;
-          filterShipper: string;
+          filterSalesPerson: string;
           searchKeyword: string;
           pageSize: 50 | 100 | 200;
           currentPage: number;
@@ -166,8 +166,8 @@ export const DeliverySlipListPage: React.FC = () => {
   const [filterLocation, setFilterLocation] = useState<string>(
     () => initialSavedFilter.filterLocation ?? "",
   );
-  const [filterShipper, setFilterShipper] = useState<string>(
-    () => initialSavedFilter.filterShipper ?? "",
+  const [filterSalesPerson, setFilterSalesPerson] = useState<string>(
+    () => initialSavedFilter.filterSalesPerson ?? "",
   );
   const [searchKeyword, setSearchKeyword] = useState<string>(
     () => initialSavedFilter.searchKeyword ?? "",
@@ -204,7 +204,7 @@ export const DeliverySlipListPage: React.FC = () => {
           filterRegion,
           filterCustomer,
           filterLocation,
-          filterShipper,
+          filterSalesPerson,
           searchKeyword,
           pageSize,
           currentPage,
@@ -221,7 +221,7 @@ export const DeliverySlipListPage: React.FC = () => {
     locationRegionMap,
     filterCustomer,
     filterLocation,
-    filterShipper,
+    filterSalesPerson,
     searchKeyword,
     pageSize,
     currentPage,
@@ -610,25 +610,19 @@ export const DeliverySlipListPage: React.FC = () => {
         }
       }
 
-      // 6. Lọc theo Shipper (khớp chính xác theo shipperId trước, fallback khớp chính xác tên)
-      if (filterShipper) {
-        const ordShipId = (o.shipperId || "").trim();
-        const ordShipName = (o.shipperName || "").trim();
-        if (!ordShipId && !ordShipName) return false;
-        const foundShip = DEFAULT_SHIPPING_METHODS.find(
-          (s) => String(s.id) === String(filterShipper) || s.label === filterShipper,
-        );
-        if (ordShipId && foundShip) {
-          if (String(ordShipId) !== String(foundShip.id)) {
-            return false;
-          }
-        } else {
-          const baseShipName = (foundShip?.label || filterShipper)
-            .replace(/\s*\([^)]*\)\s*$/, "")
-            .trim();
-          if (ordShipName !== baseShipName) {
-            return false;
-          }
+      // 6. Lọc theo Người phụ trách (lấy từ điểm giao hàng hoặc bản ghi đơn hàng)
+      if (filterSalesPerson) {
+        const ordSp = (
+          o.salesPerson ||
+          orderFilterOptions.locationSalesPersonMap.get(
+            (o.locationName || "").trim().toLowerCase(),
+          ) ||
+          ""
+        ).trim();
+        if (filterSalesPerson === UNASSIGNED_SALES_PERSON_VALUE) {
+          if (ordSp) return false;
+        } else if (ordSp.toLowerCase() !== filterSalesPerson.trim().toLowerCase()) {
+          return false;
         }
       }
 
@@ -660,7 +654,8 @@ export const DeliverySlipListPage: React.FC = () => {
     locationRegionMap,
     filterCustomer,
     filterLocation,
-    filterShipper,
+    filterSalesPerson,
+    orderFilterOptions.locationSalesPersonMap,
     searchKeyword,
   ]);
 
@@ -675,7 +670,7 @@ export const DeliverySlipListPage: React.FC = () => {
     locationRegionMap,
     filterCustomer,
     filterLocation,
-    filterShipper,
+    filterSalesPerson,
     searchKeyword,
     pageSize,
   ]);
@@ -1316,7 +1311,7 @@ export const DeliverySlipListPage: React.FC = () => {
           </div>
         </div>
 
-        {/* HÀNG 2: Chọn khách hàng, Chọn địa điểm, Chọn ship (dùng component chung có search nhanh & chỉ hiện điểm đang có đơn) */}
+        {/* HÀNG 2: Chọn khách hàng, Chọn địa điểm, Chọn người phụ trách */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <SearchableFilterSelect
             value={filterCustomer}
@@ -1350,15 +1345,15 @@ export const DeliverySlipListPage: React.FC = () => {
           />
 
           <SearchableFilterSelect
-            value={filterShipper}
-            onChange={setFilterShipper}
-            options={orderFilterOptions.shippers}
-            placeholder="Chọn ship (Tất cả)"
-            searchPlaceholder="Tìm nhanh ship giao hàng..."
-            emptyText="Chưa có đơn vị ship nào trong danh mục"
+            value={filterSalesPerson}
+            onChange={setFilterSalesPerson}
+            options={orderFilterOptions.salesPeople}
+            placeholder="Người phụ trách (Tất cả)"
+            searchPlaceholder="Tìm nhanh người phụ trách..."
+            emptyText="Chưa có người phụ trách nào"
             icon={
-              <div className="w-5 h-5 rounded-md bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
-                <CarOutlined className="text-xs" />
+              <div className="w-5 h-5 rounded-md bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+                <TeamOutlined className="text-xs" />
               </div>
             }
           />
