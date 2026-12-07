@@ -339,7 +339,12 @@ export const OrderAddPage: React.FC = () => {
         sku: it.sku || it.productCode || '',
         category: it.category || 'TRÀ SỮA 330ML',
         unit: it.unit || 'Chai',
-        quantity: Number(it.quantity) || Number(it.qtyOrdered) || 1,
+        quantity:
+          it.quantity !== undefined && it.quantity !== null
+            ? Number(it.quantity)
+            : it.qtyOrdered !== undefined && it.qtyOrdered !== null
+              ? Number(it.qtyOrdered)
+              : 1,
         returnedQty: isCopyMode ? 0 : (it.returnedQty !== undefined ? Number(it.returnedQty) : 0),
         price: Number(it.price) || Number(it.unitPrice) || 0,
         vatRate: it.vatRate !== undefined ? Number(it.vatRate) : 0,
@@ -523,14 +528,14 @@ export const OrderAddPage: React.FC = () => {
     setSelectedList((prev) => prev.filter((item) => item.id !== id));
   };
 
-  // Tính tổng
+  // Tính tổng (SL tính tiền = SL giao - SL trả/đổi date; tổng SL bếp nấu vẫn tính đủ item.quantity)
   const totalQuantity = selectedList.reduce((sum, item) => sum + item.quantity, 0);
   const subtotalPrice = selectedList.reduce((sum, item) => {
-    const effectiveQty = isEditMode && item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
+    const effectiveQty = item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
     return sum + item.price * effectiveQty;
   }, 0);
   const totalVat = selectedList.reduce((sum, item) => {
-    const effectiveQty = isEditMode && item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
+    const effectiveQty = item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
     return sum + Math.round(item.price * effectiveQty * (item.vatRate / 100));
   }, 0);
   const grandTotal = subtotalPrice + totalVat;
@@ -1122,27 +1127,25 @@ export const OrderAddPage: React.FC = () => {
                       />
                     </div>
 
-                    {/* CỘT TRẢ: CHỈ XUẤT HIỆN KHI SỬA PHIẾU (PGH / PXK), KHI RA ĐƠN THÌ KHÔNG CÓ */}
-                    {isEditMode && (
-                      <div className="w-full md:w-28 relative">
-                        <span className="absolute -top-2 left-3 bg-white px-1 text-[10px] font-semibold text-rose-600 uppercase z-10">
-                          SL TRẢ
-                        </span>
-                        <input
-                          type="number"
-                          min="0"
-                          value={item.returnedQty !== undefined && item.returnedQty !== 0 ? item.returnedQty : ''}
-                          placeholder="0"
-                          onChange={(e) =>
-                            handleUpdateReturnedQty(item.id, parseInt(e.target.value) || 0)
-                          }
-                          className="h-11 w-full rounded-xl border border-rose-200 bg-rose-50/30 px-3 text-sm font-bold text-rose-600 focus:border-rose-500 focus:outline-none transition shadow-2xs text-center"
-                        />
-                      </div>
-                    )}
+                    {/* CỘT TRẢ / ĐỔI DATE (hiển thị cả khi tạo mới & sửa phiếu) */}
+                    <div className="w-full md:w-28 relative">
+                      <span className="absolute -top-2 left-3 bg-white px-1 text-[10px] font-semibold text-rose-600 uppercase z-10">
+                        SL TRẢ/ĐỔI
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={item.returnedQty !== undefined && item.returnedQty !== 0 ? item.returnedQty : ''}
+                        placeholder="0"
+                        onChange={(e) =>
+                          handleUpdateReturnedQty(item.id, parseInt(e.target.value) || 0)
+                        }
+                        className="h-11 w-full rounded-xl border border-rose-200 bg-rose-50/30 px-3 text-sm font-bold text-rose-600 focus:border-rose-500 focus:outline-none transition shadow-2xs text-center"
+                      />
+                    </div>
 
                     {/* Cột 3: Giá bán * */}
-                    <div className={`w-full ${isEditMode ? 'md:w-36' : 'md:w-44'} relative`}>
+                    <div className="w-full md:w-36 relative">
                       <span className="absolute -top-2 left-3 bg-white px-1 text-[10px] font-medium text-slate-500 uppercase z-10">
                         GIÁ BÁN <span className="text-rose-500">*</span>
                       </span>
@@ -1268,7 +1271,7 @@ export const OrderAddPage: React.FC = () => {
                   {selectedList.length > 0 ? (
                     <>
                       {selectedList.map((item, idx) => {
-                        const effectiveQty = isEditMode && item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
+                        const effectiveQty = item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
                         const itemTotal = item.price * effectiveQty;
                         return (
                           <tr key={item.id} className="hover:bg-slate-50/80 transition">

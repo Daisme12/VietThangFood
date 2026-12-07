@@ -228,6 +228,7 @@ export const CustomerDebtReportPage: React.FC = () => {
         unit: string;
         pxkIds: Set<string>;
         totalPxkQty: number;
+        totalDeliveredQty: number;
         totalPxkRevenue: number;
       }
     >();
@@ -237,14 +238,15 @@ export const CustomerDebtReportPage: React.FC = () => {
         if (filterCategory && it.category !== filterCategory) return;
 
         const key = it.sku || it.name;
-        const netQty = Math.max(
+        const deliveredQty = Math.max(0, Number(it.quantity) || 0);
+        const billableQty = Math.max(
           0,
-          (Number(it.quantity) || 0) - (Number(it.returnedQty) || 0),
+          deliveredQty - (Number(it.returnedQty) || 0),
         );
-        if (netQty <= 0) return;
+        if (deliveredQty <= 0) return;
 
         const sellPrice = Number(it.price) || 0;
-        const lineRevenue = netQty * sellPrice;
+        const lineRevenue = billableQty * sellPrice;
 
         const existing = map.get(key);
         if (!existing) {
@@ -254,12 +256,14 @@ export const CustomerDebtReportPage: React.FC = () => {
             category: it.category || 'CHẾ BIẾN',
             unit: it.unit || 'Chai',
             pxkIds: new Set([ord.id]),
-            totalPxkQty: netQty,
+            totalPxkQty: billableQty,
+            totalDeliveredQty: deliveredQty,
             totalPxkRevenue: lineRevenue,
           });
         } else {
           existing.pxkIds.add(ord.id);
-          existing.totalPxkQty += netQty;
+          existing.totalPxkQty += billableQty;
+          existing.totalDeliveredQty += deliveredQty;
           existing.totalPxkRevenue += lineRevenue;
         }
       });
@@ -294,7 +298,8 @@ export const CustomerDebtReportPage: React.FC = () => {
               : Math.round(avgSellPrice * 0.55);
         }
 
-        const totalCostAmount = r.totalPxkQty * unitCostPrice;
+        // Giá vốn tính trên tổng SL thực giao (kể cả chai bù đổi date 1-1)
+        const totalCostAmount = r.totalDeliveredQty * unitCostPrice;
         const profitAmount = r.totalPxkRevenue - totalCostAmount;
         const profitMarginPercent =
           r.totalPxkRevenue > 0

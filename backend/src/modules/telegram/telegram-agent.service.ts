@@ -672,8 +672,9 @@ export class TelegramAgentService {
         revAfterVat += Number(o.totalAmount ?? 0);
         shipSalary += Number(o.shippingFee ?? 0);
         for (const it of o.items) {
-          const netQty = Math.max(0, Number(it.qtyOrdered ?? 0) - Number(it.qtyReturned ?? 0));
-          cogs += netQty * (unitCostByProd.get(it.productId) ?? 0);
+          // Giá vốn tính trên tổng SL thực giao (kể cả chai bù đổi date vì hàng trả đổi date là hàng hủy)
+          const deliveredQty = Math.max(0, Number(it.qtyOrdered ?? 0));
+          cogs += deliveredQty * (unitCostByProd.get(it.productId) ?? 0);
         }
       }
       return {

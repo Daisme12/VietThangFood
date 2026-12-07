@@ -876,13 +876,15 @@ export const MonthlyFinancialReportPage: React.FC = () => {
       let ordCost = 0;
       if (ord.items && ord.items.length > 0) {
         ord.items.forEach((it) => {
-          const netQty = Math.max(
+          // Giá vốn tính trên tổng SL thực giao (kể cả chai bù đổi date 1-1 vì hàng trả đổi date là hàng hủy)
+          const deliveredQty = Math.max(0, Number(it.quantity) || 0);
+          const billableQty = Math.max(
             0,
-            (Number(it.quantity) || 0) - (Number(it.returnedQty) || 0),
+            deliveredQty - (Number(it.returnedQty) || 0),
           );
           const unitCost = costPriceMap.get(it.sku) ?? 0;
-          ordCost += netQty * unitCost;
-          totalQtySold += netQty;
+          ordCost += deliveredQty * unitCost;
+          totalQtySold += billableQty;
         });
       }
 

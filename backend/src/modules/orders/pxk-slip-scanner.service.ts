@@ -98,7 +98,7 @@ export class PxkSlipScannerService {
       `- loc: bold store/location name below "Ngày tạo phiếu" (next to shop icon).`,
       `- date: YYYY-MM-DD from "Ngày tạo phiếu: DD/MM/YYYY" (use handwritten corrected date if edited).`,
       `- items: table columns are [STT | TÊN SẢN PHẨM | ĐVT | SL GIAO | SL THỰC | GHI CHÚ] (older slips may also have MÃ SẢN PHẨM, SL TRẢ, or GIÁ/VAT/THÀNH TIỀN). Return each row as {stt, name, pQty: printed "SL GIAO", aQty: actual delivered/received qty, rQty: returned qty (0 unless written under "SL TRẢ" or note says "trả X"), note: short Vietnamese handwritten note from "GHI CHÚ" column or margin if any}.`,
-      `CRITICAL HANDWRITING & COLUMN RULE: Look carefully for pen marks on each row: (1) STRIKETHROUGH = NOT DELIVERED: if a row (or its product name / SL GIAO) is crossed out with a horizontal pen line WITHOUT a replacement number written nearby, that item was NOT delivered -> set aQty=0, rQty=0, note="Gạch bỏ - không giao"; (2) If the column right next to "SL GIAO" is "SL THỰC" and has a handwritten number, that number IS aQty (rQty=0); (3) If the printed "SL GIAO" is crossed out AND replaced by a handwritten number nearby, that handwritten number IS aQty (rQty=0); (4) If untouched/blank or has a checkmark ✓, aQty = pQty; (5) Only set rQty > 0 if the column header is "SL TRẢ" or a handwritten note explicitly says returned ("trả").`,
+      `CRITICAL HANDWRITING & COLUMN RULE: Look carefully for pen marks on each row: (1) STRIKETHROUGH = NOT DELIVERED: if a row (or its product name / SL GIAO) is crossed out with a horizontal pen line WITHOUT a replacement number written nearby, that item was NOT delivered -> set aQty=0, rQty=0, note="Gạch bỏ - không giao"; (2) If the column right next to "SL GIAO" is "SL THỰC" and has a handwritten number, that number IS aQty (rQty=0); (3) If the printed "SL GIAO" is crossed out AND replaced by a handwritten number nearby, that handwritten number IS aQty (rQty=0); (4) If untouched/blank or has a checkmark ✓, aQty = pQty; (5) RETURNED / DATE-SWAP RULE: Only set rQty > 0 if the column header is "SL TRẢ" or a handwritten note explicitly says returned/swap ("trả X", "đổi date X"). NEVER subtract rQty from aQty! If "SL THỰC" is blank (row not crossed out) and a note says "Trả 6 chai", KEEP aQty = pQty (e.g. pQty=6 -> aQty=6, rQty=6; NOT aQty=0).`,
       `- status: "full" (all aQty==pQty and rQty==0), "short" (any aQty!=pQty, rQty>0, or shortage note), or "blurry" (unreadable).`,
       `- note: any overall handwritten delivery note.`,
       `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit null/empty fields):`,
@@ -504,7 +504,8 @@ export class PxkSlipScannerService {
             }) || aiItemsRaw.find((ai) => Number(ai.stt) === dbIdx + 1);
 
           let actualQty = pghQty;
-          let returnedQty = 0;
+          // Tự động kế thừa hàng trả / đổi date đã gắn sẵn trên PGH gốc
+          let returnedQty = Math.max(0, Number(dbItem.qtyReturned ?? 0));
           let handwrittenNote: string | null = null;
 
           if (aiHit) {
@@ -512,9 +513,21 @@ export class PxkSlipScannerService {
               actualQty = Math.max(0, Number(aiHit.aQty));
             }
             if (aiHit.rQty !== undefined && aiHit.rQty !== null && Number.isFinite(Number(aiHit.rQty))) {
-              returnedQty = Math.max(0, Number(aiHit.rQty));
+              const aiRet = Math.max(0, Number(aiHit.rQty));
+              if (aiRet > 0) returnedQty = aiRet;
             }
             if (aiHit.note) handwrittenNote = String(aiHit.note);
+
+            // Chống lỗi AI tự trừ kép (vừa giảm aQty vừa đặt rQty > 0 khi chỉ có ghi chú "Trả X chai"):
+            // Nếu rQty > 0 và aQty + rQty == pghQty (và không phải gạch bỏ không giao) -> khôi phục aQty = pghQty
+            if (
+              returnedQty > 0 &&
+              actualQty < pghQty &&
+              Math.abs(actualQty + returnedQty - pghQty) < 0.001 &&
+              !/gạch bỏ|không giao/i.test(handwrittenNote || '')
+            ) {
+              actualQty = pghQty;
+            }
           }
 
           const diffQty = Number((actualQty - pghQty).toFixed(3));

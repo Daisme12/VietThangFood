@@ -119,6 +119,7 @@ export class OrdersService {
         productName: item.product.name,
         unit: item.product.unit,
         qtyOrdered: item.qtyOrdered.toFixed(3),
+        qtyReturned: item.qtyReturned.toFixed(3),
         qtyFromStock: item.qtyFromStock.toFixed(3),
         qtyToProduce: item.qtyToProduce.toFixed(3),
         qtyDelivered: item.qtyDelivered.toFixed(3),
@@ -195,12 +196,22 @@ export class OrdersService {
           );
         }
 
+        const qtyReturned = item.qtyReturned
+          ? new Prisma.Decimal(
+              Math.max(0, Number(item.qtyReturned) || 0),
+            ).toDecimalPlaces(3)
+          : ZERO_DEC;
+
         const effectiveUnitPrice =
           item.unitPrice !== undefined
             ? new Prisma.Decimal(item.unitPrice).toDecimalPlaces(2)
             : (regionPriceMap.get(product.id) ?? product.price);
         const effectiveVatRate = location.applyVat === false ? ZERO_DEC : product.vatRate;
-        const lineBeforeVat = qtyOrdered.mul(effectiveUnitPrice);
+        const billableQty = Prisma.Decimal.max(
+          ZERO_DEC,
+          qtyOrdered.sub(qtyReturned),
+        );
+        const lineBeforeVat = billableQty.mul(effectiveUnitPrice);
         const lineVat = lineBeforeVat.mul(effectiveVatRate).div(HUNDRED_DEC);
 
         totalBeforeVat = totalBeforeVat.add(lineBeforeVat);
@@ -209,6 +220,7 @@ export class OrdersService {
         return {
           productId: product.id,
           qtyOrdered: qtyOrdered.toDecimalPlaces(3),
+          qtyReturned,
           unitPrice: effectiveUnitPrice,
           vatRate: effectiveVatRate,
           note: item.note ?? null,
@@ -1653,7 +1665,12 @@ export class OrdersService {
           if (finalQtyNum <= 0) continue;
 
           const qtyDec = new Prisma.Decimal(finalQtyNum).toDecimalPlaces(3);
-          const lineBefore = qtyDec.mul(it.unitPrice);
+          const rawReturnedNum = Math.max(0, Number(it.qtyReturned ?? 0));
+          const qtyRetDec = new Prisma.Decimal(
+            Math.min(finalQtyNum, rawReturnedNum),
+          ).toDecimalPlaces(3);
+          const billableDec = Prisma.Decimal.max(ZERO_DEC, qtyDec.sub(qtyRetDec));
+          const lineBefore = billableDec.mul(it.unitPrice);
           const lineVat = lineBefore.mul(it.vatRate).div(HUNDRED_DEC);
           totalBeforeVat = totalBeforeVat.add(lineBefore);
           totalVat = totalVat.add(lineVat);
@@ -1662,7 +1679,7 @@ export class OrdersService {
           clonedItems.push({
             productId: it.productId,
             qtyOrdered: qtyDec,
-            qtyReturned: ZERO_DEC,
+            qtyReturned: qtyRetDec,
             unitPrice: it.unitPrice,
             vatRate: it.vatRate,
             note: it.note ?? null,
@@ -1837,9 +1854,14 @@ export class OrdersService {
             const qtyOrdered = new Prisma.Decimal(
               Math.max(0, Number(itReq.qtyDelivered) || 0),
             ).toDecimalPlaces(3);
-            const qtyReturned = new Prisma.Decimal(
-              Math.max(0, Number(itReq.qtyReturned) || 0),
-            ).toDecimalPlaces(3);
+            const qtyReturned =
+              itReq.qtyReturned !== undefined && itReq.qtyReturned !== null
+                ? new Prisma.Decimal(
+                    Math.max(0, Number(itReq.qtyReturned) || 0),
+                  ).toDecimalPlaces(3)
+                : new Prisma.Decimal(
+                    Math.max(0, Number(baseItem.qtyReturned ?? 0)),
+                  ).toDecimalPlaces(3);
             const netQty = Prisma.Decimal.max(ZERO_DEC, qtyOrdered.sub(qtyReturned));
             const lineBefore = netQty.mul(baseItem.unitPrice);
             const lineVat = lineBefore.mul(baseItem.vatRate).div(HUNDRED_DEC);

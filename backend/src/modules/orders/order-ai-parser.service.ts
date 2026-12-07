@@ -22,6 +22,7 @@ export interface ParsedAiOrderLine {
   productName: string | null;
   unit: string;
   qty: number;
+  returnedQty: number;
   unitPrice: number;
   vatRate: number;
   confidence: 'high' | 'needs_review';
@@ -357,14 +358,15 @@ export class OrderAiParserService {
       defaultLoc
         ? `5. Default locationId=${defaultLoc.id} (${defaultLoc.name}) if no location mentioned.`
         : `5. If no location mentioned -> locationId:null, rawLocationText:"". `,
+      `6. Returns / date swaps ("đổi date","trả hàng","hàng trả","gửi lại","bù date","hết date"): 1-for-1 free replacement -> "qty"=TOTAL bottles to deliver (new + replacement), "returnedQty"=returned/swapped bottles (omit if 0). Pure swap e.g. "11 macchiato, 13 hồng ts gửi lại đổi date" -> qty:11,returnedQty:11 and qty:13,returnedQty:13 (note:"Đổi date"). Mixed e.g. "20 macchiato + đổi date 5 macchiato" -> merge into qty:25,returnedQty:5.`,
       `PRODUCTS(id|code|name(unit)):`,
       productCatalogText || 'none',
       `LOCATIONS(id|name|customer|address):`,
       locationCatalogText || 'none',
       aliasLines.length > 0 ? `ALIASES(p=productId,l=locationId): ${aliasLines.join(' ')}` : '',
       locationHabitsLines.length > 0 ? `HABITS(locId:[prodIds]): ${locationHabitsLines.join(' ')}` : '',
-      `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit empty note/warning, omit confidence if "high"; rawSummary/warning in Vietnamese):`,
-      `{"rawSummary":"...","orders":[{"rawLocationText":"...","locationId":8,"orderDate":"YYYY-MM-DD","note":"...","warning":"...","items":[{"rawText":"...","productId":1,"qty":10,"confidence":"needs_review","warning":"..."}]}]}`,
+      `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit empty note/warning, omit returnedQty if 0, omit confidence if "high"; rawSummary/warning in Vietnamese):`,
+      `{"rawSummary":"...","orders":[{"rawLocationText":"...","locationId":8,"orderDate":"YYYY-MM-DD","note":"...","warning":"...","items":[{"rawText":"...","productId":1,"qty":10,"returnedQty":2,"confidence":"needs_review","warning":"..."}]}]}`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -693,6 +695,7 @@ export class OrderAiParserService {
           rawText?: string;
           productId?: number | null;
           qty?: number;
+          returnedQty?: number;
           confidence?: string;
           warning?: string | null;
         }>;
@@ -821,9 +824,12 @@ export class OrderAiParserService {
         let anyItemNeedsReview = false;
 
         const items: ParsedAiOrderLine[] = (o.items ?? [])
-          .filter((it) => Number(it.qty) > 0)
+          .filter((it) => Number(it.qty) > 0 || Number(it.returnedQty) > 0)
           .map((it) => {
-            const qty = Math.max(1, Number(it.qty) || 1);
+            const returnedQty = Math.max(0, Number(it.returnedQty) || 0);
+            const rawQty = Math.max(0, Number(it.qty) || 0);
+            // Quy tắc đổi bù 1-1: SL giao tối thiểu bằng SL trả/đổi date
+            const qty = Math.max(1, rawQty, returnedQty);
             const candidateProdId =
               it.productId !== null && it.productId !== undefined
                 ? Number(it.productId)
@@ -856,7 +862,8 @@ export class OrderAiParserService {
               vatRate = applyVat ? Number(prod.vatRate ?? 0) : 0;
             }
 
-            const lineSub = Math.round(unitPrice * qty);
+            const billableQty = Math.max(0, qty - returnedQty);
+            const lineSub = Math.round(unitPrice * billableQty);
             const lineVat = Math.round(lineSub * (vatRate / 100));
             subtotal += lineSub;
             totalVat += lineVat;
@@ -872,6 +879,7 @@ export class OrderAiParserService {
               productName: prod?.name ?? null,
               unit: prod?.unit ?? 'Chai',
               qty,
+              returnedQty,
               unitPrice,
               vatRate,
               confidence: needsReview ? 'needs_review' : 'high',

@@ -314,7 +314,7 @@ export const DeliverySlipSingleView: React.FC<{
                         {item.quantity}
                       </td>
                       <td className="px-1 py-2.5 text-center text-slate-700 font-bold">
-                        {item.returnedQty || ''}
+                        {activeOrder.orderCode.startsWith('PXK') ? (item.returnedQty || '') : ''}
                       </td>
                       <td className="px-2 py-2.5 text-right font-semibold text-slate-900 whitespace-nowrap">
                         {priceNum.toLocaleString('vi-VN')}
@@ -407,7 +407,7 @@ export const DeliverySlipSingleView: React.FC<{
                       {item.quantity}
                     </td>
                     <td className="px-2 py-2.5 text-center text-slate-700 font-bold">
-                      {item.returnedQty || ''}
+                      {activeOrder.orderCode.startsWith('PXK') ? (item.returnedQty || '') : ''}
                     </td>
                     <td className="px-2 py-2.5 text-left text-slate-700 break-words">
                     </td>

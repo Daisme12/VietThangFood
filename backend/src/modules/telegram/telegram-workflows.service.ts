@@ -163,15 +163,16 @@ export class TelegramWorkflowsService {
 
         let validItems = 0;
         ord.items.forEach((it) => {
+          const retTag = it.returnedQty > 0 ? ` • 🔄 Trả/đổi date: <b>${it.returnedQty}</b>` : '';
           if (it.productId && it.productName) {
             validItems++;
             const warnTag = it.confidence === 'needs_review' ? ' ⚠️' : '';
             lines.push(
-              `   - ${escapeHtml(it.productName)} × <b>${it.qty}</b> (${formatVnd(it.unitPrice)})${warnTag}`,
+              `   - ${escapeHtml(it.productName)} × <b>${it.qty}</b> (${formatVnd(it.unitPrice)})${retTag}${warnTag}`,
             );
           } else {
             lines.push(
-              `   - ⚠️ <i>${escapeHtml(it.rawText)} × ${it.qty} (chưa khớp danh mục)</i>`,
+              `   - ⚠️ <i>${escapeHtml(it.rawText)} × ${it.qty}${it.returnedQty > 0 ? ` (Trả/đổi date: ${it.returnedQty})` : ''} (chưa khớp danh mục)</i>`,
             );
           }
         });
@@ -259,6 +260,7 @@ export class TelegramWorkflowsService {
             items: validItems.map((it) => ({
               productId: it.productId!,
               qtyOrdered: String(it.qty),
+              qtyReturned: String(it.returnedQty || 0),
               unitPrice: String(it.unitPrice),
               vatRate: String(it.vatRate),
             })),

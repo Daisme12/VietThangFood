@@ -193,20 +193,19 @@ export class TelegramReportsService {
     >();
     for (const o of effectiveOrders) {
       for (const it of o.items) {
-        const ordered = Number(it.qtyOrdered ?? 0);
-        const returned = Number(it.qtyReturned ?? 0);
-        const effectiveQty = Math.max(0, ordered - returned);
-        if (effectiveQty <= 0) continue;
+        // Bếp vẫn phải nấu đủ tổng SL giao đi (bao gồm cả chai bù đổi date 1-1)
+        const ordered = Math.max(0, Number(it.qtyOrdered ?? 0));
+        if (ordered <= 0) continue;
         const sku = it.product?.code || String(it.productId);
         const existing = prodMap.get(sku);
         if (existing) {
-          existing.qty += effectiveQty;
+          existing.qty += ordered;
         } else {
           prodMap.set(sku, {
             sku,
             name: it.product?.name || sku,
             unit: it.product?.unit || 'SP',
-            qty: effectiveQty,
+            qty: ordered,
           });
         }
       }

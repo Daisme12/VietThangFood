@@ -41,6 +41,7 @@ interface ParsedAiItem {
   productName: string | null;
   unit: string | null;
   qty: number;
+  returnedQty?: number;
   unitPrice: number;
   vatRate: number;
   confidence: 'high' | 'needs_review';
@@ -506,7 +507,11 @@ export const AiOrderImportPage: React.FC = () => {
     let totalVat = 0;
     let anyNeedsReview = false;
     for (const it of ord.items) {
-      const lineSub = Math.round((Number(it.unitPrice) || 0) * (Number(it.qty) || 0));
+      const billableQty = Math.max(
+        0,
+        (Number(it.qty) || 0) - (Number(it.returnedQty) || 0),
+      );
+      const lineSub = Math.round((Number(it.unitPrice) || 0) * billableQty);
       const lineVat = Math.round(lineSub * ((Number(it.vatRate) || 0) / 100));
       subtotal += lineSub;
       totalVat += lineVat;
@@ -758,6 +763,26 @@ export const AiOrderImportPage: React.FC = () => {
     );
   };
 
+  const handleChangeLineReturnedQty = (
+    ordIdx: number,
+    lineIdx: number,
+    val: string,
+  ) => {
+    const returnedQty = Math.max(0, Number(val) || 0);
+    setParsedOrders((prev) =>
+      prev.map((ord, i) => {
+        if (i !== ordIdx) return ord;
+        const updatedItems = ord.items.map((it, j) => {
+          if (j !== lineIdx) return it;
+          // Quy tắc đổi bù 1-1: đảm bảo SL giao tối thiểu >= SL trả/đổi date
+          const nextQty = Math.max(Number(it.qty) || 0, returnedQty);
+          return { ...it, qty: nextQty, returnedQty };
+        });
+        return recalcOrderTotals({ ...ord, items: updatedItems });
+      }),
+    );
+  };
+
   const handleRemoveLine = (ordIdx: number, lineIdx: number) => {
     setParsedOrders((prev) =>
       prev.map((ord, i) => {
@@ -785,6 +810,7 @@ export const AiOrderImportPage: React.FC = () => {
               productName: null,
               unit: 'Chai',
               qty: 1,
+              returnedQty: 0,
               unitPrice: 0,
               vatRate: 0,
               confidence: 'needs_review',
@@ -877,6 +903,7 @@ export const AiOrderImportPage: React.FC = () => {
             items: validItems.map((it) => ({
               productId: it.productId,
               qtyOrdered: String(it.qty),
+              qtyReturned: String(it.returnedQty || 0),
               unitPrice: String(it.unitPrice),
               vatRate: String(it.vatRate),
             })),
@@ -1567,12 +1594,13 @@ export const AiOrderImportPage: React.FC = () => {
                       <table className="min-w-full divide-y divide-slate-200 text-xs">
                         <thead className="bg-slate-50 text-slate-500 font-extrabold uppercase text-[10.5px]">
                           <tr>
-                            <th className="px-4 py-2.5 text-left w-[24%]">Tên HH (Tin nhắn gốc)</th>
-                            <th className="px-4 py-2.5 text-left w-[38%]">Sản phẩm khớp MySQL</th>
-                            <th className="px-3 py-2.5 text-center w-24">SL</th>
-                            <th className="px-3 py-2.5 text-center w-20">ĐVT</th>
-                            <th className="px-3 py-2.5 text-right w-28">Giá</th>
-                            <th className="px-4 py-2.5 text-right w-32">Tổng</th>
+                            <th className="px-4 py-2.5 text-left w-[22%]">Tên HH (Tin nhắn gốc)</th>
+                            <th className="px-4 py-2.5 text-left w-[34%]">Sản phẩm khớp MySQL</th>
+                            <th className="px-3 py-2.5 text-center w-22">SL giao</th>
+                            <th className="px-3 py-2.5 text-center w-24 text-rose-600">SL trả/đổi</th>
+                            <th className="px-3 py-2.5 text-center w-18">ĐVT</th>
+                            <th className="px-3 py-2.5 text-right w-26">Giá</th>
+                            <th className="px-4 py-2.5 text-right w-28">Tổng</th>
                             <th className="px-3 py-2.5 text-center w-14">Xóa</th>
                           </tr>
                         </thead>
@@ -1648,6 +1676,28 @@ export const AiOrderImportPage: React.FC = () => {
                                     className="w-20 h-9 px-2 rounded-lg border border-slate-300 text-center font-black text-blue-700 focus:border-blue-500 focus:outline-none"
                                   />
                                 </td>
+                                <td className="px-3 py-2.5 align-top text-center">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    disabled={ord.skipped}
+                                    value={it.returnedQty || ''}
+                                    placeholder="0"
+                                    onChange={(e) =>
+                                      handleChangeLineReturnedQty(
+                                        ordIdx,
+                                        lineIdx,
+                                        e.target.value,
+                                      )
+                                    }
+                                    className={`w-20 h-9 px-2 rounded-lg border text-center font-bold focus:outline-none ${
+                                      (it.returnedQty || 0) > 0
+                                        ? 'border-rose-300 bg-rose-50/70 text-rose-700 focus:border-rose-500'
+                                        : 'border-slate-200 bg-white text-slate-600 focus:border-rose-400'
+                                    }`}
+                                  />
+                                </td>
                                 <td className="px-3 py-2.5 align-top text-center pt-4 font-semibold text-slate-600">
                                   {it.unit || 'Chai'}
                                 </td>
@@ -1655,7 +1705,12 @@ export const AiOrderImportPage: React.FC = () => {
                                   {formatCurrencyVnd(it.unitPrice)}
                                 </td>
                                 <td className="px-4 py-2.5 align-top text-right pt-4 font-extrabold text-slate-900 whitespace-nowrap">
-                                  {formatCurrencyVnd(Math.round(it.unitPrice * it.qty))}
+                                  {formatCurrencyVnd(
+                                    Math.round(
+                                      it.unitPrice *
+                                        Math.max(0, it.qty - (it.returnedQty || 0)),
+                                    ),
+                                  )}
                                 </td>
                                 <td className="px-3 py-2.5 align-top text-center pt-3">
                                   <button
