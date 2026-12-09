@@ -635,8 +635,8 @@ export const OrderAddPage: React.FC = () => {
           body: JSON.stringify({
             ...(numCustomerId ? { customerId: numCustomerId } : {}),
             ...(numLocationId ? { locationId: numLocationId } : {}),
-            ...(numShipperId ? { shipperId: numShipperId } : {}),
-            ...(nextShipperName ? { shipperName: nextShipperName } : {}),
+            shipperId: numShipperId ?? null,
+            shipperName: nextShipperName || null,
             orderDate: isoDate,
             deliveryAt: `${isoDate}T07:30:00.000Z`,
             note: note || '',

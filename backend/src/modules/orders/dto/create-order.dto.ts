@@ -15,6 +15,7 @@ import {
   IsString,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -142,14 +143,18 @@ export class UpdateOrderDto {
   deliveryAt?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }) =>
+    value === null || value === '' || value === undefined ? null : Number(value),
+  )
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsInt()
   @IsPositive()
-  shipperId?: number;
+  shipperId?: number | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsString()
-  shipperName?: string;
+  shipperName?: string | null;
 
   @IsOptional()
   @IsString()

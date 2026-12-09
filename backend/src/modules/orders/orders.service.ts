@@ -690,6 +690,17 @@ export class OrdersService {
           ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
         };
       } else if (
+        dto.shipperId === null &&
+        (dto.shipperName === null || dto.shipperName === '' || dto.shipperName === undefined)
+      ) {
+        // Người dùng chủ động gỡ Shipper về trống (không gắn ship) -> xóa ship & đặt tiền ship = 0
+        pxkShipUpdate = {
+          shipperId: null,
+          shipperName: null,
+          shipFeeType: 'fixed',
+          shippingFee: ZERO_DEC,
+        };
+      } else if (
         order.kind === 'pxk' &&
         (dto.items !== undefined ||
           dto.locationId !== undefined ||
