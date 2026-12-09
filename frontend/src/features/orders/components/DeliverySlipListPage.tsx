@@ -831,8 +831,8 @@ export const DeliverySlipListPage: React.FC = () => {
     targetList.forEach((o) => {
       o.items.forEach((it) => {
         const key = it.sku || it.name;
-        // Yêu cầu: "Xem đơn bếp ở đây là tổng số lượng thực tế đi giao (đã trừ hàng trả)"
-        const effectiveQty = Math.max(0, it.quantity - (it.returnedQty || 0));
+        // Tổng số lượng thực tế cần chuẩn bị đi giao (bao gồm cả chai bù đổi date 1-1)
+        const effectiveQty = Math.max(0, Number(it.quantity) || 0);
         if (effectiveQty <= 0) return;
 
         const sourceItem: ProductionSourceOrder = {

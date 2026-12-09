@@ -47,7 +47,9 @@ interface ProductProfitLossRow {
   category: string;
   unit: string;
   pxkCount: number;
-  totalPxkQty: number;
+  totalPxkQty: number; // = GH - TH (cho phép âm)
+  totalDeliveredQty: number; // Tổng SL giao hàng (GH)
+  totalReturnedQty: number; // Tổng SL trả hàng / đổi date (TH)
   avgSellPrice: number;
   totalPxkRevenue: number; // Tổng tiền bán PXK
   unitCostPrice: number; // Giá cost / 1 SP
@@ -229,6 +231,7 @@ export const CustomerDebtReportPage: React.FC = () => {
         pxkIds: Set<string>;
         totalPxkQty: number;
         totalDeliveredQty: number;
+        totalReturnedQty: number;
         totalPxkRevenue: number;
       }
     >();
@@ -239,14 +242,13 @@ export const CustomerDebtReportPage: React.FC = () => {
 
         const key = it.sku || it.name;
         const deliveredQty = Math.max(0, Number(it.quantity) || 0);
-        const billableQty = Math.max(
-          0,
-          deliveredQty - (Number(it.returnedQty) || 0),
-        );
-        if (deliveredQty <= 0) return;
+        const returnedQty = Math.max(0, Number(it.returnedQty) || 0);
+        if (deliveredQty <= 0 && returnedQty <= 0) return;
 
+        // Cho phép âm khi SL trả (TH) > SL giao (GH)
+        const netQty = deliveredQty - returnedQty;
         const sellPrice = Number(it.price) || 0;
-        const lineRevenue = billableQty * sellPrice;
+        const lineRevenue = netQty * sellPrice;
 
         const existing = map.get(key);
         if (!existing) {
@@ -256,14 +258,16 @@ export const CustomerDebtReportPage: React.FC = () => {
             category: it.category || 'CHẾ BIẾN',
             unit: it.unit || 'Chai',
             pxkIds: new Set([ord.id]),
-            totalPxkQty: billableQty,
+            totalPxkQty: netQty,
             totalDeliveredQty: deliveredQty,
+            totalReturnedQty: returnedQty,
             totalPxkRevenue: lineRevenue,
           });
         } else {
           existing.pxkIds.add(ord.id);
-          existing.totalPxkQty += billableQty;
+          existing.totalPxkQty += netQty;
           existing.totalDeliveredQty += deliveredQty;
+          existing.totalReturnedQty += returnedQty;
           existing.totalPxkRevenue += lineRevenue;
         }
       });
@@ -282,7 +286,7 @@ export const CustomerDebtReportPage: React.FC = () => {
       })
       .map((r) => {
         const avgSellPrice =
-          r.totalPxkQty > 0 ? Math.round(r.totalPxkRevenue / r.totalPxkQty) : 0;
+          r.totalPxkQty !== 0 ? Math.round(r.totalPxkRevenue / r.totalPxkQty) : 0;
 
         // Lấy Giá Cost từ sản phẩm hoặc công thức 1 mẻ
         let unitCostPrice = costPriceMap.get(r.sku) || 0;
@@ -313,6 +317,8 @@ export const CustomerDebtReportPage: React.FC = () => {
           unit: r.unit,
           pxkCount: r.pxkIds.size,
           totalPxkQty: r.totalPxkQty,
+          totalDeliveredQty: r.totalDeliveredQty,
+          totalReturnedQty: r.totalReturnedQty,
           avgSellPrice,
           totalPxkRevenue: r.totalPxkRevenue,
           unitCostPrice,
@@ -329,6 +335,8 @@ export const CustomerDebtReportPage: React.FC = () => {
     return profitLossRows.reduce(
       (acc, r) => {
         acc.totalQty += r.totalPxkQty;
+        acc.totalDeliveredQty += r.totalDeliveredQty;
+        acc.totalReturnedQty += r.totalReturnedQty;
         acc.totalRevenue += r.totalPxkRevenue;
         acc.totalCost += r.totalCostAmount;
         acc.totalProfit += r.profitAmount;
@@ -336,6 +344,8 @@ export const CustomerDebtReportPage: React.FC = () => {
       },
       {
         totalQty: 0,
+        totalDeliveredQty: 0,
+        totalReturnedQty: 0,
         totalRevenue: 0,
         totalCost: 0,
         totalProfit: 0,
@@ -698,13 +708,40 @@ export const CustomerDebtReportPage: React.FC = () => {
                       <td className="px-3 py-3 text-center text-slate-600 font-medium">
                         {row.unit}
                       </td>
-                      <td className="px-4 py-3 text-right font-black text-slate-900 text-sm whitespace-nowrap">
-                        {fmtSpace(row.totalPxkQty)}
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div
+                          className={`font-black text-sm ${
+                            row.totalPxkQty < 0 ? 'text-rose-600' : 'text-slate-900'
+                          }`}
+                        >
+                          {fmtSpace(row.totalPxkQty)}
+                        </div>
+                        <div className="text-[10.5px] font-medium text-slate-400 mt-0.5">
+                          (GH:{' '}
+                          <span className="font-bold text-slate-600">
+                            {fmtSpace(row.totalDeliveredQty)}
+                          </span>
+                          {' • '}TH:{' '}
+                          <span
+                            className={
+                              row.totalReturnedQty > 0
+                                ? 'font-bold text-rose-500'
+                                : 'font-semibold text-slate-500'
+                            }
+                          >
+                            {fmtSpace(row.totalReturnedQty)}
+                          </span>
+                          )
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right font-medium text-slate-700 whitespace-nowrap">
                         {fmtSpace(row.avgSellPrice)}
                       </td>
-                      <td className="px-4 py-3 text-right font-extrabold text-blue-700 bg-blue-50/30 whitespace-nowrap">
+                      <td
+                        className={`px-4 py-3 text-right font-extrabold bg-blue-50/30 whitespace-nowrap ${
+                          row.totalPxkRevenue < 0 ? 'text-rose-600' : 'text-blue-700'
+                        }`}
+                      >
                         {fmtSpace(row.totalPxkRevenue)}
                       </td>
                       <td className="px-4 py-3 text-right font-medium text-slate-700 whitespace-nowrap">
@@ -736,8 +773,17 @@ export const CustomerDebtReportPage: React.FC = () => {
                 <td colSpan={3} className="px-4 py-3.5 text-right uppercase tracking-wider">
                   TỔNG CỘNG ({profitLossRows.length} MẶT HÀNG):
                 </td>
-                <td className="px-4 py-3.5 text-right text-sm font-black text-white">
-                  {fmtSpace(summary.totalQty)}
+                <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                  <div className="text-sm font-black text-white">
+                    {fmtSpace(summary.totalQty)}
+                  </div>
+                  <div className="text-[10.5px] font-medium text-slate-400 mt-0.5">
+                    (GH: <span className="text-slate-200 font-bold">{fmtSpace(summary.totalDeliveredQty)}</span>
+                    {' • '}TH:{' '}
+                    <span className={summary.totalReturnedQty > 0 ? 'text-rose-300 font-bold' : 'text-slate-300'}>
+                      {fmtSpace(summary.totalReturnedQty)}
+                    </span>)
+                  </div>
                 </td>
                 <td className="px-4 py-3.5 text-right text-slate-400">—</td>
                 <td className="px-4 py-3.5 text-right text-sm font-black text-blue-300">

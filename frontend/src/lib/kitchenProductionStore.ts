@@ -640,7 +640,8 @@ export function getKitchenProductionList(
   matchingOrders.forEach((order) => {
     order.items.forEach((it) => {
       const key = it.sku || it.name;
-      const effectiveQty = Math.max(0, Number(it.quantity) - Number(it.returnedQty || 0));
+      // Bếp vẫn phải nấu đủ tổng SL giao đi (bao gồm cả chai bù đổi date 1-1)
+      const effectiveQty = Math.max(0, Number(it.quantity) || 0);
       if (effectiveQty <= 0) return;
 
       if (!productMap.has(key)) {

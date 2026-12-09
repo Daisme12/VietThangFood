@@ -75,7 +75,7 @@ export function buildAgentToolDeclarations() {
         {
           name: 'create_order_draft',
           description:
-            'Khi người dùng muốn lên đơn / tạo phiếu giao hàng mới từ tin nhắn hoặc ảnh vừa gửi. Hệ thống sẽ tách đơn và hiện nút Xác nhận.',
+            'Khi người dùng muốn lên đơn / tạo phiếu giao hàng mới HOẶC báo hàng trả / đổi date cho 1 địa điểm (VD: "Umart: 11 macchiato, 13 hồng ts đổi date") từ tin nhắn hoặc ảnh vừa gửi. Hệ thống sẽ tách đơn (kèm SL trả/đổi date) và hiện nút Xác nhận.',
           parameters: {
             type: 'OBJECT',
             properties: {

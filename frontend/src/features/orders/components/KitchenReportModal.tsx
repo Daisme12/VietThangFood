@@ -1,10 +1,14 @@
-import React, { useMemo, useEffect, useState } from 'react';
+import React, { useMemo, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FireOutlined,
   PrinterOutlined,
+  FilePdfOutlined,
+  LoadingOutlined,
   CloseOutlined,
 } from '@ant-design/icons';
+import { toCanvas } from 'html-to-image';
+import { jsPDF } from 'jspdf';
 import { ProductionSourceOrder } from '../../../lib/kitchenProductionStore';
 import { ProductOrderLocationsModal } from '../../kitchen/ProductOrderLocationsModal';
 
@@ -34,9 +38,14 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
   onClose,
   items,
   title = 'TỔNG HỢP SỐ LƯỢNG THỰC TẾ ĐI GIAO (TỔNG ĐƠN HÀNG)',
-  subtitle = 'Tổng số lượng hàng hóa thực tế cần chuẩn bị đi giao từ các phiếu giao hàng đã duyệt (đã trừ hàng trả)',
+  subtitle = 'Tổng số lượng hàng hóa thực tế cần chuẩn bị đi giao từ các phiếu giao hàng đã duyệt (bao gồm cả hàng bù đổi date)',
+  reportDate,
+  deliveryDate,
   totalOrdersCount,
 }) => {
+  const [selectedProduct, setSelectedProduct] = useState<KitchenItemSummary | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const pdfCaptureRef = useRef<HTMLDivElement>(null);
   // Đóng khi nhấn phím ESC
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -67,7 +76,45 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
     return Math.max(...items.map((i) => i.orderCount), 0);
   }, [totalOrdersCount, items]);
 
-  const [selectedProduct, setSelectedProduct] = useState<KitchenItemSummary | null>(null);
+  const handleExportPdf = async () => {
+    if (exportingPdf || items.length === 0 || !pdfCaptureRef.current) return;
+    setExportingPdf(true);
+    try {
+      const node = pdfCaptureRef.current;
+      const canvas = await toCanvas(node, {
+        pixelRatio: 2,
+        backgroundColor: '#ffffff',
+        cacheBust: true,
+      });
+
+      const pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
+      });
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+      const marginX = 10;
+      const marginY = 8;
+      const availW = pageW - marginX * 2;
+      const availH = pageH - marginY * 2;
+
+      const ratio = Math.min(availW / canvas.width, availH / canvas.height);
+      const imgW = canvas.width * ratio;
+      const imgH = canvas.height * ratio;
+      const offsetX = marginX + (availW - imgW) / 2;
+
+      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', offsetX, marginY, imgW, imgH);
+      const rawDate = (deliveryDate || reportDate || new Date().toLocaleDateString('vi-VN'))
+        .replace(/[^\dA-Za-z_-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      pdf.save(`Tong-Don-Hang-${rawDate || 'PDF'}.pdf`);
+    } catch (err) {
+      console.error('Lỗi xuất PDF tổng đơn hàng:', err);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -196,6 +243,21 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
               </span>
             </div>
 
+            {/* Nút Xuất PDF */}
+            <button
+              type="button"
+              disabled={exportingPdf || items.length === 0}
+              onClick={() => void handleExportPdf()}
+              className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-xs"
+            >
+              {exportingPdf ? (
+                <LoadingOutlined className="text-sm" />
+              ) : (
+                <FilePdfOutlined className="text-sm" />
+              )}
+              <span>{exportingPdf ? 'Đang xuất PDF...' : 'Xuất PDF'}</span>
+            </button>
+
             {/* Nút In đơn bếp ở đầu */}
             <button
               type="button"
@@ -231,7 +293,6 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-[#0f172a] text-white font-bold uppercase tracking-wider sticky top-0 z-10 shadow-xs">
                     <tr>
-                      <th className="px-4 py-3 w-32 text-left">MÃ SP</th>
                       <th className="px-4 py-3 text-left">TÊN</th>
                       <th className="px-4 py-3 w-28 text-right">SỐ LƯỢNG</th>
                     </tr>
@@ -244,9 +305,6 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
                         className="hover:bg-blue-50/70 transition-colors cursor-pointer group"
                         title="Click để xem các điểm đặt mặt hàng này"
                       >
-                        <td className="px-4 py-2.5 font-medium text-slate-500 text-xs whitespace-nowrap">
-                          {item.sku}
-                        </td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-bold text-slate-900 uppercase text-xs group-hover:text-blue-700 transition">
@@ -271,7 +329,6 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-[#0f172a] text-white font-bold uppercase tracking-wider sticky top-0 z-10 shadow-xs">
                     <tr>
-                      <th className="px-4 py-3 w-32 text-left">MÃ SP</th>
                       <th className="px-4 py-3 text-left">TÊN</th>
                       <th className="px-4 py-3 w-28 text-right">SỐ LƯỢNG</th>
                     </tr>
@@ -285,9 +342,6 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
                           className="hover:bg-blue-50/70 transition-colors cursor-pointer group"
                           title="Click để xem các điểm đặt mặt hàng này"
                         >
-                          <td className="px-4 py-2.5 font-medium text-slate-500 text-xs whitespace-nowrap">
-                            {item.sku}
-                          </td>
                           <td className="px-4 py-2.5">
                             <div className="flex items-center justify-between gap-1">
                               <span className="font-bold text-slate-900 uppercase text-xs group-hover:text-blue-700 transition">
@@ -306,7 +360,7 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
                     ) : (
                       <tr>
                         <td
-                          colSpan={3}
+                          colSpan={2}
                           className="px-4 py-8 text-center text-slate-400 italic"
                         >
                           Hết danh sách
@@ -329,6 +383,78 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
         />
       </div>
 
+      {/* KHUNG ẨN NGOÀI MÀN HÌNH ĐỂ CHỤP XUẤT PDF SẮC NÉT 1 TRANG A4 NGANG */}
+      <div
+        className="print-hidden"
+        style={{
+          position: 'fixed',
+          left: '-10000px',
+          top: 0,
+          width: '1120px',
+          pointerEvents: 'none',
+          opacity: 1,
+        }}
+      >
+        <div ref={pdfCaptureRef} className="bg-white p-6 text-slate-900">
+          <div className="text-center mb-4">
+            <h1 className="text-xl font-black uppercase tracking-wide text-slate-900">
+              {title}
+            </h1>
+            <div className="mt-1 text-xs font-semibold text-slate-600">
+              Tổng đơn hàng: <b>{effectiveOrdersCount} đơn</b> • <b>{items.length} món</b> •{' '}
+              <span className="text-rose-600 font-black">
+                {grandTotalQty.toLocaleString('vi-VN')} SP
+              </span>
+              {deliveryDate || reportDate ? ` • Ngày: ${deliveryDate || reportDate}` : ''}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-5 items-start">
+            <table className="w-full text-left text-xs border-collapse border border-slate-800">
+              <thead>
+                <tr className="bg-[#0f172a] text-white font-extrabold uppercase">
+                  <th className="px-3 py-2 border border-slate-700 text-left">TÊN</th>
+                  <th className="px-3 py-2 border border-slate-700 w-24 text-right">SỐ LƯỢNG</th>
+                </tr>
+              </thead>
+              <tbody>
+                {leftItems.map((item, idx) => (
+                  <tr key={item.sku || idx} className="border-b border-slate-300">
+                    <td className="px-3 py-2 border-r border-slate-300 font-bold uppercase text-slate-900">
+                      {item.name}
+                    </td>
+                    <td className="px-3 py-2 text-right font-black text-sm text-slate-900">
+                      {item.totalQty.toLocaleString('vi-VN')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <table className="w-full text-left text-xs border-collapse border border-slate-800">
+              <thead>
+                <tr className="bg-[#0f172a] text-white font-extrabold uppercase">
+                  <th className="px-3 py-2 border border-slate-700 text-left">TÊN</th>
+                  <th className="px-3 py-2 border border-slate-700 w-24 text-right">SỐ LƯỢNG</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rightItems.map((item, idx) => (
+                  <tr key={item.sku || idx} className="border-b border-slate-300">
+                    <td className="px-3 py-2 border-r border-slate-300 font-bold uppercase text-slate-900">
+                      {item.name}
+                    </td>
+                    <td className="px-3 py-2 text-right font-black text-sm text-slate-900">
+                      {item.totalQty.toLocaleString('vi-VN')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
       {/* KHUNG IN A4 RIÊNG BIỆT (CHỈ HIỂN THỊ KHI BẤM IN - KHỔ NGANG LANDSCAPE CHỮ TO RÕ) */}
       <div id="kitchen-printable-area" className="hidden">
         {/* TIÊU ĐỀ BÁO CÁO TO RÕ RÀNG */}
@@ -344,15 +470,13 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
           <table className="print-table text-xs">
             <thead>
               <tr>
-                <th style={{ width: '110px', textAlign: 'left' }}>MÃ SP</th>
                 <th style={{ textAlign: 'left' }}>TÊN</th>
-                <th style={{ width: '90px', textAlign: 'right' }}>SỐ LƯỢNG</th>
+                <th style={{ width: '100px', textAlign: 'right' }}>SỐ LƯỢNG</th>
               </tr>
             </thead>
             <tbody>
               {leftItems.map((item, idx) => (
                 <tr key={item.sku || idx} className="page-break-avoid">
-                  <td style={{ fontWeight: '600', fontSize: '11pt' }}>{item.sku}</td>
                   <td style={{ fontWeight: '800', fontSize: '12pt', textTransform: 'uppercase' }}>{item.name}</td>
                   <td style={{ textAlign: 'right', fontWeight: '900', fontSize: '14pt' }}>
                     {item.totalQty.toLocaleString('vi-VN')}
@@ -366,15 +490,13 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
           <table className="print-table text-xs">
             <thead>
               <tr>
-                <th style={{ width: '110px', textAlign: 'left' }}>MÃ SP</th>
                 <th style={{ textAlign: 'left' }}>TÊN</th>
-                <th style={{ width: '90px', textAlign: 'right' }}>SỐ LƯỢNG</th>
+                <th style={{ width: '100px', textAlign: 'right' }}>SỐ LƯỢNG</th>
               </tr>
             </thead>
             <tbody>
               {rightItems.map((item, idx) => (
                 <tr key={item.sku || idx} className="page-break-avoid">
-                  <td style={{ fontWeight: '600', fontSize: '11pt' }}>{item.sku}</td>
                   <td style={{ fontWeight: '800', fontSize: '12pt', textTransform: 'uppercase' }}>{item.name}</td>
                   <td style={{ textAlign: 'right', fontWeight: '900', fontSize: '14pt' }}>
                     {item.totalQty.toLocaleString('vi-VN')}

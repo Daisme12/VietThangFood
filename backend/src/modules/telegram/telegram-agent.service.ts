@@ -1147,7 +1147,7 @@ export class TelegramAgentService {
       `QUY TẮC:`,
       `- Trả lời ngắn gọn bằng tiếng Việt, định dạng VNĐ (VD: 1.500.000 đ). Chỉ dùng HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>.`,
       `- Luôn gọi Tool để lấy số liệu thật từ MySQL, không bịa số.`,
-      `- Lên đơn / tạo PGH -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chi tiền / đặt cọc / mua đồ (ảnh bill CK hoặc tin nhắn như "Cọc 1.000.000 mua nồi...") -> create_expense_voucher_draft. Hỏi đã chi bao nhiêu -> query_expenses. Phân tích báo cáo tài chính / lãi lỗ tháng -> analyze_financial_report. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
+      `- Lên đơn / tạo PGH / báo hàng trả hoặc đổi date (VD: "Umart: 11 macchiato, 13 hồng ts đổi date") -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chi tiền / đặt cọc / mua đồ (ảnh bill CK hoặc tin nhắn như "Cọc 1.000.000 mua nồi...") -> create_expense_voucher_draft. Hỏi đã chi bao nhiêu -> query_expenses. Phân tích báo cáo tài chính / lãi lỗ tháng -> analyze_financial_report. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
       configuredCategories.length > 0
         ? `- Danh sách loại chi mặc định (BẮT BUỘC chỉ chọn đúng 1 tên trong danh sách này khi tạo phiếu chi, TUYỆT ĐỐI KHÔNG tự bịa loại chi mới): ${configuredCategories.join(', ')}.`
         : `- Chưa có loại chi mặc định nào được cấu hình: đặt category là "Chưa phân loại", KHÔNG tự bịa tên loại chi.`,
