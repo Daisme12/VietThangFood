@@ -2,7 +2,11 @@ import React, { useState, useMemo } from 'react';
 import { Select, MenuItem, FormControl, ListSubheader } from '@mui/material';
 import { commonSelectSx, commonMenuProps } from '../../styles/commonUiTheme';
 import { SearchOutlined, PlusOutlined } from '@ant-design/icons';
-import { DateRangePicker, DateRangePickerValue } from './DateRangePicker';
+import {
+  DateRangePicker,
+  DateRangePickerValue,
+  SingleDatePicker,
+} from './DateRangePicker';
 import { getSystemToday } from '../../lib/formatters';
 import {
   MASTER_KEYS,
@@ -89,6 +93,7 @@ export interface OperationalFilterBarProps {
   // Bộ chọn ngày
   dateRange: DateRangePickerValue;
   onDateRangeChange: (val: DateRangePickerValue) => void;
+  singleDateMode?: boolean;
 
   // Preset Tabs
   activeDateTab?: string;
@@ -128,6 +133,7 @@ export interface OperationalFilterBarProps {
 export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
   dateRange,
   onDateRangeChange,
+  singleDateMode = false,
   activeDateTab = 'today',
   onDateTabChange,
   showDateTabs = true,
@@ -303,11 +309,31 @@ export const OperationalFilterBar: React.FC<OperationalFilterBarProps> = ({
       >
         {/* Ô 1: Chọn ngày */}
         <div className="w-full">
-          <DateRangePicker
-            value={dateRange}
-            onChange={onDateRangeChange}
-            className="w-full"
-          />
+          {singleDateMode ? (
+            <SingleDatePicker
+              value={
+                dateRange.from
+                  ? `${dateRange.from.getFullYear()}-${String(dateRange.from.getMonth() + 1).padStart(2, '0')}-${String(dateRange.from.getDate()).padStart(2, '0')}`
+                  : undefined
+              }
+              onChange={(nextIso) => {
+                const [y, m, d] = nextIso.split('-').map(Number);
+                if (y && m && d) {
+                  onDateRangeChange({
+                    from: new Date(y, m - 1, d, 0, 0, 0),
+                    to: new Date(y, m - 1, d, 23, 59, 59),
+                  });
+                }
+              }}
+              className="w-full"
+            />
+          ) : (
+            <DateRangePicker
+              value={dateRange}
+              onChange={onDateRangeChange}
+              className="w-full"
+            />
+          )}
         </div>
 
         {/* Ô 2: Chọn khách hàng MUI Select có Search nhanh */}

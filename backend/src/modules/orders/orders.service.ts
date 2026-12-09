@@ -777,13 +777,44 @@ export class OrdersService {
         },
       });
 
+      // Nếu đổi ngày (orderDate) trên PXK hoặc PGH -> tự động đồng bộ ngày sang phiếu liên kết (PGH gốc <-> PXK con)
+      let hasChildPxkSynced = false;
+      if (
+        dto.orderDate !== undefined &&
+        order.orderDate.toISOString().slice(0, 10) !==
+          updated.orderDate.toISOString().slice(0, 10)
+      ) {
+        const syncedDateData = {
+          orderDate: updated.orderDate,
+          ...(dto.deliveryAt !== undefined
+            ? { deliveryAt: updated.deliveryAt }
+            : {}),
+        };
+        if (updated.kind === 'pxk' && updated.parentOrderId) {
+          await tx.order.updateMany({
+            where: { id: updated.parentOrderId, isHidden: false },
+            data: syncedDateData,
+          });
+        } else if (updated.kind !== 'pxk') {
+          const childRes = await tx.order.updateMany({
+            where: {
+              parentOrderId: updated.id,
+              kind: 'pxk',
+              isHidden: false,
+            },
+            data: syncedDateData,
+          });
+          hasChildPxkSynced = childRes.count > 0;
+        }
+      }
+
       return {
         orderId: updated.id.toString(),
         code: updated.code,
         status: updated.status,
         totalAmount: updated.totalAmount.toFixed(2),
         message: `Đã cập nhật đơn hàng ${updated.code}.`,
-        _syncPxkKind: updated.kind,
+        _syncPxkKind: hasChildPxkSynced ? 'pxk' : updated.kind,
         _syncOldDate: order.orderDate,
         _syncNewDate: updated.orderDate,
         _syncUserId: updated.createdBy,

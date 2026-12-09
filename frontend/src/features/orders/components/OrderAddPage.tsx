@@ -811,6 +811,7 @@ export const OrderAddPage: React.FC = () => {
           <OperationalFilterBar
             dateRange={dateRange}
             onDateRangeChange={setDateRange}
+            singleDateMode={true}
             showDateTabs={false}
             columns={2}
             customer={customer}
