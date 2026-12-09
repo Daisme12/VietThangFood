@@ -87,7 +87,7 @@ export class OrderAiParserService {
 
   private get geminiModel(): string {
     const cleaned = (process.env.GEMINI_MODEL ?? '').trim().replace(/^models\//i, '');
-    return resolveGeminiModel(cleaned, 'gemini-3.8-flash');
+    return resolveGeminiModel(cleaned, 'gemini-3.5-flash-lite');
   }
 
   private normalizePhrase(phrase: string): string {
@@ -260,6 +260,7 @@ export class OrderAiParserService {
           id: true,
           code: true,
           name: true,
+          packageSpec: true,
           unit: true,
           price: true,
           vatRate: true,
@@ -325,13 +326,21 @@ export class OrderAiParserService {
       }
     }
 
-    // Danh sách Lớp 1 (Khóa cứng danh mục — bỏ khoảng trắng/nhãn thừa nhưng giữ đủ mã, đơn vị, KH & địa chỉ)
+    // Danh sách Lớp 1 (Khóa cứng danh mục — bỏ khoảng trắng/nhãn thừa nhưng giữ đủ mã, đơn vị, quy cách đóng gói, KH & địa chỉ)
     const productCatalogText = products
-      .map((p) => `${p.id}|${p.code}|${p.name}(${p.unit})`)
+      .map((p) =>
+        `${p.id}|${p.code}|${p.name}(${p.unit})${p.packageSpec ? `[${p.packageSpec}]` : ''}`,
+      )
       .join('\n');
 
+    // Bỏ địa chỉ dài để giảm ~70% input tokens (từ ~9.200 xuống ~2.700 token -> nằm gọn dưới giới hạn 7.000 ITPM miễn phí của Groq)
     const locationCatalogText = locations
-      .map((l) => `${l.id}|${l.name}|${l.customer?.name ?? ''}|${l.address ?? ''}`)
+      .map((l) => {
+        const cust = (l.customer?.name ?? '').trim();
+        const showCust =
+          cust && !l.name.toLowerCase().includes(cust.toLowerCase());
+        return showCust ? `${l.id}|${l.name}|${cust}` : `${l.id}|${l.name}`;
+      })
       .join('\n');
 
     // Danh sách Lớp 2 (Từ điển viết tắt tự học — định dạng gọn)
@@ -352,16 +361,17 @@ export class OrderAiParserService {
       `ERP order parser for VietThangFood (Vietnamese bottled drinks). Extract delivery orders from text, Excel rows, or table images into minified JSON.`,
       `RULES:`,
       `1. ONLY pick productId from PRODUCTS and locationId from LOCATIONS. Never invent IDs. If uncertain -> null + confidence:"needs_review" + short Vietnamese warning.`,
-      `2. Understand Vietnamese orders: even splits (e.g. "60 chia đều 6 loại" -> qty 10 each); synonyms: nhài=lài, ô long=olong, nướng=trà sữa nướng, matcha=trà sữa matcha, ngô=sữa ngô; merged table cells (col1=location/warehouse name applies to all right product rows until next location, ignore col2 address unless col1 is generic like "LONGWANG"/"TIANLONG" needing col2 to disambiguate, skip bottom total rows without product name like "401"); ERP/MISA purchase slips ("KHO YÊU CẦU MUA HÀNG NCC"/"ĐƠN HÀNG"): take location/warehouse from header "Bộ phận" or "Nơi nhận" (ignore company header & "Nhà cung cấp"/"Tên NCC"), take product from "Tên vật tư" and qty from "Số lượng" (note: "24,000"/"25,000"/"20,000" on these slips uses 3 decimal places = 24/25/20, NOT thousands; ignore "Tiền hàng/Thuế/Tổng cộng"); delivery notes (e.g. "GỬI NGÕ 168 KIM GIANG", phone numbers) -> order "note".`,
+      `2. Understand Vietnamese orders: even splits (e.g. "60 chia đều 6 loại" -> qty 10 each); synonyms: nhài=lài, ô long=olong, nướng=trà sữa nướng, matcha=trà sữa matcha, ngô=sữa ngô; size/type sub-headers inside an order (e.g. "Chai 250ml", "Loại 1000", "Loại 330ml", "Size 500ml") are NOT new locations — keep all items under the SAME current order/location and apply that ml size to items below it; merged table cells (col1=location/warehouse name applies to all right product rows until next location, ignore col2 address unless col1 is generic like "LONGWANG"/"TIANLONG" needing col2 to disambiguate, skip bottom total rows without product name like "401"); ERP/MISA purchase slips ("KHO YÊU CẦU MUA HÀNG NCC"/"ĐƠN HÀNG"): take location/warehouse from header "Bộ phận" or "Nơi nhận" (ignore company header & "Nhà cung cấp"/"Tên NCC"), take product from "Tên vật tư" and qty from "Số lượng" (note: "24,000"/"25,000"/"20,000" on these slips uses 3 decimal places = 24/25/20, NOT thousands; ignore "Tiền hàng/Thuế/Tổng cộng"); delivery notes (e.g. "GỬI NGÕ 168 KIM GIANG", phone numbers) -> order "note".`,
       `3. Missing size(ml) priority: (1) ALIASES, (2) HABITS for that locationId, (3) best-fit productId with confidence:"needs_review", warning:"Thiếu ml, kiểm tra size".`,
       `4. Default orderDate="${defaultOrderDate}" (YYYY-MM-DD). "ngày mai" = ${todayVn} + 1 day.`,
       defaultLoc
         ? `5. Default locationId=${defaultLoc.id} (${defaultLoc.name}) if no location mentioned.`
         : `5. If no location mentioned -> locationId:null, rawLocationText:"". `,
       `6. Returns / date swaps ("đổi date","trả hàng","hàng trả","gửi lại","bù date","hết date"): 1-for-1 free replacement -> "qty"=TOTAL bottles to deliver (new + replacement), "returnedQty"=returned/swapped bottles (omit if 0). Pure swap e.g. "11 macchiato, 13 hồng ts gửi lại đổi date" -> qty:11,returnedQty:11 and qty:13,returnedQty:13 (note:"Đổi date"). Mixed e.g. "20 macchiato + đổi date 5 macchiato" -> merge into qty:25,returnedQty:5.`,
-      `PRODUCTS(id|code|name(unit)):`,
+      `7. Pack/case conversion ("lốc","dây","thùng"): if product has [Lốc N] or [Thùng N] and order uses packs (e.g. "2 lốc", "3 thùng"), multiply by N into unit qty (e.g. "2 lốc" + [Lốc 6] -> qty:12; "3 lốc" + [Lốc 10] -> qty:30). If ordered in bottles/plain numbers ("12 chai"/"12 nướng"), DO NOT multiply. If order says "lốc/thùng" for a product WITHOUT [Lốc/Thùng N], still output the item normally with raw number as qty, confidence:"needs_review", warning:"Chưa có quy cách đóng gói — kiểm tra lại SL".`,
+      `PRODUCTS(id|code|name(unit)[pack]):`,
       productCatalogText || 'none',
-      `LOCATIONS(id|name|customer|address):`,
+      `LOCATIONS(id|name[|customer]):`,
       locationCatalogText || 'none',
       aliasLines.length > 0 ? `ALIASES(p=productId,l=locationId): ${aliasLines.join(' ')}` : '',
       locationHabitsLines.length > 0 ? `HABITS(locId:[prodIds]): ${locationHabitsLines.join(' ')}` : '',
@@ -534,16 +544,18 @@ export class OrderAiParserService {
         });
       }
 
-      const buildGeminiBody = (modelName: string, disableThinking: boolean) => {
+      const buildGeminiBody = (
+        modelName: string,
+        thinkingMode: 'minimal' | 'low' | 'none',
+      ) => {
         const generationConfig: Record<string, unknown> = {
           temperature: 0.1,
           responseMimeType: 'application/json',
           maxOutputTokens: 4096,
         };
-        if (disableThinking) {
-          // Gemini 3.x dùng thinkingLevel: 'minimal'; Gemini 2.5 dùng thinkingBudget: 0
+        if (thinkingMode !== 'none') {
           generationConfig.thinkingConfig = /^gemini-3/i.test(modelName)
-            ? { thinkingLevel: 'minimal' }
+            ? { thinkingLevel: thinkingMode }
             : { thinkingBudget: 0 };
         }
         return JSON.stringify({
@@ -560,25 +572,32 @@ export class OrderAiParserService {
         });
       };
 
-      let useNoThinking = true;
-      const callGemini = (modelName: string) => {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(this.geminiApiKey)}`;
-        return this.fetchJsonWithTimeout(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: buildGeminiBody(modelName, useNoThinking),
-        });
+      let modelName = this.geminiModel;
+      let thinkingMode: 'minimal' | 'low' | 'none' = 'minimal';
+      const callGemini = (mName: string) => {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mName)}:generateContent?key=${encodeURIComponent(this.geminiApiKey)}`;
+        return this.fetchJsonWithTimeout(
+          endpoint,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: buildGeminiBody(mName, thinkingMode),
+          },
+          45_000,
+        );
       };
 
-      let modelName = this.geminiModel;
       let { response, json } = await callGemini(modelName);
 
-      // Nếu model không hỗ trợ thinkingConfig → tự bỏ thinkingConfig và thử lại ngay
+      // Nếu model không hỗ trợ thinkingLevel hiện tại → hạ từ minimal -> low -> none
       if (!response.ok) {
         const errMsg: string = json?.error?.message || `HTTP ${response.status}`;
-        if (/thinking/i.test(errMsg) && useNoThinking) {
-          this.logger.warn(`Gemini (${modelName}) không hỗ trợ thinkingConfig (${errMsg}), thử lại không kèm thinkingConfig...`);
-          useNoThinking = false;
+        if (/thinking/i.test(errMsg)) {
+          const nextMode: 'low' | 'none' = thinkingMode === 'minimal' ? 'low' : 'none';
+          this.logger.warn(
+            `Gemini (${modelName}) không hỗ trợ thinkingMode=${thinkingMode} (${errMsg}), thử lại với ${nextMode}...`,
+          );
+          thinkingMode = nextMode;
           ({ response, json } = await callGemini(modelName));
         }
       }
@@ -716,7 +735,37 @@ export class OrderAiParserService {
       );
     }
 
-    const rawOrders = Array.isArray(parsedJson.orders) ? parsedJson.orders : [];
+    const rawOrdersInitial = Array.isArray(parsedJson.orders) ? parsedJson.orders : [];
+
+    // Gộp lại nếu AI lỡ tách tiêu đề size (VD: "Chai 250ml", "Loại 1000ml", "Size 330") thành đơn riêng
+    const isSizeSubHeader = (txt?: string) => {
+      const cleaned = (txt || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[:\-.,]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!cleaned) return false;
+      return /^(?:loai|chai|size|co|binh|hu|can|ly|coc|loc|thung|hang|nhom)?\s*\d+\s*(?:ml|l|lit)?$/i.test(
+        cleaned,
+      );
+    };
+
+    const rawOrders: typeof rawOrdersInitial = [];
+    for (const ord of rawOrdersInitial) {
+      if (
+        rawOrders.length > 0 &&
+        !ord.locationId &&
+        isSizeSubHeader(ord.rawLocationText)
+      ) {
+        const prev = rawOrders[rawOrders.length - 1];
+        prev.items = [...(prev.items ?? []), ...(ord.items ?? [])];
+        if (ord.note && !prev.note) prev.note = ord.note;
+        continue;
+      }
+      rawOrders.push(ord);
+    }
 
     // 2. Hậu kiểm chặt chẽ với MySQL + fallback khớp từ khóa thông minh + tự tính giá khu vực, VAT, Shipper
     const normalizeVn = (str: string) =>

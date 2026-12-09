@@ -135,7 +135,7 @@ export class ProductsService {
         ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.packageSpec !== undefined
-          ? { packageSpec: dto.packageSpec }
+          ? { packageSpec: dto.packageSpec?.trim() || null }
           : {}),
         ...(dto.unit !== undefined ? { unit: this.normalizeUnit(dto.unit) } : {}),
         ...(dto.costPrice !== undefined

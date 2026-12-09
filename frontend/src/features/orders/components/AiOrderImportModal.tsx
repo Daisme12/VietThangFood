@@ -632,7 +632,7 @@ export const AiOrderImportPage: React.FC = () => {
     const timeoutId = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, 40_000);
+    }, 60_000);
 
     try {
       setIsParsing(true);

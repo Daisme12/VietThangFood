@@ -34,6 +34,7 @@ export interface MasterProduct {
   code: string;
   name: string;
   categoryId: string;
+  packageSpec?: string;
   unit: string;
   costPrice?: number;
   price: number;
@@ -259,6 +260,7 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
         code: p.code,
         name: p.name,
         categoryId: String(p.categoryId),
+        packageSpec: p.packageSpec ?? '',
         unit: formatUnit(p.unit),
         costPrice: Number(p.costPrice ?? 0),
         price: Number(p.price ?? 0),
@@ -457,6 +459,7 @@ async function pushUpsertToBackend(
         categoryId: Number(item.categoryId) || 1,
         code: item.code,
         name: item.name,
+        packageSpec: (item.packageSpec ?? '').trim(),
         unit: formatUnit(item.unit),
         costPrice: Number(item.costPrice ?? 0),
         price: Number(item.price ?? 0),
@@ -495,6 +498,7 @@ async function pushUpsertToBackend(
       const payload = {
         code: item.code,
         name: item.name,
+        packageSpec: (item.packageSpec ?? '').trim(),
         unit: formatUnit(item.unit),
         unitPrice: Number(item.price ?? 0),
         minStock: Number(item.minStock ?? 0),

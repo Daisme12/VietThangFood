@@ -33,7 +33,22 @@ import { formatCurrencyVnd } from '../../lib/formatters';
 import { getUnifiedOrdersList } from '../../lib/kitchenProductionStore';
 import { httpRequest } from '../../lib/httpClient';
 import { showNotify } from '../../lib/notify';
+import { usePackageSpecs } from '../../lib/packageSpecsStore';
 import { commonSelectSx, commonMenuProps } from '../../styles/commonUiTheme';
+
+function normalizePackageSpec(raw?: string): string {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  const low = s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (low === '6' || low === 'loc 6' || low === 'loc6') return 'Lốc 6';
+  if (low === '10' || low === 'loc 10' || low === 'loc10') return 'Lốc 10';
+  if (low === '12' || low === 'loc 12' || low === 'loc12') return 'Lốc 12';
+  if (low === '24' || low === 'thung 24' || low === 'thung24') return 'Thùng 24';
+  return s;
+}
 
 export const ProductListPage: React.FC = () => {
   const navigate = useNavigate();
@@ -41,6 +56,45 @@ export const ProductListPage: React.FC = () => {
   const cats = useMasterList<MasterCategory>(MASTER_KEYS.categories);
   const mats = useMasterList<MasterMaterial>(MASTER_KEYS.materials);
   const suppliers = useMasterList<MasterSupplier>(MASTER_KEYS.suppliers);
+  const packageSpecs = usePackageSpecs();
+
+  // Popup thêm nhanh / quản lý kiểu đóng gói
+  const [quickSpecOpen, setQuickSpecOpen] = useState(false);
+  const [quickSpecInput, setQuickSpecInput] = useState('');
+  const [quickSpecSaving, setQuickSpecSaving] = useState(false);
+  const [quickSpecSelectCb, setQuickSpecSelectCb] = useState<((val: string) => void) | null>(null);
+
+  const packageSpecOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of packageSpecs.list) {
+      map.set(s.toLowerCase(), s);
+    }
+    for (const p of prods.list) {
+      const sp = (p.packageSpec || '').trim();
+      if (sp && !map.has(sp.toLowerCase())) {
+        map.set(sp.toLowerCase(), sp);
+      }
+    }
+    return Array.from(map.values()).map((label) => ({ value: label, label }));
+  }, [packageSpecs.list, prods.list]);
+
+  const handleSaveQuickSpec = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = normalizePackageSpec(quickSpecInput);
+    if (!cleaned || quickSpecSaving) return;
+    setQuickSpecSaving(true);
+    try {
+      await packageSpecs.addSpec(cleaned);
+      quickSpecSelectCb?.(cleaned);
+      setQuickSpecInput('');
+      setQuickSpecOpen(false);
+      showNotify('success', `Đã lưu quy cách "${cleaned}"!`);
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Không lưu được quy cách đóng gói.');
+    } finally {
+      setQuickSpecSaving(false);
+    }
+  };
 
   // State công thức 1 mẻ khi Tạo / Sửa sản phẩm
   const [batchSize, setBatchSize] = useState<number>(50);
@@ -208,6 +262,18 @@ export const ProductListPage: React.FC = () => {
             return true;
           },
         },
+        {
+          allLabel: 'Quy cách (Tất cả)',
+          options: [
+            ...packageSpecOptions,
+            { value: '__none__', label: 'Chưa khai báo quy cách' },
+          ],
+          predicate: (r, v) => {
+            const spec = (r.packageSpec || '').trim();
+            if (v === '__none__') return !spec;
+            return spec.toLowerCase() === v.toLowerCase();
+          },
+        },
       ]}
       sortOptions={[
         {
@@ -247,6 +313,18 @@ export const ProductListPage: React.FC = () => {
           header: 'ĐVT',
           align: 'center',
           render: (r) => <span className="font-medium text-slate-600">{r.unit}</span>,
+        },
+        {
+          header: 'Quy cách',
+          align: 'center',
+          render: (r) =>
+            r.packageSpec ? (
+              <span className="inline-block whitespace-nowrap rounded-lg bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
+                {r.packageSpec}
+              </span>
+            ) : (
+              <span className="text-slate-300 text-xs">—</span>
+            ),
         },
         {
           header: 'Công thức 1 Mẻ',
@@ -323,6 +401,21 @@ export const ProductListPage: React.FC = () => {
         { key: 'name', label: 'Tên sản phẩm', type: 'text', required: true, placeholder: 'VD: Hồng Trà Sữa Hàn Châu 330ml' },
         { key: 'categoryId', label: 'Danh mục', type: 'select', required: true, options: catOptions },
         { key: 'unit', label: 'Đơn vị tính', type: 'text', required: true, placeholder: 'Chai / Hũ / Can...' },
+        {
+          key: 'packageSpec',
+          label: 'Quy cách đóng gói',
+          type: 'select',
+          options: packageSpecOptions,
+          quickAdd: {
+            title: 'Thêm nhanh kiểu đóng gói mới',
+            onClick: (selectVal) => {
+              setQuickSpecSelectCb(() => selectVal);
+              setQuickSpecInput('');
+              setQuickSpecOpen(true);
+            },
+          },
+          helperText: 'Bấm dấu + bên cạnh để thêm nhanh & lưu kiểu đóng gói mới (VD: Lốc 6, Lốc 10, Thùng 20...).',
+        },
         { key: 'costPrice', label: 'Giá cost / 1 SP (Tự tính từ Mẻ hoặc nhập tay)', type: 'number', placeholder: 'VD: 8500' },
         { key: 'price', label: 'Giá bán (VNĐ)', type: 'number', placeholder: 'VD: 20000' },
         { key: 'vatRate', label: 'Thuế VAT (%)', type: 'number', placeholder: 'VD: 0 hoặc 8' },
@@ -708,6 +801,7 @@ export const ProductListPage: React.FC = () => {
         name: r?.name ?? '',
         categoryId: r?.categoryId ?? '',
         unit: r?.unit ?? 'Chai',
+        packageSpec: r?.packageSpec ?? '',
         costPrice: String(r?.costPrice ?? 0),
         price: String(r?.price ?? 0),
         vatRate: String(r?.vatRate ?? 0),
@@ -722,6 +816,7 @@ export const ProductListPage: React.FC = () => {
         name: v.name.trim(),
         categoryId: v.categoryId,
         unit: v.unit.trim(),
+        packageSpec: normalizePackageSpec(v.packageSpec),
         costPrice: Number(v.costPrice) || 0,
         price: Number(v.price) || 0,
         vatRate: Math.max(0, Number(v.vatRate) || 0),
@@ -937,6 +1032,99 @@ export const ProductListPage: React.FC = () => {
                 <span>{quickMatSaving ? 'Đang lưu...' : 'Tạo & chọn ngay'}</span>
               </button>
             </footer>
+          </form>
+        </div>
+      </div>
+    )}
+
+    {quickSpecOpen && (
+      <div
+        className="fixed inset-0 z-[1300] flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
+        onClick={() => setQuickSpecOpen(false)}
+      >
+        <div
+          className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <header className="bg-slate-900 px-5 py-3.5 flex items-center justify-between text-white">
+            <div className="flex items-center gap-2">
+              <PlusCircleOutlined className="text-blue-400 text-base" />
+              <h3 className="text-sm font-extrabold uppercase tracking-wide">
+                Thêm nhanh kiểu đóng gói
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQuickSpecOpen(false)}
+              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-200 cursor-pointer"
+            >
+              <CloseOutlined className="text-xs" />
+            </button>
+          </header>
+
+          <form onSubmit={handleSaveQuickSpec} className="p-5 space-y-4">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                Tên quy cách mới <span className="text-rose-500">*</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={quickSpecInput}
+                  onChange={(e) => setQuickSpecInput(e.target.value)}
+                  placeholder="VD: Lốc 8, Thùng 20, Khay 15..."
+                  className="flex-1 h-10 px-3 rounded-xl border border-slate-300 text-xs font-medium text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={quickSpecSaving || !quickSpecInput.trim()}
+                  className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+                >
+                  <CheckOutlined />
+                  <span>{quickSpecSaving ? 'Đang lưu...' : 'Lưu & Chọn'}</span>
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Ghi rõ số chai (VD: <b>Lốc 6</b>, <b>Lốc 10</b>, <b>Thùng 24</b>) để AI tự nhân quy đổi chính xác khi tách đơn.
+              </p>
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                Các kiểu đóng gói đã lưu ({packageSpecs.list.length})
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {packageSpecs.list.map((spec) => (
+                  <span
+                    key={spec}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-bold text-indigo-700"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        quickSpecSelectCb?.(spec);
+                        setQuickSpecOpen(false);
+                      }}
+                      className="hover:underline cursor-pointer"
+                      title="Chọn quy cách này"
+                    >
+                      {spec}
+                    </button>
+                    {packageSpecs.list.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => void packageSpecs.removeSpec(spec)}
+                        className="text-indigo-400 hover:text-rose-600 cursor-pointer"
+                        title="Xóa khỏi danh sách"
+                      >
+                        <CloseOutlined className="text-[10px]" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
           </form>
         </div>
       </div>

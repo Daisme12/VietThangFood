@@ -4,6 +4,7 @@ import { Tooltip } from 'antd';
 import { Select, MenuItem, FormControl } from '@mui/material';
 import {
   PlusCircleOutlined,
+  PlusOutlined,
   SearchOutlined,
   EditOutlined,
   DeleteOutlined,
@@ -28,6 +29,10 @@ export interface FieldDef {
   half?: boolean;
   visibleWhen?: (values: Record<string, string>) => boolean;
   helperText?: string | ((values: Record<string, string>) => string | null);
+  quickAdd?: {
+    title?: string;
+    onClick: (selectValue: (val: string) => void) => void;
+  };
 }
 
 export interface ColumnDef<T> {
@@ -423,7 +428,9 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
                 );
               rawForm[fieldDef.key] = matchedOpt
                 ? String(matchedOpt.value)
-                : String(fieldDef.options[0]?.value ?? '');
+                : fieldDef.required
+                  ? String(fieldDef.options[0]?.value ?? '')
+                  : cellText;
             }
           } else if (fieldDef.type === 'number') {
             const cleanNum = cellText.replace(/[^\d.-]/g, '');
@@ -451,6 +458,7 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
           // Đảm bảo trường select bắt buộc khi tạo mới luôn có giá trị hợp lệ
           if (
             !oldRow &&
+            f.required &&
             f.type === 'select' &&
             f.options &&
             f.options.length > 0 &&
@@ -613,24 +621,42 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
                       })}
                     </div>
                   ) : f.type === 'select' ? (
-                    <FormControl fullWidth size="small">
-                      <Select
-                        value={form[f.key] ?? ''}
-                        onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
-                        displayEmpty
-                        sx={commonSelectSx}
-                        MenuProps={commonMenuProps}
-                      >
-                        <MenuItem value="">
-                          <em className="text-slate-400 not-italic">-- Chọn {f.label.toLowerCase()} --</em>
-                        </MenuItem>
-                        {(f.options ?? []).map((o) => (
-                          <MenuItem key={o.value} value={o.value}>
-                            {o.label}
+                    <div className="flex items-center gap-2">
+                      <FormControl fullWidth size="small">
+                        <Select
+                          value={form[f.key] ?? ''}
+                          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+                          displayEmpty
+                          sx={commonSelectSx}
+                          MenuProps={commonMenuProps}
+                        >
+                          <MenuItem value="">
+                            <em className="text-slate-400 not-italic">-- Chọn {f.label.toLowerCase()} --</em>
                           </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
+                          {(f.options ?? []).map((o) => (
+                            <MenuItem key={o.value} value={o.value}>
+                              {o.label}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                      {f.quickAdd && (
+                        <Tooltip title={f.quickAdd.title || `Thêm nhanh ${f.label.toLowerCase()}`}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              f.quickAdd!.onClick((val) =>
+                                setForm((s) => ({ ...s, [f.key]: val })),
+                              )
+                            }
+                            className="h-10 w-10 shrink-0 rounded-xl bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-xs transition cursor-pointer"
+                            aria-label={f.quickAdd.title || `Thêm nhanh ${f.label}`}
+                          >
+                            <PlusOutlined className="text-sm" />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
                   ) : f.type === 'textarea' ? (
                     <textarea
                       rows={4}
