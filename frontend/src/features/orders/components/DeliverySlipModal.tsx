@@ -147,7 +147,7 @@ export const DeliverySlipSingleView: React.FC<{
       const priceNum = Number(item.price) || 0;
       const qtyNum = Number(item.quantity) || 0;
       const returnedNum = Number(item.returnedQty) || 0;
-      const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
+      const effectiveQty = qtyNum - returnedNum;
       return sum + priceNum * effectiveQty;
     }, 0);
   }, [activeOrder, shouldShowPrice]);
@@ -158,7 +158,7 @@ export const DeliverySlipSingleView: React.FC<{
       const priceNum = Number(item.price) || 0;
       const qtyNum = Number(item.quantity) || 0;
       const returnedNum = Number(item.returnedQty) || 0;
-      const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
+      const effectiveQty = qtyNum - returnedNum;
       return (
         sum +
         Math.round(priceNum * effectiveQty * ((Number(item.vatRate) || 0) / 100))
@@ -297,7 +297,7 @@ export const DeliverySlipSingleView: React.FC<{
                   const priceNum = Number(item.price) || 0;
                   const qtyNum = Number(item.quantity) || 0;
                   const returnedNum = Number(item.returnedQty) || 0;
-                  const effectiveQty = returnedNum > 0 ? Math.max(0, qtyNum - returnedNum) : qtyNum;
+                  const effectiveQty = qtyNum - returnedNum;
                   const lineTotal = priceNum * effectiveQty;
                   return (
                     <tr key={item.id || idx} className="hover:bg-slate-50/60 transition">

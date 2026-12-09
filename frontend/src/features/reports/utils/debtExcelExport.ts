@@ -200,7 +200,7 @@ export async function exportDebtWorkbook({
             ord.items.forEach((it) => {
               const qtyDel = Number(it.quantity) || 0;
               const qtyRet = Number(it.returnedQty) || 0;
-              const netQty = Math.max(0, qtyDel - qtyRet);
+              const netQty = qtyDel - qtyRet;
               const price = Number(it.price) || 0;
               const vatRate = Number(it.vatRate) || 0;
               const lineBefore = netQty * price;
@@ -699,16 +699,20 @@ export async function exportDebtReconciliationWorkbook({
     (ord.items || []).forEach((it) => {
       const qtyDel = Number(it.quantity) || 0;
       const qtyRet = Number(it.returnedQty) || 0;
-      const netQty = Math.max(0, qtyDel - qtyRet);
-      if (netQty <= 0) return;
+      if (qtyDel <= 0 && qtyRet <= 0) return;
+      const netQty = qtyDel - qtyRet;
       const price = Number(it.price) || 0;
       const vatRate = Number(it.vatRate) || 0;
       const lineBeforeVat = netQty * price;
       const lineVat = Math.round((lineBeforeVat * vatRate) / 100);
+      const displayProductName =
+        qtyRet > 0
+          ? `${it.name} (GH: ${qtyDel} / Trả: ${qtyRet})`
+          : it.name;
       lines.push({
         locationName: locLabel,
         dateStr: ord.dateStr,
-        productName: it.name,
+        productName: displayProductName,
         unit: it.unit || 'Chai',
         qty: netQty,
         unitPrice: price,

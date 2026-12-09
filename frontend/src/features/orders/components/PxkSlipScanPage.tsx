@@ -111,7 +111,7 @@ function recalcCard(card: ScannedPxkCard): ScannedPxkCard {
   const items = card.items.map((it) => {
     const diffQty = Number((it.actualQty - it.pghQty).toFixed(3));
     if (diffQty !== 0 || it.returnedQty > 0) hasDiff = true;
-    const netQty = Math.max(0, it.actualQty - it.returnedQty);
+    const netQty = it.actualQty - it.returnedQty;
     const lineBefore = netQty * it.unitPrice;
     const lineVat = Math.round((lineBefore * it.vatRate) / 100);
     total += lineBefore + lineVat;
@@ -816,7 +816,7 @@ export const PxkSlipScanPage: React.FC = () => {
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {card.items.map((it, lineIdx) => {
-                                  const netQty = Math.max(0, it.actualQty - it.returnedQty);
+                                  const netQty = it.actualQty - it.returnedQty;
                                   const lineBefore = netQty * it.unitPrice;
                                   const lineTotal =
                                     lineBefore + Math.round((lineBefore * it.vatRate) / 100);

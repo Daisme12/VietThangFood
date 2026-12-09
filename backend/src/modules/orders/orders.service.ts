@@ -207,10 +207,7 @@ export class OrdersService {
             ? new Prisma.Decimal(item.unitPrice).toDecimalPlaces(2)
             : (regionPriceMap.get(product.id) ?? product.price);
         const effectiveVatRate = location.applyVat === false ? ZERO_DEC : product.vatRate;
-        const billableQty = Prisma.Decimal.max(
-          ZERO_DEC,
-          qtyOrdered.sub(qtyReturned),
-        );
+        const billableQty = qtyOrdered.sub(qtyReturned);
         const lineBeforeVat = billableQty.mul(effectiveUnitPrice);
         const lineVat = lineBeforeVat.mul(effectiveVatRate).div(HUNDRED_DEC);
 
@@ -580,10 +577,7 @@ export class OrdersService {
           const qtyReturned = item.qtyReturned
             ? new Prisma.Decimal(item.qtyReturned).toDecimalPlaces(3)
             : ZERO_DEC;
-          const netQty = Prisma.Decimal.max(
-            ZERO_DEC,
-            qtyOrdered.sub(qtyReturned),
-          );
+          const netQty = qtyOrdered.sub(qtyReturned);
           const resolvedUnitPrice =
             item.unitPrice !== undefined
               ? new Prisma.Decimal(item.unitPrice).toDecimalPlaces(2)
@@ -1666,10 +1660,8 @@ export class OrdersService {
 
           const qtyDec = new Prisma.Decimal(finalQtyNum).toDecimalPlaces(3);
           const rawReturnedNum = Math.max(0, Number(it.qtyReturned ?? 0));
-          const qtyRetDec = new Prisma.Decimal(
-            Math.min(finalQtyNum, rawReturnedNum),
-          ).toDecimalPlaces(3);
-          const billableDec = Prisma.Decimal.max(ZERO_DEC, qtyDec.sub(qtyRetDec));
+          const qtyRetDec = new Prisma.Decimal(rawReturnedNum).toDecimalPlaces(3);
+          const billableDec = qtyDec.sub(qtyRetDec);
           const lineBefore = billableDec.mul(it.unitPrice);
           const lineVat = lineBefore.mul(it.vatRate).div(HUNDRED_DEC);
           totalBeforeVat = totalBeforeVat.add(lineBefore);
@@ -1862,7 +1854,7 @@ export class OrdersService {
                 : new Prisma.Decimal(
                     Math.max(0, Number(baseItem.qtyReturned ?? 0)),
                   ).toDecimalPlaces(3);
-            const netQty = Prisma.Decimal.max(ZERO_DEC, qtyOrdered.sub(qtyReturned));
+            const netQty = qtyOrdered.sub(qtyReturned);
             const lineBefore = netQty.mul(baseItem.unitPrice);
             const lineVat = lineBefore.mul(baseItem.vatRate).div(HUNDRED_DEC);
 

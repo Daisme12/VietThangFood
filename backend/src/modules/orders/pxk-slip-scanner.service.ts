@@ -537,7 +537,7 @@ export class PxkSlipScannerService {
 
           const unitPrice = Number(dbItem.unitPrice ?? 0);
           const vatRate = Number(dbItem.vatRate ?? 0);
-          const netQty = Math.max(0, actualQty - returnedQty);
+          const netQty = actualQty - returnedQty;
           const lineBefore = netQty * unitPrice;
           const lineTotal = lineBefore + Math.round((lineBefore * vatRate) / 100);
           totalAmount += lineTotal;

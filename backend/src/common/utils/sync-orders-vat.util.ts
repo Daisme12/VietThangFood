@@ -53,10 +53,7 @@ export async function syncUnpaidOrdersVat(
         itemUpdates.push({ id: item.id, vatRate: targetVatRate });
       }
 
-      const netQty = Prisma.Decimal.max(
-        ZERO_DEC,
-        item.qtyOrdered.sub(item.qtyReturned),
-      );
+      const netQty = item.qtyOrdered.sub(item.qtyReturned);
       const lineBefore = netQty.mul(item.unitPrice);
       const lineVat = lineBefore.mul(targetVatRate).div(HUNDRED_DEC);
       totalBeforeVat = totalBeforeVat.add(lineBefore);

@@ -779,10 +779,7 @@ export function calcOrderTotals(order: {
   let beforeVat = 0;
   let vat = 0;
   order.items.forEach((it) => {
-    const netQty = Math.max(
-      0,
-      (Number(it.quantity) || 0) - (Number(it.returnedQty) || 0),
-    );
+    const netQty = (Number(it.quantity) || 0) - (Number(it.returnedQty) || 0);
     const lineBefore = netQty * (Number(it.price) || 0);
     const lineVat = Math.round((lineBefore * (Number(it.vatRate) || 0)) / 100);
     beforeVat += lineBefore;

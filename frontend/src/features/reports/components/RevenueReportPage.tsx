@@ -177,7 +177,7 @@ function aggregateProductsWithAveragePrice(
       const key = it.sku || it.name;
       const qtyDel = Number(it.quantity) || 0;
       const qtyRet = Number(it.returnedQty) || 0;
-      const net = Math.max(0, qtyDel - qtyRet);
+      const net = qtyDel - qtyRet;
       const unitPrice = Number(it.price) || 0;
       const vatRate = Number(it.vatRate) || 0;
       const lineBefore = net * unitPrice;
@@ -215,11 +215,11 @@ function aggregateProductsWithAveragePrice(
   });
 
   const list: AggregatedProductLine[] = Array.from(map.values()).map((g) => {
-    const netQty = Math.max(0, g.qtyDelivered - g.qtyReturned);
-    // GIÁ TRUNG BÌNH = Tổng tiền trước VAT / Tổng số lượng thực giao
-    const avgPrice = netQty > 0 ? Math.round(g.totalBeforeVat / netQty) : g.maxPrice;
+    const netQty = g.qtyDelivered - g.qtyReturned;
+    // GIÁ TRUNG BÌNH = Tổng tiền trước VAT / Tổng số lượng tính tiền
+    const avgPrice = netQty !== 0 ? Math.round(g.totalBeforeVat / netQty) : g.maxPrice;
     const avgVatRate =
-      g.totalBeforeVat > 0
+      g.totalBeforeVat !== 0
         ? Math.round((g.totalVat / g.totalBeforeVat) * 100)
         : Math.round(g.vatRateSum / Math.max(1, g.count));
 

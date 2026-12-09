@@ -531,11 +531,11 @@ export const OrderAddPage: React.FC = () => {
   // Tính tổng (SL tính tiền = SL giao - SL trả/đổi date; tổng SL bếp nấu vẫn tính đủ item.quantity)
   const totalQuantity = selectedList.reduce((sum, item) => sum + item.quantity, 0);
   const subtotalPrice = selectedList.reduce((sum, item) => {
-    const effectiveQty = item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
+    const effectiveQty = item.quantity - (item.returnedQty || 0);
     return sum + item.price * effectiveQty;
   }, 0);
   const totalVat = selectedList.reduce((sum, item) => {
-    const effectiveQty = item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
+    const effectiveQty = item.quantity - (item.returnedQty || 0);
     return sum + Math.round(item.price * effectiveQty * (item.vatRate / 100));
   }, 0);
   const grandTotal = subtotalPrice + totalVat;
@@ -1271,7 +1271,7 @@ export const OrderAddPage: React.FC = () => {
                   {selectedList.length > 0 ? (
                     <>
                       {selectedList.map((item, idx) => {
-                        const effectiveQty = item.returnedQty ? Math.max(0, item.quantity - item.returnedQty) : item.quantity;
+                        const effectiveQty = item.quantity - (item.returnedQty || 0);
                         const itemTotal = item.price * effectiveQty;
                         return (
                           <tr key={item.id} className="hover:bg-slate-50/80 transition">
