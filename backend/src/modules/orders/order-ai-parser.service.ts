@@ -363,7 +363,7 @@ export class OrderAiParserService {
       `1. ONLY pick productId from PRODUCTS and locationId from LOCATIONS. Never invent IDs. If uncertain -> null + confidence:"needs_review" + short Vietnamese warning.`,
       `2. Understand Vietnamese orders: even splits (e.g. "60 chia đều 6 loại" -> qty 10 each); synonyms: nhài=lài, ô long=olong, nướng=trà sữa nướng, matcha=trà sữa matcha, ngô=sữa ngô; size/type sub-headers inside an order (e.g. "Chai 250ml", "Loại 1000", "Loại 330ml", "Size 500ml") are NOT new locations — keep all items under the SAME current order/location and apply that ml size to items below it; merged table cells (col1=location/warehouse name applies to all right product rows until next location, ignore col2 address unless col1 is generic like "LONGWANG"/"TIANLONG" needing col2 to disambiguate, skip bottom total rows without product name like "401"); ERP/MISA purchase slips ("KHO YÊU CẦU MUA HÀNG NCC"/"ĐƠN HÀNG"): take location/warehouse from header "Bộ phận" or "Nơi nhận" (ignore company header & "Nhà cung cấp"/"Tên NCC"), take product from "Tên vật tư" and qty from "Số lượng" (note: "24,000"/"25,000"/"20,000" on these slips uses 3 decimal places = 24/25/20, NOT thousands; ignore "Tiền hàng/Thuế/Tổng cộng"); delivery notes (e.g. "GỬI NGÕ 168 KIM GIANG", phone numbers) -> order "note".`,
       `3. Missing size(ml) priority: (1) ALIASES, (2) HABITS for that locationId, (3) best-fit productId with confidence:"needs_review", warning:"Thiếu ml, kiểm tra size".`,
-      `4. Default orderDate="${defaultOrderDate}" (YYYY-MM-DD). "ngày mai" = ${todayVn} + 1 day.`,
+      `4. ALWAYS set orderDate="${defaultOrderDate}" (YYYY-MM-DD). IGNORE any customer order date / document date / PO date / slip date written in the message, Excel, or image (e.g. "Ngày đặt", "Ngày chứng từ", "Ngày tạo", "Ngày ...").`,
       defaultLoc
         ? `5. Default locationId=${defaultLoc.id} (${defaultLoc.name}) if no location mentioned.`
         : `5. If no location mentioned -> locationId:null, rawLocationText:"". `,
@@ -860,10 +860,8 @@ export class OrderAiParserService {
           loc = fallbackMatchLocation(o.rawLocationText);
         }
 
-        const orderDate =
-          o.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(o.orderDate.trim())
-            ? o.orderDate.trim()
-            : defaultOrderDate;
+        // Luôn lấy ngày giao mặc định (hôm nay hoặc ngày người dùng chọn trên giao diện), bỏ qua ngày đặt ghi trên phiếu/tin nhắn của khách
+        const orderDate = defaultOrderDate;
 
         const applyVat = Boolean(loc?.applyVat);
         const regionId = loc?.regionId ?? null;

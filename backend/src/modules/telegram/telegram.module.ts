@@ -4,6 +4,7 @@ import { ReportsModule } from '../reports/reports.module';
 import { TelegramAgentService } from './telegram-agent.service';
 import { TelegramController } from './telegram.controller';
 import { TelegramReportsService } from './telegram-reports.service';
+import { TelegramShipService } from './telegram-ship.service';
 import { TelegramService } from './telegram.service';
 import { TelegramWorkflowsService } from './telegram-workflows.service';
 
@@ -15,9 +16,11 @@ import { TelegramWorkflowsService } from './telegram-workflows.service';
     TelegramAgentService,
     TelegramWorkflowsService,
     TelegramService,
+    TelegramShipService,
   ],
   exports: [
     TelegramService,
+    TelegramShipService,
     TelegramAgentService,
     TelegramReportsService,
     TelegramWorkflowsService,

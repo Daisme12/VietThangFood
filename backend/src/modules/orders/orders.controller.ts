@@ -97,6 +97,7 @@ export class OrdersController {
       sourceDate?: string;
       targetDate?: string;
       qtyOverrides?: Record<string, Record<string, number>>;
+      orderIds?: string[];
     },
     @Headers('x-user-id') headerUserId?: string,
   ) {
@@ -106,6 +107,7 @@ export class OrdersController {
       body?.sourceDate,
       body?.targetDate,
       body?.qtyOverrides,
+      body?.orderIds,
     );
   }
 

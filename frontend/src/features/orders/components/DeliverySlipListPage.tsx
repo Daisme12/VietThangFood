@@ -315,6 +315,8 @@ export const DeliverySlipListPage: React.FC = () => {
   const [rolloverQtyOverrides, setRolloverQtyOverrides] = useState<
     Record<string, Record<string, number>>
   >({});
+  // Danh sách ID PGH bị bỏ tích trong popup CLONE PGH
+  const [rolloverExcludedIds, setRolloverExcludedIds] = useState<Record<string, boolean>>({});
   const [kitchenModalOrders, setKitchenModalOrders] = useState<
     ApprovedOrderRecord[] | null
   >(null);
@@ -686,22 +688,67 @@ export const DeliverySlipListPage: React.FC = () => {
   // Danh sách PGH chưa có PXK của ngày nguồn đang chọn trong popup CLONE PGH
   const rolloverUnfulfilledPghs = useMemo(() => {
     const sourceDisplay = isoToDisplayDate(rolloverSourceIso);
+    const normCode = (c?: string | null) =>
+      (c || "").trim().toUpperCase().replace(/^(?:PXK|PGH)[-_]?/, "");
+
     const pxkCodes = new Set<string>();
+    const pxkNormCodes = new Set<string>();
     const pxkParentCodes = new Set<string>();
+    const orphanSameDayLocationNames = new Set<string>();
+
+    const sourcePghNormCodes = new Set<string>();
     orders.forEach((o) => {
-      const isPXK = o.kind === "pxk" || o.code.startsWith("PXK");
-      if (isPXK) {
-        pxkCodes.add(o.code);
-        if (o.parentCode) pxkParentCodes.add(o.parentCode);
+      const isPXK = o.kind === "pxk" || o.code.trim().toUpperCase().startsWith("PXK");
+      if (!isPXK && o.dateStr === sourceDisplay) {
+        const nc = normCode(o.code);
+        if (nc) sourcePghNormCodes.add(nc);
       }
     });
+
+    orders.forEach((o) => {
+      const isPXK = o.kind === "pxk" || o.code.trim().toUpperCase().startsWith("PXK");
+      if (isPXK) {
+        pxkCodes.add(o.code.trim().toUpperCase());
+        const nc = normCode(o.code);
+        if (nc) pxkNormCodes.add(nc);
+        if (o.parentCode) {
+          pxkParentCodes.add(o.parentCode.trim().toUpperCase());
+          const pnc = normCode(o.parentCode);
+          if (pnc) pxkNormCodes.add(pnc);
+        }
+        if (
+          o.dateStr === sourceDisplay &&
+          !o.parentCode &&
+          !sourcePghNormCodes.has(nc) &&
+          o.locationName
+        ) {
+          orphanSameDayLocationNames.add(o.locationName.trim().toUpperCase());
+        }
+      }
+    });
+
     return orders.filter((o) => {
-      const isPXK = o.kind === "pxk" || o.code.startsWith("PXK");
+      const isPXK = o.kind === "pxk" || o.code.trim().toUpperCase().startsWith("PXK");
       if (isPXK) return false;
       if (o.dateStr !== sourceDisplay) return false;
-      return !pxkCodes.has(o.code) && !pxkParentCodes.has(o.code);
+      const upperCode = o.code.trim().toUpperCase();
+      const nc = normCode(o.code);
+      if (pxkCodes.has(upperCode) || pxkParentCodes.has(upperCode)) return false;
+      if (nc && pxkNormCodes.has(nc)) return false;
+      if (
+        o.locationName &&
+        orphanSameDayLocationNames.has(o.locationName.trim().toUpperCase())
+      ) {
+        return false;
+      }
+      return true;
     });
   }, [orders, rolloverSourceIso]);
+
+  const selectedRolloverPghs = useMemo(
+    () => rolloverUnfulfilledPghs.filter((o) => !rolloverExcludedIds[o.id]),
+    [rolloverUnfulfilledPghs, rolloverExcludedIds],
+  );
 
   const handleOpenRolloverModal = () => {
     const baseDate = dateRange.from ? new Date(dateRange.from) : getSystemToday();
@@ -710,7 +757,12 @@ export const DeliverySlipListPage: React.FC = () => {
     setRolloverSourceIso(toIsoDateLocal(baseDate));
     setRolloverTargetIso(toIsoDateLocal(nextDate));
     setRolloverQtyOverrides({});
+    setRolloverExcludedIds({});
     setIsRolloverModalOpen(true);
+    // Đồng bộ lại ngay với MySQL để đảm bảo PXK vừa tạo từ Telegram/tab khác không bị clone nhầm
+    void syncOrdersFromBackend().then(() => {
+      setOrders(getUnifiedOrdersList());
+    });
   };
 
   const getRolloverItemQty = (orderId: string, itemId: string, fallbackQty: number) => {
@@ -743,6 +795,10 @@ export const DeliverySlipListPage: React.FC = () => {
       showNotify("warning", "Ngày chuyển và ngày copy sang không được trùng nhau!");
       return;
     }
+    if (selectedRolloverPghs.length === 0) {
+      showNotify("warning", "Vui lòng chọn ít nhất 1 PGH để clone!");
+      return;
+    }
     try {
       setIsRollingOver(true);
       const res = await httpRequest<{
@@ -755,6 +811,7 @@ export const DeliverySlipListPage: React.FC = () => {
           sourceDate: rolloverSourceIso,
           targetDate: rolloverTargetIso,
           qtyOverrides: rolloverQtyOverrides,
+          orderIds: selectedRolloverPghs.map((o) => o.id),
         }),
       });
       await syncOrdersFromBackend();
@@ -2297,6 +2354,28 @@ export const DeliverySlipListPage: React.FC = () => {
                     <table className="min-w-full border-collapse text-xs">
                       <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] border-b border-slate-200 sticky top-0 z-10">
                         <tr>
+                          <th className="px-2.5 py-2.5 text-center w-9">
+                            <input
+                              type="checkbox"
+                              checked={
+                                rolloverUnfulfilledPghs.length > 0 &&
+                                selectedRolloverPghs.length === rolloverUnfulfilledPghs.length
+                              }
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setRolloverExcludedIds({});
+                                } else {
+                                  const allEx: Record<string, boolean> = {};
+                                  rolloverUnfulfilledPghs.forEach((p) => {
+                                    allEx[p.id] = true;
+                                  });
+                                  setRolloverExcludedIds(allEx);
+                                }
+                              }}
+                              className="cursor-pointer accent-amber-500"
+                              title="Chọn / bỏ chọn tất cả"
+                            />
+                          </th>
                           <th className="px-3 py-2.5 text-center w-10">STT</th>
                           <th className="px-3 py-2.5 text-left whitespace-nowrap">Mã PGH</th>
                           <th className="px-3 py-2.5 text-left min-w-[200px]">Địa điểm giao hàng</th>
@@ -2306,6 +2385,7 @@ export const DeliverySlipListPage: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {rolloverUnfulfilledPghs.map((o, idx) => {
+                          const isChecked = !rolloverExcludedIds[o.id];
                           const totalQty = (o.items || []).reduce(
                             (s, it) =>
                               s +
@@ -2316,7 +2396,23 @@ export const DeliverySlipListPage: React.FC = () => {
                             0,
                           );
                           return (
-                            <tr key={o.id} className="hover:bg-slate-50/80 align-top">
+                            <tr
+                              key={o.id}
+                              className={`hover:bg-slate-50/80 align-top ${!isChecked ? "opacity-45 bg-slate-50" : ""}`}
+                            >
+                              <td className="px-2.5 py-2.5 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    setRolloverExcludedIds((prev) => ({
+                                      ...prev,
+                                      [o.id]: !e.target.checked,
+                                    }));
+                                  }}
+                                  className="cursor-pointer accent-amber-500"
+                                />
+                              </td>
                               <td className="px-3 py-2.5 text-center text-slate-500 font-semibold">
                                 {idx + 1}
                               </td>
@@ -2384,11 +2480,11 @@ export const DeliverySlipListPage: React.FC = () => {
                       </tbody>
                       <tfoot className="bg-slate-900 text-white font-extrabold text-xs">
                         <tr>
-                          <td colSpan={4} className="px-3 py-2.5 text-right uppercase">
-                            TỔNG CỘNG ({rolloverUnfulfilledPghs.length} PGH):
+                          <td colSpan={5} className="px-3 py-2.5 text-right uppercase">
+                            TỔNG CỘNG ({selectedRolloverPghs.length}/{rolloverUnfulfilledPghs.length} PGH ĐÃ CHỌN):
                           </td>
                           <td className="px-3 py-2.5 text-right font-black text-amber-300 whitespace-nowrap">
-                            {rolloverUnfulfilledPghs
+                            {selectedRolloverPghs
                               .reduce(
                                 (sum, o) =>
                                   sum +
@@ -2430,14 +2526,16 @@ export const DeliverySlipListPage: React.FC = () => {
                 <button
                   type="button"
                   disabled={
-                    isRollingOver || rolloverSourceIso === rolloverTargetIso
+                    isRollingOver ||
+                    rolloverSourceIso === rolloverTargetIso ||
+                    selectedRolloverPghs.length === 0
                   }
                   onClick={() => void handleConfirmRolloverToTomorrow()}
                   className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 text-xs font-extrabold cursor-pointer shadow-xs"
                 >
                   {isRollingOver
                     ? "Đang clone phiếu..."
-                    : `Xác nhận CLONE (${rolloverUnfulfilledPghs.length} PGH)`}
+                    : `Xác nhận CLONE (${selectedRolloverPghs.length} PGH)`}
                 </button>
               )}
             </div>

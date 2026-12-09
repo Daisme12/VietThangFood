@@ -1456,22 +1456,51 @@ export class OrdersService {
   }
 
   /**
-   * Lấy danh sách PGH của 1 ngày (mặc định: hôm nay giờ VN) đang hiển thị và CHƯA có PXK nào.
+   * Chuẩn hóa mã phiếu để đối chiếu PGH ↔ PXK (bỏ tiền tố PXK-/PGH- và khoảng trắng).
    */
-  async getUnfulfilledPghForDate(sourceDateIso?: string) {
-    const targetIso =
-      sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
-        ? sourceDateIso.trim()
-        : this.getVnTodayIso();
+  private normalizeSlipCode(code?: string | null): string {
+    return (code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/^(?:PXK|PGH)[-_]?/, '');
+  }
+
+  /**
+   * Lọc chặt chẽ các PGH của 1 ngày thực sự CHƯA có PXK (dùng chung cho cả preview lẫn rollover):
+   * - Loại bỏ PGH đã hủy, đã giao (delivered), hoặc mã bắt đầu bằng PXK.
+   * - Kiểm tra PXK khớp theo: parentOrderId, mã gốc (kể cả có/không tiền tố PXK-),
+   *   và PXK mồ côi cùng ngày + cùng địa điểm giao (parentOrderId = null).
+   */
+  private async findUnfulfilledPghsForDate(
+    tx: Prisma.TransactionClient | PrismaService,
+    targetIso: string,
+    onlyOrderIds?: string[],
+  ) {
     const dayStart = new Date(`${targetIso}T00:00:00.000Z`);
     const dayEnd = new Date(`${targetIso}T23:59:59.999Z`);
 
-    const pghs = await this.prisma.order.findMany({
+    const filteredBigIntIds =
+      Array.isArray(onlyOrderIds) && onlyOrderIds.length > 0
+        ? onlyOrderIds
+            .map((id) => {
+              try {
+                return BigInt(String(id).trim());
+              } catch {
+                return null;
+              }
+            })
+            .filter((v): v is bigint => v !== null)
+        : null;
+
+    const pghs = await tx.order.findMany({
       where: {
         kind: 'pgh',
         isHidden: false,
-        status: { not: OrderStatus.cancelled },
+        status: { notIn: [OrderStatus.cancelled, OrderStatus.delivered] },
         orderDate: { gte: dayStart, lte: dayEnd },
+        ...(filteredBigIntIds && filteredBigIntIds.length > 0
+          ? { id: { in: filteredBigIntIds } }
+          : {}),
       },
       include: {
         customer: { select: { id: true, name: true } },
@@ -1481,24 +1510,44 @@ export class OrdersService {
       orderBy: [{ id: 'asc' }],
     });
 
-    if (pghs.length === 0) {
-      return { sourceDate: targetIso, items: [] };
-    }
+    const validPghs = pghs.filter(
+      (p) => !p.code.trim().toUpperCase().startsWith('PXK'),
+    );
+    if (validPghs.length === 0) return [];
 
-    const pghIds = pghs.map((p) => p.id);
-    const pghCodes = pghs.map((p) => p.code);
+    const pghIds = validPghs.map((p) => p.id);
+    const pghCodes = validPghs.map((p) => p.code);
+    const pghPrefixedCodes = validPghs.flatMap((p) => {
+      const norm = this.normalizeSlipCode(p.code);
+      return [norm, `PXK-${norm}`, `PXK${norm}`];
+    });
+    const allCandidateCodes = Array.from(new Set([...pghCodes, ...pghPrefixedCodes]));
+    const pghLocationIds = Array.from(new Set(validPghs.map((p) => p.locationId)));
 
-    const existingPxks = await this.prisma.order.findMany({
+    const existingPxks = await tx.order.findMany({
       where: {
-        kind: 'pxk',
         isHidden: false,
         status: { not: OrderStatus.cancelled },
-        OR: [
-          { parentOrderId: { in: pghIds } },
-          { code: { in: pghCodes } },
+        AND: [
+          { OR: [{ kind: 'pxk' }, { code: { startsWith: 'PXK' } }] },
+          {
+            OR: [
+              { parentOrderId: { in: pghIds } },
+              { code: { in: allCandidateCodes } },
+              {
+                orderDate: { gte: dayStart, lte: dayEnd },
+                locationId: { in: pghLocationIds },
+              },
+            ],
+          },
         ],
       },
-      select: { parentOrderId: true, code: true },
+      select: {
+        parentOrderId: true,
+        code: true,
+        locationId: true,
+        orderDate: true,
+      },
     });
 
     const fulfilledParentIds = new Set(
@@ -1506,10 +1555,50 @@ export class OrdersService {
         .map((x) => x.parentOrderId?.toString())
         .filter(Boolean) as string[],
     );
-    const fulfilledCodes = new Set(existingPxks.map((x) => x.code));
+    const fulfilledCodes = new Set(
+      existingPxks.map((x) => x.code.trim().toUpperCase()),
+    );
+    const fulfilledNormCodes = new Set(
+      existingPxks.map((x) => this.normalizeSlipCode(x.code)).filter(Boolean),
+    );
+    // PXK tạo trực tiếp cùng ngày (không có parentOrderId và không khớp mã PGH nào) -> khớp theo locationId cùng ngày
+    const pghNormCodeSet = new Set(
+      validPghs.map((p) => this.normalizeSlipCode(p.code)).filter(Boolean),
+    );
+    const orphanSameDayLocationIds = new Set(
+      existingPxks
+        .filter((x) => {
+          const sameDay = x.orderDate.toISOString().slice(0, 10) === targetIso;
+          if (!sameDay) return false;
+          if (x.parentOrderId) return false;
+          const xNorm = this.normalizeSlipCode(x.code);
+          return !pghNormCodeSet.has(xNorm);
+        })
+        .map((x) => x.locationId),
+    );
 
-    const unfulfilled = pghs.filter(
-      (p) => !fulfilledParentIds.has(p.id.toString()) && !fulfilledCodes.has(p.code),
+    return validPghs.filter((p) => {
+      if (fulfilledParentIds.has(p.id.toString())) return false;
+      if (fulfilledCodes.has(p.code.trim().toUpperCase())) return false;
+      const pNorm = this.normalizeSlipCode(p.code);
+      if (pNorm && fulfilledNormCodes.has(pNorm)) return false;
+      if (orphanSameDayLocationIds.has(p.locationId)) return false;
+      return true;
+    });
+  }
+
+  /**
+   * Lấy danh sách PGH của 1 ngày (mặc định: hôm nay giờ VN) đang hiển thị và CHƯA có PXK nào.
+   */
+  async getUnfulfilledPghForDate(sourceDateIso?: string) {
+    const targetIso =
+      sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
+        ? sourceDateIso.trim()
+        : this.getVnTodayIso();
+
+    const unfulfilled = await this.findUnfulfilledPghsForDate(
+      this.prisma,
+      targetIso,
     );
 
     return {
@@ -1538,6 +1627,7 @@ export class OrdersService {
     sourceDateIso?: string,
     targetDateIso?: string,
     qtyOverrides?: Record<string, Record<string, number>>,
+    orderIds?: string[],
   ) {
     const sourceIso =
       sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
@@ -1552,66 +1642,13 @@ export class OrdersService {
         'Ngày chuyển và ngày copy sang không được trùng nhau.',
       );
     }
-    const dayStart = new Date(`${sourceIso}T00:00:00.000Z`);
-    const dayEnd = new Date(`${sourceIso}T23:59:59.999Z`);
     const targetDateObj = new Date(`${targetIso}T00:00:00.000Z`);
 
     return this.prisma.$transaction(async (tx) => {
-      const pghs = await tx.order.findMany({
-        where: {
-          kind: 'pgh',
-          isHidden: false,
-          status: { not: OrderStatus.cancelled },
-          orderDate: { gte: dayStart, lte: dayEnd },
-        },
-        include: {
-          location: { select: { name: true } },
-          items: true,
-        },
-        orderBy: [{ id: 'asc' }],
-      });
-
-      if (pghs.length === 0) {
-        return {
-          sourceDate: sourceIso,
-          targetDate: targetIso,
-          movedCount: 0,
-          movedOrders: [] as Array<{
-            oldCode: string;
-            newCode: string;
-            locationName: string;
-            totalQty: number;
-          }>,
-        };
-      }
-
-      const pghIds = pghs.map((p) => p.id);
-      const pghCodes = pghs.map((p) => p.code);
-
-      const existingPxks = await tx.order.findMany({
-        where: {
-          kind: 'pxk',
-          isHidden: false,
-          status: { not: OrderStatus.cancelled },
-          OR: [
-            { parentOrderId: { in: pghIds } },
-            { code: { in: pghCodes } },
-          ],
-        },
-        select: { parentOrderId: true, code: true },
-      });
-
-      const fulfilledParentIds = new Set(
-        existingPxks
-          .map((x) => x.parentOrderId?.toString())
-          .filter(Boolean) as string[],
-      );
-      const fulfilledCodes = new Set(existingPxks.map((x) => x.code));
-
-      const unfulfilled = pghs.filter(
-        (p) =>
-          !fulfilledParentIds.has(p.id.toString()) &&
-          !fulfilledCodes.has(p.code),
+      const unfulfilled = await this.findUnfulfilledPghsForDate(
+        tx,
+        sourceIso,
+        orderIds,
       );
 
       if (unfulfilled.length === 0) {
@@ -1742,6 +1779,8 @@ export class OrdersService {
     orders: Array<{
       orderId: number;
       note?: string;
+      shipperId?: number;
+      skipShippingFee?: boolean;
       slipImageBase64?: string;
       slipImageMimeType?: string;
       slipImageUrl?: string;
@@ -1756,6 +1795,7 @@ export class OrdersService {
     const createdCodes: string[] = [];
     const skipped: Array<{ orderId: number; reason: string }> = [];
     const datesToSync = new Map<string, Date>();
+    let totalShippingFee = 0;
 
     for (const req of orders) {
       try {
@@ -1890,12 +1930,25 @@ export class OrdersService {
           totalVat = totalVat.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
           const totalAmount = totalBeforeVat.add(totalVat);
 
-          const shipCalc = await this.resolveOrderShippingFee(tx, {
-            shipperId: parent.shipperId,
-            shipperName: parent.shipperName,
-            locationId: parent.locationId,
-            totalDeliveredQty,
-          });
+          const overrideShipperId =
+            !req.skipShippingFee &&
+            req.shipperId &&
+            Number.isFinite(Number(req.shipperId))
+              ? Number(req.shipperId)
+              : null;
+          const shipCalc = req.skipShippingFee
+            ? {
+                shipperId: null,
+                shipperName: null,
+                shipFeeType: 'fixed' as const,
+                shippingFee: ZERO_DEC,
+              }
+            : await this.resolveOrderShippingFee(tx, {
+                shipperId: overrideShipperId ?? parent.shipperId,
+                shipperName: overrideShipperId ? null : parent.shipperName,
+                locationId: parent.locationId,
+                totalDeliveredQty,
+              });
 
           const created = await tx.order.create({
             data: {
@@ -1926,6 +1979,21 @@ export class OrdersService {
             include: { items: true },
           });
 
+          // Nếu PXK được gán shipper mới (VD từ Nhóm Tele Ship), đồng bộ luôn lên PGH gốc
+          if (
+            overrideShipperId &&
+            (parent.shipperId !== shipCalc.shipperId ||
+              parent.shipperName !== shipCalc.shipperName)
+          ) {
+            await tx.order.update({
+              where: { id: parent.id },
+              data: {
+                shipperId: shipCalc.shipperId,
+                shipperName: shipCalc.shipperName,
+              },
+            });
+          }
+
           for (const it of created.items) {
             const netQty = Prisma.Decimal.max(
               ZERO_DEC,
@@ -1939,13 +2007,18 @@ export class OrdersService {
             }
           }
 
-          return { createdCode: created.code, orderDate: created.orderDate };
+          return {
+            createdCode: created.code,
+            orderDate: created.orderDate,
+            shippingFee: Number(shipCalc.shippingFee ?? 0),
+          };
         });
 
         if ('skippedReason' in result && result.skippedReason) {
           skipped.push({ orderId: req.orderId, reason: result.skippedReason });
         } else if ('createdCode' in result && result.createdCode) {
           createdCodes.push(result.createdCode);
+          totalShippingFee += Number(result.shippingFee ?? 0);
           datesToSync.set(
             result.orderDate.toISOString().slice(0, 10),
             result.orderDate,
@@ -1966,6 +2039,7 @@ export class OrdersService {
     return {
       createdCount: createdCodes.length,
       createdCodes,
+      totalShippingFee,
       skipped,
     };
   }

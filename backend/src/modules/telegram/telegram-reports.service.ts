@@ -220,6 +220,97 @@ export class TelegramReportsService {
     };
   }
 
+  /**
+   * Lịch giao hàng dành riêng cho Nhóm Ship (chỉ hiện tổng đơn, tổng SL chai & các điểm giao — KHÔNG hiện tiền hàng/doanh thu).
+   */
+  async buildShipOrdersScheduleReport(target: ParsedDateTarget): Promise<string> {
+    const { effectiveOrders } = await this.getDayOrdersData(target);
+
+    if (effectiveOrders.length === 0) {
+      return `🚚 <b>LỊCH GIAO HÀNG ${target.label} (${target.displayDate})</b>\nChưa có đơn hàng nào.`;
+    }
+
+    let totalBottles = 0;
+    const byLocation = new Map<
+      string,
+      {
+        locationName: string;
+        customerName: string;
+        address: string;
+        orderCount: number;
+        bottles: number;
+        shippers: Set<string>;
+        allPxk: boolean;
+      }
+    >();
+
+    for (const o of effectiveOrders) {
+      const locName = o.location?.name || 'Chưa rõ địa điểm';
+      const custName = o.customer?.name || '';
+      const addr = (o.location?.address || '').trim();
+      const bottles = o.items.reduce(
+        (s, it) => s + Math.max(0, Number(it.qtyOrdered ?? 0)),
+        0,
+      );
+      totalBottles += bottles;
+      const isPxk = o.kind === 'pxk' || o.code.startsWith('PXK');
+      const key = `${locName}__${custName}`;
+      const existing = byLocation.get(key);
+      if (existing) {
+        existing.orderCount += 1;
+        existing.bottles += bottles;
+        if (o.shipperName) existing.shippers.add(o.shipperName);
+        if (!isPxk) existing.allPxk = false;
+      } else {
+        const shippers = new Set<string>();
+        if (o.shipperName) shippers.add(o.shipperName);
+        byLocation.set(key, {
+          locationName: locName,
+          customerName: custName,
+          address: addr,
+          orderCount: 1,
+          bottles,
+          shippers,
+          allPxk: isPxk,
+        });
+      }
+    }
+
+    const locList = Array.from(byLocation.values()).sort(
+      (a, b) => b.bottles - a.bottles,
+    );
+
+    const lines: string[] = [
+      `🚚 <b>LỊCH GIAO HÀNG ${target.label} (${target.displayDate})</b>`,
+      `• Tổng đơn hàng: <b>${effectiveOrders.length} đơn</b> (${locList.length} điểm giao)`,
+      `• Tổng số lượng giao: <b>${Math.round(totalBottles).toLocaleString('vi-VN')} chai</b>`,
+      '',
+      `<b>📍 Danh sách điểm giao:</b>`,
+    ];
+
+    locList.slice(0, 40).forEach((loc, idx) => {
+      const statusIcon = loc.allPxk ? '✅' : '📦';
+      const qtyStr = `${Math.round(loc.bottles).toLocaleString('vi-VN')} chai`;
+      const shipTag =
+        loc.shippers.size > 0
+          ? ` • <i>Ship: ${escapeHtml(Array.from(loc.shippers).join(', '))}</i>`
+          : '';
+      const orderTag = loc.orderCount > 1 ? ` (${loc.orderCount} đơn)` : '';
+      lines.push(
+        `${idx + 1}. ${statusIcon} <b>${escapeHtml(loc.locationName)}</b>${orderTag} — <b>${qtyStr}</b>${shipTag}`,
+      );
+      if (loc.address) {
+        lines.push(`    ↳ <i>${escapeHtml(loc.address)}</i>`);
+      }
+    });
+
+    if (locList.length > 40) {
+      lines.push(`... và ${locList.length - 40} điểm giao khác.`);
+    }
+
+    return lines.join('\n');
+  }
+
   async buildOrdersReport(target: ParsedDateTarget): Promise<string> {
     const { orders, pghOrders, pxkOrders } = await this.getDayOrdersData(target);
 

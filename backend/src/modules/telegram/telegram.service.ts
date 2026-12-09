@@ -3,7 +3,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
 import { TelegramAgentService } from './telegram-agent.service';
 import { TelegramReportsService } from './telegram-reports.service';
+import { TelegramShipService } from './telegram-ship.service';
 import {
+  TelegramSenderInfo,
   TelegramTransport,
   TelegramWorkflowsService,
 } from './telegram-workflows.service';
@@ -29,7 +31,10 @@ interface TelegramUpdate {
   message?: {
     message_id: number;
     chat: { id: number; type: string; title?: string };
-    from?: { first_name?: string; last_name?: string; username?: string };
+    from?: TelegramSenderInfo;
+    reply_to_message?: {
+      from?: TelegramSenderInfo;
+    };
     text?: string;
     caption?: string;
     photo?: TelegramPhotoSize[];
@@ -37,7 +42,7 @@ interface TelegramUpdate {
   };
   callback_query?: {
     id: string;
-    from?: { first_name?: string; last_name?: string; username?: string };
+    from?: TelegramSenderInfo;
     message?: {
       message_id: number;
       chat: { id: number; type: string };
@@ -66,6 +71,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly reportsService: TelegramReportsService,
     private readonly workflowsService: TelegramWorkflowsService,
+    @Optional() private readonly shipService?: TelegramShipService,
     @Optional() private readonly ordersService?: OrdersService,
     @Optional() private readonly telegramAgent?: TelegramAgentService,
   ) {}
@@ -342,6 +348,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         scope: { type: 'chat', chat_id: Number(this.agentChatId) },
       });
     }
+    if (this.shipService && !this.shipService.isDedicatedBotMode() && this.shipService.getShipChatId()) {
+      await this.callTelegramApi('setMyCommands', {
+        commands: this.shipService.getShipBotCommands(),
+        scope: { type: 'chat', chat_id: Number(this.shipService.getShipChatId()) },
+      });
+    }
   }
 
   private async pollLoop(): Promise<void> {
@@ -381,6 +393,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
                       photos[photos.length - 1]
                     ).file_id
                   : undefined;
+              // Nếu tin nhắn thuộc Nhóm Ship (dùng chung bot) → chuyển hẳn sang TelegramShipService xử lý tách biệt
+              if (
+                this.shipService &&
+                !this.shipService.isDedicatedBotMode() &&
+                this.shipService.isShipChat(upd.message.chat.id)
+              ) {
+                await this.shipService.handleForwardedMessage(
+                  upd.message.chat.id,
+                  incomingText,
+                  bestPhotoFileId,
+                  upd.message.media_group_id,
+                  upd.message.from,
+                  upd.message.reply_to_message?.from,
+                );
+                continue;
+              }
               await this.handleIncomingMessage(
                 upd.message.chat.id,
                 incomingText,
@@ -388,6 +416,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
                 upd.message.media_group_id,
               );
             } else if (upd.callback_query) {
+              const cbChatId = upd.callback_query.message?.chat.id;
+              if (
+                cbChatId &&
+                this.shipService &&
+                !this.shipService.isDedicatedBotMode() &&
+                this.shipService.isShipChat(cbChatId)
+              ) {
+                await this.shipService.handleForwardedCallbackQuery(upd.callback_query);
+                continue;
+              }
               await this.handleCallbackQuery(upd.callback_query);
             }
           }

@@ -17,9 +17,35 @@ import { TelegramReportsService } from './telegram-reports.service';
 import {
   escapeHtml,
   formatVnd,
+  getVnNow,
   getVnTodayIso,
   TtlDraftStore,
 } from './utils/telegram-format.util';
+
+export interface TelegramSenderInfo {
+  id?: number;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+}
+
+export interface ResolvedShipperInfo {
+  id: number;
+  name: string;
+  feeType: 'fixed' | 'per_qty';
+  unitFee: number;
+  matchedBy: 'mapped' | 'name';
+}
+
+interface TelegramShipperMapEntry {
+  shipperId: number;
+  shipperName: string;
+  telegramName: string;
+  telegramUsername?: string;
+  mappedAt: string;
+}
+
+const TELEGRAM_SHIPPER_MAP_KEY = 'telegram_shipper_map_v1';
 
 export interface TelegramTransport {
   sendMessage: (
@@ -35,6 +61,13 @@ export interface TelegramTransport {
 interface PendingPxkBatch {
   cards: ScannedPxkCard[];
   images?: Array<{ imageBase64: string; mimeType?: string; fileName?: string }>;
+  overrideShipper?: {
+    id: number;
+    name: string;
+    feeType: 'fixed' | 'per_qty';
+    unitFee: number;
+  } | null;
+  skipShippingFee?: boolean;
 }
 
 interface PendingDebtReceipt {
@@ -408,6 +441,12 @@ export class TelegramWorkflowsService {
     transport: TelegramTransport,
     chatId: number,
     rawFileIds: string[],
+    options?: {
+      overrideShipper?: ResolvedShipperInfo | null;
+      skipShippingFee?: boolean;
+      senderLabel?: string;
+      isShipGroup?: boolean;
+    },
   ): Promise<void> {
     if (!this.pxkSlipScanner || !this.ordersService) {
       await transport.sendMessage(chatId, '⚠️ Tính năng quét ảnh PXK chưa được khởi tạo.');
@@ -423,9 +462,14 @@ export class TelegramWorkflowsService {
       return;
     }
 
+    const shipperBanner = options?.overrideShipper
+      ? ` (Ship: <b>${escapeHtml(options.overrideShipper.name)}</b>)`
+      : options?.skipShippingFee
+        ? ` (Admin / Tự giao — không tính ship)`
+        : '';
     await transport.sendMessage(
       chatId,
-      `🔍 Đang tải và quét <b>${fileIds.length} ảnh</b> phiếu giao hàng bằng AI + đối soát MySQL...`,
+      `🔍 Đang tải và quét <b>${fileIds.length} ảnh</b> phiếu giao hàng${shipperBanner} bằng AI + đối soát MySQL...`,
     );
 
     const images: Array<{ fileName: string; imageBase64: string; mimeType: string }> = [];
@@ -457,8 +501,58 @@ export class TelegramWorkflowsService {
       const alreadyCards = cards.filter((c) => c.alreadyHasPxk);
       const notFoundCards = cards.filter((c) => !c.matchedOrderId);
 
+      const overrideShipper = options?.overrideShipper ?? null;
+      let estimatedShipFee = 0;
+      if (overrideShipper && readyCards.length > 0) {
+        if (overrideShipper.feeType === 'per_qty') {
+          const totalDelQty = readyCards.reduce(
+            (sum, c) =>
+              sum + c.items.reduce((s, it) => s + Math.max(0, Number(it.actualQty) || 0), 0),
+            0,
+          );
+          estimatedShipFee = Math.round(totalDelQty * overrideShipper.unitFee);
+        } else {
+          const orderIds = readyCards
+            .map((c) => Number(c.matchedOrderId))
+            .filter((id) => Number.isFinite(id) && id > 0)
+            .map((id) => BigInt(id));
+          if (orderIds.length > 0) {
+            const matchedOrders = await this.prisma.order.findMany({
+              where: { id: { in: orderIds } },
+              select: { id: true, location: { select: { fixedShipFee: true } } },
+            });
+            const feeByOrder = new Map(
+              matchedOrders.map((o) => [
+                o.id.toString(),
+                Number(o.location?.fixedShipFee ?? 0),
+              ]),
+            );
+            estimatedShipFee = Math.round(
+              readyCards.reduce(
+                (sum, c) => sum + (feeByOrder.get(String(c.matchedOrderId)) ?? 0),
+                0,
+              ),
+            );
+          }
+        }
+      }
+
       const lines: string[] = [
         `📋 <b>KẾT QUẢ QUÉT ${cards.length} ẢNH PHIẾU GIAO HÀNG</b>`,
+        ...(overrideShipper
+          ? [
+              `🚚 Shipper ghi nhận: <b>${escapeHtml(overrideShipper.name)}</b>${
+                readyCards.length > 0
+                  ? ` • Tiền ship dự kiến: <b>${formatVnd(estimatedShipFee)}</b>`
+                  : ''
+              }`,
+            ]
+          : options?.skipShippingFee
+            ? [
+                `👤 Người gửi: <b>${escapeHtml(options.senderLabel || 'Admin')}</b> — <b>Không tính tiền ship (0 đ)</b>`,
+                `ℹ️ <i>Nếu đây là Shipper mới chưa liên kết, gõ <code>/mapship TênShip</code> trước khi gửi ảnh.</i>`,
+              ]
+            : []),
         `• Sẵn sàng tạo PXK: <b>${readyCards.length}</b> | Đã có PXK: <b>${alreadyCards.length}</b> | Không khớp: <b>${notFoundCards.length}</b>`,
         '',
       ];
@@ -516,7 +610,25 @@ export class TelegramWorkflowsService {
         return;
       }
 
-      const draftId = this.pxkBatchStore.create('pxk', { cards, images });
+      const draftId = this.pxkBatchStore.create('pxk', {
+        cards,
+        images,
+        overrideShipper: overrideShipper
+          ? {
+              id: overrideShipper.id,
+              name: overrideShipper.name,
+              feeType: overrideShipper.feeType,
+              unitFee: overrideShipper.unitFee,
+            }
+          : null,
+        skipShippingFee: Boolean(options?.skipShippingFee && !overrideShipper),
+      });
+
+      const confirmBtnLabel = overrideShipper
+        ? `✅ Duyệt & Tạo ${readyCards.length} PXK (${overrideShipper.name})`
+        : options?.skipShippingFee
+          ? `✅ Duyệt & Tạo ${readyCards.length} PXK (Không tính ship)`
+          : `✅ Duyệt & Tạo ${readyCards.length} PXK`;
 
       lines.push('', `👇 Bấm nút bên dưới để tạo ngay <b>${readyCards.length} PXK</b>:`);
 
@@ -524,7 +636,7 @@ export class TelegramWorkflowsService {
         inline_keyboard: [
           [
             {
-              text: `✅ Duyệt & Tạo ${readyCards.length} PXK`,
+              text: confirmBtnLabel,
               callback_data: `pxkscan:confirm:${draftId}`,
             },
             { text: '❌ Hủy', callback_data: `pxkscan:cancel:${draftId}` },
@@ -572,6 +684,8 @@ export class TelegramWorkflowsService {
           return {
             orderId: Number(c.matchedOrderId),
             note: c.handwrittenSummary || undefined,
+            shipperId: draft.overrideShipper?.id,
+            skipShippingFee: draft.skipShippingFee,
             slipImageBase64: srcImg?.imageBase64,
             slipImageMimeType: srcImg?.mimeType,
             items: c.items
@@ -594,6 +708,14 @@ export class TelegramWorkflowsService {
         `✅ <b>ĐÃ TẠO THÀNH CÔNG ${res.createdCount} PHIẾU XUẤT KHO (PXK)</b>`,
         `• Người duyệt: <b>${escapeHtml(actor)}</b>`,
       ];
+      if (draft.overrideShipper) {
+        out.push(`• Shipper: <b>${escapeHtml(draft.overrideShipper.name)}</b>`);
+      } else if (draft.skipShippingFee) {
+        out.push(`• Tiền ship: <b>0 đ</b> (Admin / Tự giao — không tính ship)`);
+      }
+      if (res.totalShippingFee > 0) {
+        out.push(`• Tiền ship ghi nhận: <b>${formatVnd(res.totalShippingFee)}</b>`);
+      }
       if (res.createdCodes.length > 0) {
         out.push(
           `• Mã PXK: <b>${res.createdCodes.map((c) => `#${escapeHtml(c)}`).join(', ')}</b>`,
@@ -1128,5 +1250,334 @@ export class TelegramWorkflowsService {
     } finally {
       this.expenseVoucherStore.unlock(draftId);
     }
+  }
+
+  // ===========================================================================
+  // 6. NHÓM TELEGRAM SHIP: MAP SHIPPER & TRA LƯƠNG SHIP (/mapship, /ds_ship, /luongship)
+  // ===========================================================================
+
+  private formatTelegramSenderName(sender?: TelegramSenderInfo): string {
+    const full = [sender?.first_name, sender?.last_name]
+      .filter((s) => Boolean(s && s.trim()))
+      .join(' ')
+      .trim();
+    if (full) return full;
+    if (sender?.username) return `@${sender.username}`;
+    return sender?.id ? `User #${sender.id}` : 'Không rõ';
+  }
+
+  private async getTelegramShipperMap(): Promise<Record<string, TelegramShipperMapEntry>> {
+    try {
+      const row = await this.prisma.setting.findUnique({
+        where: { settingKey: TELEGRAM_SHIPPER_MAP_KEY },
+      });
+      if (!row?.settingValue) return {};
+      const parsed = JSON.parse(row.settingValue);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private async saveTelegramShipperMap(
+    map: Record<string, TelegramShipperMapEntry>,
+  ): Promise<void> {
+    const json = JSON.stringify(map);
+    await this.prisma.setting.upsert({
+      where: { settingKey: TELEGRAM_SHIPPER_MAP_KEY },
+      update: { settingValue: json },
+      create: {
+        settingKey: TELEGRAM_SHIPPER_MAP_KEY,
+        settingValue: json,
+        description: 'Liên kết Telegram User ID với Shipper trong ERP',
+      },
+    });
+  }
+
+  /**
+   * Chỉ nhận diện Shipper khi tài khoản Telegram đã được liên kết rõ ràng bằng /mapship (theo Telegram User ID).
+   * KHÔNG tự đoán theo tên để tránh trường hợp Admin (tên Telegram trùng chữ với shipper) bị tính nhầm vào tiền ship.
+   */
+  async resolveTelegramSenderShipper(
+    sender?: TelegramSenderInfo,
+  ): Promise<ResolvedShipperInfo | null> {
+    if (!sender?.id) return null;
+
+    const map = await this.getTelegramShipperMap();
+    const entry = map[String(sender.id)];
+    if (!entry) return null;
+
+    const found = await this.prisma.shipper.findFirst({
+      where: { id: entry.shipperId, isHidden: false },
+    });
+    if (!found) return null;
+
+    return {
+      id: found.id,
+      name: found.name,
+      feeType: found.feeType === 'per_qty' ? 'per_qty' : 'fixed',
+      unitFee: Number(found.unitFee ?? 0),
+      matchedBy: 'mapped',
+    };
+  }
+
+  async handleMapShipCommand(
+    transport: TelegramTransport,
+    chatId: number,
+    text: string,
+    sender?: TelegramSenderInfo,
+    repliedSender?: TelegramSenderInfo,
+  ): Promise<void> {
+    const query = text.replace(/^\/mapship(?:@\w+)?\s*/i, '').trim();
+    const targetUser = repliedSender?.id ? repliedSender : sender;
+    if (!targetUser?.id) {
+      await transport.sendMessage(
+        chatId,
+        '⚠️ Không xác định được Telegram ID người dùng để liên kết.',
+      );
+      return;
+    }
+
+    const shippers = await this.prisma.shipper.findMany({
+      where: { isHidden: false },
+      orderBy: { name: 'asc' },
+    });
+
+    if (!query) {
+      const listText =
+        shippers.length > 0
+          ? shippers.map((s) => `• <b>${escapeHtml(s.name)}</b>`).join('\n')
+          : '• <i>Chưa có Shipper nào trong danh mục ERP</i>';
+      await transport.sendMessage(
+        chatId,
+        [
+          `🚚 <b>LIÊN KẾT TÀI KHOẢN TELEGRAM VỚI SHIPPER</b>`,
+          `Cú pháp: <code>/mapship TênShipper</code> (hoặc reply tin nhắn của shipper rồi gõ <code>/mapship TênShipper</code>).`,
+          `Hủy liên kết: <code>/mapship huy</code>`,
+          '',
+          `<b>Danh sách Shipper trong ERP:</b>`,
+          listText,
+        ].join('\n'),
+      );
+      return;
+    }
+
+    const map = await this.getTelegramShipperMap();
+    const targetName = this.formatTelegramSenderName(targetUser);
+
+    if (/^(huy|hủy|xoa|xóa|remove|clear)$/i.test(query)) {
+      if (map[String(targetUser.id)]) {
+        const oldName = map[String(targetUser.id)].shipperName;
+        delete map[String(targetUser.id)];
+        await this.saveTelegramShipperMap(map);
+        await transport.sendMessage(
+          chatId,
+          `✅ Đã hủy liên kết <b>${escapeHtml(targetName)}</b> khỏi Shipper <b>${escapeHtml(oldName)}</b>.`,
+        );
+      } else {
+        await transport.sendMessage(
+          chatId,
+          `ℹ️ Tài khoản <b>${escapeHtml(targetName)}</b> chưa được liên kết Shipper nào.`,
+        );
+      }
+      return;
+    }
+
+    const qNorm = normalizeVnText(query);
+    const matched =
+      shippers.find((s) => normalizeVnText(s.name) === qNorm) ??
+      shippers.find((s) => {
+        const sn = normalizeVnText(s.name);
+        return sn.includes(qNorm) || qNorm.includes(sn);
+      });
+
+    if (!matched) {
+      const listText = shippers.map((s) => `• <b>${escapeHtml(s.name)}</b>`).join('\n');
+      await transport.sendMessage(
+        chatId,
+        `⚠️ Không tìm thấy Shipper nào khớp với "<b>${escapeHtml(query)}</b>".\n\n<b>Danh sách Shipper hiện có:</b>\n${listText}`,
+      );
+      return;
+    }
+
+    map[String(targetUser.id)] = {
+      shipperId: matched.id,
+      shipperName: matched.name,
+      telegramName: targetName,
+      telegramUsername: targetUser.username,
+      mappedAt: new Date().toISOString(),
+    };
+    await this.saveTelegramShipperMap(map);
+
+    const feeDesc =
+      matched.feeType === 'per_qty'
+        ? `Theo SL giao (${formatVnd(Number(matched.unitFee ?? 0))}/chai)`
+        : 'Khoán theo điểm giao';
+
+    await transport.sendMessage(
+      chatId,
+      [
+        `✅ <b>ĐÃ LIÊN KẾT SHIPPER THÀNH CÔNG</b>`,
+        `• Tài khoản Telegram: <b>${escapeHtml(targetName)}</b>`,
+        `• Shipper ERP: <b>${escapeHtml(matched.name)}</b>`,
+        `• Cách tính ship: <i>${feeDesc}</i>`,
+        '',
+        `Từ giờ cứ gửi ảnh phiếu giao hàng vào nhóm này, bot sẽ tự gán Ship <b>${escapeHtml(matched.name)}</b> và tính tiền ship tự động!`,
+      ].join('\n'),
+    );
+  }
+
+  async handleListMappedShippers(
+    transport: TelegramTransport,
+    chatId: number,
+  ): Promise<void> {
+    const [shippers, map] = await Promise.all([
+      this.prisma.shipper.findMany({
+        where: { isHidden: false },
+        orderBy: { name: 'asc' },
+      }),
+      this.getTelegramShipperMap(),
+    ]);
+
+    if (shippers.length === 0) {
+      await transport.sendMessage(chatId, 'ℹ️ Chưa có Shipper nào trong danh mục ERP.');
+      return;
+    }
+
+    const byShipperId = new Map<number, TelegramShipperMapEntry[]>();
+    for (const entry of Object.values(map)) {
+      const arr = byShipperId.get(entry.shipperId) ?? [];
+      arr.push(entry);
+      byShipperId.set(entry.shipperId, arr);
+    }
+
+    const lines: string[] = [`🚚 <b>DANH SÁCH LIÊN KẾT SHIPPER</b>`, ''];
+    for (const s of shippers) {
+      const linked = byShipperId.get(s.id) ?? [];
+      const feeTag =
+        s.feeType === 'per_qty'
+          ? `${formatVnd(Number(s.unitFee ?? 0))}/chai`
+          : 'Khoán điểm';
+      if (linked.length > 0) {
+        const names = linked.map((e) => escapeHtml(e.telegramName)).join(', ');
+        lines.push(`✅ <b>${escapeHtml(s.name)}</b> (${feeTag}) → ${names}`);
+      } else {
+        lines.push(`⚪ <b>${escapeHtml(s.name)}</b> (${feeTag}) → <i>Chưa liên kết</i>`);
+      }
+    }
+    lines.push('', `Gõ <code>/mapship TênShipper</code> để liên kết tài khoản.`);
+    await transport.sendMessage(chatId, lines.join('\n'));
+  }
+
+  async handleShipperSalaryCommand(
+    transport: TelegramTransport,
+    chatId: number,
+    sender: TelegramSenderInfo | undefined,
+    text: string,
+  ): Promise<void> {
+    const resolved = await this.resolveTelegramSenderShipper(sender);
+    if (!resolved) {
+      await transport.sendMessage(
+        chatId,
+        `⚠️ Tài khoản của bạn chưa liên kết Shipper.\nGõ <code>/mapship TênShip</code> (VD: <code>/mapship Doãn</code>) trước rồi gõ <code>/luongship</code> nhé!`,
+      );
+      return;
+    }
+
+    const arg = text.replace(/^\/luongship(?:@\w+)?\s*/i, '').trim();
+    const argNorm = normalizeVnText(arg);
+    const vnNow = getVnNow();
+    let y = vnNow.getUTCFullYear();
+    let m = vnNow.getUTCMonth() + 1; // 1..12
+    let startUtc: Date;
+    let endUtc: Date;
+    let periodLabel: string;
+
+    if (argNorm.includes('hom nay') || argNorm === 'today') {
+      const d = vnNow.getUTCDate();
+      startUtc = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+      endUtc = new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999));
+      periodLabel = `hôm nay (${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y})`;
+    } else if (argNorm.includes('hom qua')) {
+      const prev = new Date(Date.UTC(y, m - 1, vnNow.getUTCDate() - 1));
+      startUtc = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), 0, 0, 0));
+      endUtc = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), 23, 59, 59, 999));
+      periodLabel = `hôm qua (${String(prev.getUTCDate()).padStart(2, '0')}/${String(prev.getUTCMonth() + 1).padStart(2, '0')}/${prev.getUTCFullYear()})`;
+    } else {
+      const myMatch = argNorm.match(/^(\d{1,2})[-/](\d{4})$/);
+      const mOnlyMatch = argNorm.match(/^(?:thang\s*)?(\d{1,2})$/);
+      if (myMatch) {
+        m = Number(myMatch[1]);
+        y = Number(myMatch[2]);
+      } else if (mOnlyMatch) {
+        m = Number(mOnlyMatch[1]);
+      } else if (argNorm.includes('thang truoc')) {
+        m -= 1;
+        if (m === 0) {
+          m = 12;
+          y -= 1;
+        }
+      }
+      if (m < 1 || m > 12) {
+        await transport.sendMessage(
+          chatId,
+          `⚠️ Tháng không hợp lệ. Cú pháp: <code>/luongship</code>, <code>/luongship hôm nay</code>, <code>/luongship tháng trước</code> hoặc <code>/luongship 11/2026</code>.`,
+        );
+        return;
+      }
+      startUtc = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
+      endUtc = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
+      periodLabel = `tháng ${String(m).padStart(2, '0')}/${y}`;
+    }
+
+    const pxks = await this.prisma.order.findMany({
+      where: {
+        kind: 'pxk',
+        isHidden: false,
+        status: { not: 'cancelled' },
+        shipperId: resolved.id,
+        orderDate: { gte: startUtc, lte: endUtc },
+      },
+      include: { items: true },
+      orderBy: [{ orderDate: 'desc' }, { id: 'desc' }],
+    });
+
+    let totalQty = 0;
+    let totalFee = 0;
+    const byDate = new Map<string, { trips: number; qty: number; fee: number }>();
+
+    for (const o of pxks) {
+      const qty = o.items.reduce((s, it) => s + Number(it.qtyOrdered ?? 0), 0);
+      const fee = Number(o.shippingFee ?? 0);
+      totalQty += qty;
+      totalFee += fee;
+      const dKey = o.orderDate.toISOString().slice(0, 10);
+      const cur = byDate.get(dKey) ?? { trips: 0, qty: 0, fee: 0 };
+      cur.trips += 1;
+      cur.qty += qty;
+      cur.fee += fee;
+      byDate.set(dKey, cur);
+    }
+
+    const lines: string[] = [
+      `🚚 <b>TỔNG KẾT SHIP — ${escapeHtml(resolved.name.toUpperCase())}</b>`,
+      `📅 Kỳ: <b>${periodLabel}</b>`,
+      `• Số phiếu PXK đã giao: <b>${pxks.length} phiếu</b>`,
+      `• Tổng SL giao: <b>${Math.round(totalQty).toLocaleString('vi-VN')} chai</b>`,
+      `• Tổng tiền ship: <b>${formatVnd(totalFee)}</b>`,
+    ];
+
+    if (byDate.size > 0) {
+      lines.push('', `<b>Chi tiết theo ngày (gần nhất):</b>`);
+      Array.from(byDate.entries())
+        .slice(0, 10)
+        .forEach(([iso, v]) => {
+          lines.push(
+            `• ${fmtIsoDate(iso)}: ${v.trips} phiếu • ${Math.round(v.qty).toLocaleString('vi-VN')} chai • <b>${formatVnd(v.fee)}</b>`,
+          );
+        });
+    }
+
+    await transport.sendMessage(chatId, lines.join('\n'));
   }
 }
