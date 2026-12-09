@@ -582,10 +582,11 @@ export const OrderAddPage: React.FC = () => {
     }
 
     if (isEditMode && editOrder) {
-      const shipperObj = shippingList.find(
-        (s) => s.id === shipper || s.label === shipper,
-      );
-      const nextShipperName = shipperObj?.label || editOrder.shipperName;
+      const shipperObj = shipper
+        ? shippingList.find((s) => s.id === shipper || s.label === shipper)
+        : undefined;
+      // Khi người dùng xóa chọn Ship (shipper = ''), để rỗng để gửi null lên backend (không giữ lại editOrder.shipperName cũ)
+      const nextShipperName = shipper ? shipperObj?.label || '' : '';
 
       const numEditOrderId = Number(editOrder.id);
       if (Number.isNaN(numEditOrderId) || numEditOrderId <= 0) {
