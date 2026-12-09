@@ -112,6 +112,20 @@ export class OrdersController {
   }
 
   /**
+   * Tính lại tiền ship cho toàn bộ PXK trong tháng theo bảng giá ship hiện tại.
+   * POST /api/v1/orders/recalculate-month-shipping-fees
+   */
+  @Post('recalculate-month-shipping-fees')
+  async recalculateMonthShippingFees(
+    @Body() body: { year: number; month: number },
+  ) {
+    return this.ordersService.recalculateMonthShippingFees(
+      Number(body?.year),
+      Number(body?.month),
+    );
+  }
+
+  /**
    * Đọc & đối soát hàng loạt ảnh Phiếu Giao Hàng (PGH) bằng AI để chuẩn bị tạo PXK.
    * POST /api/v1/orders/scan-pxk-slips
    */
@@ -201,6 +215,22 @@ export class OrdersController {
       userId,
       body?.code,
       Boolean(body?.preventDuplicate),
+    );
+  }
+
+  /**
+   * Tải ảnh phiếu giao hàng / PXK lên Cloudinary và gắn URL vào phiếu.
+   * POST /api/v1/orders/:orderId/slip-image
+   */
+  @Post(':orderId/slip-image')
+  async uploadOrderSlipImage(
+    @Param() params: ApproveOrderParamDto,
+    @Body() body: { imageBase64: string; mimeType?: string },
+  ) {
+    return this.ordersService.uploadOrderSlipImage(
+      params.orderId,
+      body?.imageBase64,
+      body?.mimeType,
     );
   }
 

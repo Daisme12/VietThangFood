@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Select, MenuItem, FormControl } from "@mui/material";
 import { commonSelectSx, commonMenuProps } from "../../../styles/commonUiTheme";
@@ -20,6 +20,7 @@ import {
   PrinterOutlined,
   FilePdfOutlined,
   PictureOutlined,
+  CloudUploadOutlined,
   DownloadOutlined,
   LinkOutlined,
   LoadingOutlined,
@@ -246,6 +247,9 @@ export const DeliverySlipListPage: React.FC = () => {
   const [slipImageLoading, setSlipImageLoading] = useState(false);
   const [slipImageError, setSlipImageError] = useState(false);
   const [slipImageDownloading, setSlipImageDownloading] = useState(false);
+  const [uploadingSlipOrderId, setUploadingSlipOrderId] = useState<string | null>(null);
+  const slipUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const slipUploadTargetRef = useRef<ApprovedOrderRecord | null>(null);
 
   const handleOpenSlipImage = (ord: ApprovedOrderRecord) => {
     if (!ord.slipImageUrl) return;
@@ -256,6 +260,100 @@ export const DeliverySlipListPage: React.FC = () => {
       locationName: ord.locationName || ord.customerName || '',
       url: ord.slipImageUrl,
     });
+  };
+
+  const handleTriggerSlipUpload = (ord: ApprovedOrderRecord) => {
+    if (uploadingSlipOrderId) return;
+    slipUploadTargetRef.current = ord;
+    if (slipUploadInputRef.current) {
+      slipUploadInputRef.current.value = '';
+      slipUploadInputRef.current.click();
+    }
+  };
+
+  const compressImageFileToBase64 = (
+    file: File,
+  ): Promise<{ base64: string; mimeType: string }> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Không đọc được file ảnh'));
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const img = new Image();
+        img.onerror = () => {
+          const commaIdx = dataUrl.indexOf(',');
+          resolve({
+            base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+            mimeType: file.type || 'image/jpeg',
+          });
+        };
+        img.onload = () => {
+          const maxSide = 1600;
+          const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            const commaIdx = dataUrl.indexOf(',');
+            resolve({
+              base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+              mimeType: file.type || 'image/jpeg',
+            });
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          const outUrl = canvas.toDataURL('image/jpeg', 0.86);
+          const commaIdx = outUrl.indexOf(',');
+          resolve({
+            base64: commaIdx >= 0 ? outUrl.slice(commaIdx + 1) : outUrl,
+            mimeType: 'image/jpeg',
+          });
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleSlipFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetOrd = slipUploadTargetRef.current;
+    e.target.value = '';
+    if (!file || !targetOrd) return;
+
+    const numericId = Number(targetOrd.id);
+    if (!Number.isFinite(numericId) || numericId <= 0) {
+      showNotify('warning', 'Phiếu này chưa đồng bộ MySQL nên chưa thể tải ảnh lên Cloudinary.');
+      return;
+    }
+
+    setUploadingSlipOrderId(targetOrd.id);
+    try {
+      const { base64, mimeType } = await compressImageFileToBase64(file);
+      const res = await httpRequest<{ id: string; code: string; slipImageUrl: string }>(
+        `/orders/${numericId}/slip-image`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ imageBase64: base64, mimeType }),
+        },
+      );
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === targetOrd.id ? { ...o, slipImageUrl: res.slipImageUrl } : o,
+        ),
+      );
+      void syncOrdersFromBackend().then(() => {
+        setOrders(getUnifiedOrdersList());
+      });
+      showNotify('success', `Đã tải ảnh phiếu #${targetOrd.code} lên Cloudinary!`);
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Lỗi khi tải ảnh phiếu lên Cloudinary.');
+    } finally {
+      setUploadingSlipOrderId(null);
+      slipUploadTargetRef.current = null;
+    }
   };
 
   const handleDownloadSlipImage = async () => {
@@ -1581,7 +1679,7 @@ export const DeliverySlipListPage: React.FC = () => {
                         <FileDoneOutlined className="text-sm" />
                       </button>
                     )}
-                    {ord.slipImageUrl && (
+                    {ord.slipImageUrl ? (
                       <button
                         type="button"
                         onClick={() => handleOpenSlipImage(ord)}
@@ -1590,7 +1688,21 @@ export const DeliverySlipListPage: React.FC = () => {
                       >
                         <PictureOutlined className="text-sm" />
                       </button>
-                    )}
+                    ) : isPXK ? (
+                      <button
+                        type="button"
+                        disabled={uploadingSlipOrderId === ord.id}
+                        onClick={() => handleTriggerSlipUpload(ord)}
+                        className="h-8 w-8 flex items-center justify-center rounded-lg text-sky-600 hover:text-sky-700 hover:bg-sky-50 disabled:opacity-50 transition cursor-pointer"
+                        title="Tải ảnh PXK lên Cloudinary"
+                      >
+                        {uploadingSlipOrderId === ord.id ? (
+                          <LoadingOutlined className="text-sm" />
+                        ) : (
+                          <CloudUploadOutlined className="text-sm" />
+                        )}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => handleOpenSlip(ord, false)}
@@ -1713,8 +1825,8 @@ export const DeliverySlipListPage: React.FC = () => {
                               </button>
                             ) : null}
 
-                            {/* 4B. NÚT XEM & TẢI ẢNH PHIẾU GỐC (CHỈ HIỆN KHI PXK CÓ ẢNH LƯU TRÊN CLOUDINARY, BẤM VÀO MỚI LOAD) */}
-                            {ord.slipImageUrl && (
+                            {/* 4B. NÚT XEM ẢNH PHIẾU GỐC HOẶC UPLOAD ẢNH LÊN CLOUDINARY (CHỈ CHO PXK) */}
+                            {ord.slipImageUrl ? (
                               <button
                                 type="button"
                                 onClick={() => handleOpenSlipImage(ord)}
@@ -1723,7 +1835,21 @@ export const DeliverySlipListPage: React.FC = () => {
                               >
                                 <PictureOutlined className="text-sm" />
                               </button>
-                            )}
+                            ) : isPXK ? (
+                              <button
+                                type="button"
+                                disabled={uploadingSlipOrderId === ord.id}
+                                onClick={() => handleTriggerSlipUpload(ord)}
+                                className="w-7 h-7 flex items-center justify-center rounded-lg text-sky-600 hover:text-sky-700 hover:bg-sky-50 disabled:opacity-50 transition cursor-pointer"
+                                title="Tải ảnh PXK lên Cloudinary"
+                              >
+                                {uploadingSlipOrderId === ord.id ? (
+                                  <LoadingOutlined className="text-sm" />
+                                ) : (
+                                  <CloudUploadOutlined className="text-sm" />
+                                )}
+                              </button>
+                            ) : null}
 
                             {/* 5. NÚT XEM ĐƠN (CHỈ XEM KHÔNG TỰ ĐỘNG IN) */}
                             <button
@@ -2542,6 +2668,15 @@ export const DeliverySlipListPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* INPUT ẨN DÙNG CHUNG ĐỂ UPLOAD ẢNH PHIẾU LÊN CLOUDINARY */}
+      <input
+        ref={slipUploadInputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => void handleSlipFileSelected(e)}
+        className="hidden"
+      />
 
       {/* POPUP BẢNG GIAO HÀNG THEO ĐỊA ĐIỂM (PGH THEO BỘ LỌC) */}
       <DeliveryBoardModal

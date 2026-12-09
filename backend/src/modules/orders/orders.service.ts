@@ -298,9 +298,29 @@ export class OrdersService {
   }
 
   /**
+   * Đọc bảng giá ship theo từng sản phẩm của từng Shipper từ bảng settings (key: shipper_product_fees_v1).
+   * Cấu trúc: { [shipperId]: { [productId]: unitFee } }
+   */
+  private async getShipperProductFeesMap(
+    tx: Prisma.TransactionClient | PrismaService,
+  ): Promise<Record<string, Record<string, number>>> {
+    try {
+      const row = await tx.setting.findUnique({
+        where: { settingKey: 'shipper_product_fees_v1' },
+      });
+      if (!row?.settingValue) return {};
+      const parsed = JSON.parse(row.settingValue);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /**
    * Tính toán phí ship cho PXK theo 2 loại:
    * - fixed (Khoán): lấy fixedShipFee của Điểm giao hàng (mỗi PXK = 1 chuyến)
-   * - per_qty (Theo số lượng): lấy unitFee của Shipper × Tổng SL giao (không trừ SL trả)
+   * - per_qty (Theo số lượng từng sản phẩm): ∑ (SL giao của SP_i × Giá ship SP_i), fallback về unitFee mặc định của Shipper.
+   *   LƯU Ý: Chỉ tính trên SL giao (qtyOrdered), KHÔNG tính hàng trả (qtyReturned).
    */
   private async resolveOrderShippingFee(
     tx: Prisma.TransactionClient,
@@ -309,6 +329,8 @@ export class OrdersService {
       shipperName?: string | null;
       locationId: number;
       totalDeliveredQty: number;
+      items?: Array<{ productId: number; qtyDelivered: number }>;
+      productFeesMap?: Record<string, Record<string, number>>;
     },
   ): Promise<{
     shipperId: number | null;
@@ -342,9 +364,31 @@ export class OrdersService {
       params.shipperName?.trim() || shipper?.name || null;
 
     if (shipper?.feeType === 'per_qty') {
-      const unitFee = Number(shipper.unitFee ?? 0);
-      const qty = Math.max(0, Number(params.totalDeliveredQty) || 0);
-      const fee = new Prisma.Decimal(unitFee * qty).toDecimalPlaces(
+      const defaultUnitFee = Number(shipper.unitFee ?? 0);
+      let rawFee = 0;
+
+      if (params.items && params.items.length > 0) {
+        const allFees =
+          params.productFeesMap ?? (await this.getShipperProductFeesMap(tx));
+        const shipperFees = allFees[String(shipper.id)] ?? {};
+        for (const it of params.items) {
+          const qty = Math.max(0, Number(it.qtyDelivered) || 0);
+          if (qty <= 0) continue;
+          const customRate = shipperFees[String(it.productId)];
+          const rate =
+            customRate !== undefined &&
+            customRate !== null &&
+            Number.isFinite(Number(customRate))
+              ? Math.max(0, Number(customRate))
+              : defaultUnitFee;
+          rawFee += qty * rate;
+        }
+      } else {
+        const qty = Math.max(0, Number(params.totalDeliveredQty) || 0);
+        rawFee = defaultUnitFee * qty;
+      }
+
+      const fee = new Prisma.Decimal(rawFee).toDecimalPlaces(
         2,
         Prisma.Decimal.ROUND_HALF_UP,
       );
@@ -426,6 +470,10 @@ export class OrdersService {
         shipperName: parent.shipperName,
         locationId: parent.locationId,
         totalDeliveredQty,
+        items: parent.items.map((it) => ({
+          productId: it.productId,
+          qtyDelivered: Math.max(0, Number(it.qtyOrdered ?? 0)),
+        })),
       });
 
       const created = await tx.order.create({
@@ -655,7 +703,7 @@ export class OrdersService {
           dto.shipperName !== undefined ? dto.shipperName : order.shipperName;
         const nextItems = await tx.orderItem.findMany({
           where: { orderId: orderBigIntId },
-          select: { qtyOrdered: true },
+          select: { productId: true, qtyOrdered: true },
         });
         const totalDeliveredQty = nextItems.reduce(
           (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
@@ -666,6 +714,10 @@ export class OrdersService {
           shipperName: nextShipperName,
           locationId: nextLocationId,
           totalDeliveredQty,
+          items: nextItems.map((it) => ({
+            productId: it.productId,
+            qtyDelivered: Math.max(0, Number(it.qtyOrdered ?? 0)),
+          })),
         });
         pxkShipUpdate = {
           shipperId: shipCalc.shipperId,
@@ -1948,6 +2000,10 @@ export class OrdersService {
                 shipperName: overrideShipperId ? null : parent.shipperName,
                 locationId: parent.locationId,
                 totalDeliveredQty,
+                items: pxkItemsData.map((it) => ({
+                  productId: it.productId,
+                  qtyDelivered: Math.max(0, Number(it.qtyOrdered ?? 0)),
+                })),
               });
 
           const created = await tx.order.create({
@@ -2041,6 +2097,127 @@ export class OrdersService {
       createdCodes,
       totalShippingFee,
       skipped,
+    };
+  }
+
+  /**
+   * Tính lại tiền ship cho toàn bộ PXK trong 1 tháng theo bảng giá ship hiện tại
+   * (áp dụng cả Khoán theo điểm lẫn Theo SL từng sản phẩm; bỏ qua PXK không gắn ship).
+   */
+  async recalculateMonthShippingFees(year: number, month: number) {
+    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+      throw new BadRequestException('Tháng/năm không hợp lệ.');
+    }
+    const startUtc = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
+    const endUtc = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+
+    return this.prisma.$transaction(async (tx) => {
+      const productFeesMap = await this.getShipperProductFeesMap(tx);
+      const pxks = await tx.order.findMany({
+        where: {
+          kind: 'pxk',
+          isHidden: false,
+          status: { not: OrderStatus.cancelled },
+          orderDate: { gte: startUtc, lte: endUtc },
+        },
+        include: { items: { select: { productId: true, qtyOrdered: true } } },
+      });
+
+      let updatedCount = 0;
+      let totalShippingFee = 0;
+
+      for (const pxk of pxks) {
+        // Bỏ qua PXK Admin tự giao (không có shipperId và không có shipperName)
+        if (!pxk.shipperId && !(pxk.shipperName || '').trim()) {
+          continue;
+        }
+        const totalDeliveredQty = pxk.items.reduce(
+          (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
+          0,
+        );
+        const shipCalc = await this.resolveOrderShippingFee(tx, {
+          shipperId: pxk.shipperId,
+          shipperName: pxk.shipperName,
+          locationId: pxk.locationId,
+          totalDeliveredQty,
+          items: pxk.items.map((it) => ({
+            productId: it.productId,
+            qtyDelivered: Math.max(0, Number(it.qtyOrdered ?? 0)),
+          })),
+          productFeesMap,
+        });
+
+        await tx.order.update({
+          where: { id: pxk.id },
+          data: {
+            shipperId: shipCalc.shipperId,
+            shipperName: shipCalc.shipperName,
+            shipFeeType: shipCalc.shipFeeType,
+            shippingFee: shipCalc.shippingFee,
+          },
+        });
+        updatedCount += 1;
+        totalShippingFee += Number(shipCalc.shippingFee ?? 0);
+      }
+
+      return {
+        year,
+        month,
+        updatedCount,
+        totalShippingFee: Math.round(totalShippingFee),
+      };
+    });
+  }
+
+  /**
+   * Upload ảnh phiếu giao hàng / PXK lên Cloudinary và lưu URL vào đơn hàng.
+   */
+  async uploadOrderSlipImage(
+    orderId: number,
+    imageBase64: string,
+    mimeType?: string,
+  ) {
+    if (!this.cloudinaryService) {
+      throw new BadRequestException(
+        'Cloudinary chưa được cấu hình trên server.',
+      );
+    }
+    const cleanBase64 = (imageBase64 || '').trim();
+    if (!cleanBase64) {
+      throw new BadRequestException('Vui lòng chọn ảnh phiếu để tải lên.');
+    }
+
+    const orderBigIntId = BigInt(orderId);
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderBigIntId, isHidden: false },
+      select: { id: true, code: true },
+    });
+    if (!order) {
+      throw new NotFoundException(`Không tìm thấy phiếu #${orderId}.`);
+    }
+
+    const uploaded = await this.cloudinaryService.uploadPxkSlipImage(
+      cleanBase64,
+      {
+        mimeType: mimeType || 'image/jpeg',
+        orderCode: order.code,
+      },
+    );
+    if (!uploaded?.secureUrl) {
+      throw new BadRequestException(
+        'Không tải được ảnh lên Cloudinary. Vui lòng kiểm tra cấu hình CLOUDINARY trên server.',
+      );
+    }
+
+    await this.prisma.order.update({
+      where: { id: order.id },
+      data: { slipImageUrl: uploaded.secureUrl },
+    });
+
+    return {
+      id: order.id.toString(),
+      code: order.code,
+      slipImageUrl: uploaded.secureUrl,
     };
   }
 }

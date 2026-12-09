@@ -505,12 +505,41 @@ export class TelegramWorkflowsService {
       let estimatedShipFee = 0;
       if (overrideShipper && readyCards.length > 0) {
         if (overrideShipper.feeType === 'per_qty') {
-          const totalDelQty = readyCards.reduce(
-            (sum, c) =>
-              sum + c.items.reduce((s, it) => s + Math.max(0, Number(it.actualQty) || 0), 0),
-            0,
+          let shipperProdFees: Record<string, number> = {};
+          try {
+            const feeRow = await this.prisma.setting.findUnique({
+              where: { settingKey: 'shipper_product_fees_v1' },
+            });
+            if (feeRow?.settingValue) {
+              const allFees = JSON.parse(feeRow.settingValue);
+              if (allFees && typeof allFees === 'object') {
+                shipperProdFees = allFees[String(overrideShipper.id)] ?? {};
+              }
+            }
+          } catch {
+            // ignore
+          }
+          estimatedShipFee = Math.round(
+            readyCards.reduce(
+              (sum, c) =>
+                sum +
+                c.items.reduce((s, it) => {
+                  const qty = Math.max(0, Number(it.actualQty) || 0);
+                  const customRate =
+                    it.productId != null
+                      ? shipperProdFees[String(it.productId)]
+                      : undefined;
+                  const rate =
+                    customRate !== undefined &&
+                    customRate !== null &&
+                    Number.isFinite(Number(customRate))
+                      ? Math.max(0, Number(customRate))
+                      : overrideShipper.unitFee;
+                  return s + qty * rate;
+                }, 0),
+              0,
+            ),
           );
-          estimatedShipFee = Math.round(totalDelQty * overrideShipper.unitFee);
         } else {
           const orderIds = readyCards
             .map((c) => Number(c.matchedOrderId))
@@ -1493,6 +1522,7 @@ export class TelegramWorkflowsService {
     let endUtc: Date;
     let periodLabel: string;
 
+    const dmyMatch = argNorm.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{4}))?$/);
     if (argNorm.includes('hom nay') || argNorm === 'today') {
       const d = vnNow.getUTCDate();
       startUtc = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
@@ -1503,6 +1533,13 @@ export class TelegramWorkflowsService {
       startUtc = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), 0, 0, 0));
       endUtc = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate(), 23, 59, 59, 999));
       periodLabel = `hôm qua (${String(prev.getUTCDate()).padStart(2, '0')}/${String(prev.getUTCMonth() + 1).padStart(2, '0')}/${prev.getUTCFullYear()})`;
+    } else if (dmyMatch && Number(dmyMatch[2]) >= 1 && Number(dmyMatch[2]) <= 12 && Number(dmyMatch[1]) >= 1 && Number(dmyMatch[1]) <= 31 && !/^\d{1,2}[-/]\d{4}$/.test(argNorm)) {
+      const d = Number(dmyMatch[1]);
+      const mm = Number(dmyMatch[2]);
+      const yy = dmyMatch[3] ? Number(dmyMatch[3]) : y;
+      startUtc = new Date(Date.UTC(yy, mm - 1, d, 0, 0, 0));
+      endUtc = new Date(Date.UTC(yy, mm - 1, d, 23, 59, 59, 999));
+      periodLabel = `ngày ${String(d).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yy}`;
     } else {
       const myMatch = argNorm.match(/^(\d{1,2})[-/](\d{4})$/);
       const mOnlyMatch = argNorm.match(/^(?:thang\s*)?(\d{1,2})$/);
@@ -1521,13 +1558,29 @@ export class TelegramWorkflowsService {
       if (m < 1 || m > 12) {
         await transport.sendMessage(
           chatId,
-          `⚠️ Tháng không hợp lệ. Cú pháp: <code>/luongship</code>, <code>/luongship hôm nay</code>, <code>/luongship tháng trước</code> hoặc <code>/luongship 11/2026</code>.`,
+          `⚠️ Thời gian không hợp lệ. Cú pháp: <code>/luongship</code>, <code>/luongship hôm nay</code>, <code>/luongship 09/12/2026</code>, <code>/luongship tháng trước</code> hoặc <code>/luongship 11/2026</code>.`,
         );
         return;
       }
       startUtc = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
       endUtc = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
       periodLabel = `tháng ${String(m).padStart(2, '0')}/${y}`;
+    }
+
+    // Đọc bảng giá ship theo từng sản phẩm (shipper_product_fees_v1) để áp dụng Cách A cho PXK cũ đang 0 đ
+    let shipperProdFees: Record<string, number> = {};
+    try {
+      const feeRow = await this.prisma.setting.findUnique({
+        where: { settingKey: 'shipper_product_fees_v1' },
+      });
+      if (feeRow?.settingValue) {
+        const allFees = JSON.parse(feeRow.settingValue);
+        if (allFees && typeof allFees === 'object') {
+          shipperProdFees = allFees[String(resolved.id)] ?? {};
+        }
+      }
+    } catch {
+      // ignore
     }
 
     const pxks = await this.prisma.order.findMany({
@@ -1538,8 +1591,11 @@ export class TelegramWorkflowsService {
         shipperId: resolved.id,
         orderDate: { gte: startUtc, lte: endUtc },
       },
-      include: { items: true },
-      orderBy: [{ orderDate: 'desc' }, { id: 'desc' }],
+      include: {
+        items: true,
+        location: { select: { fixedShipFee: true } },
+      },
+      orderBy: [{ orderDate: 'asc' }, { id: 'asc' }],
     });
 
     let totalQty = 0;
@@ -1547,8 +1603,32 @@ export class TelegramWorkflowsService {
     const byDate = new Map<string, { trips: number; qty: number; fee: number }>();
 
     for (const o of pxks) {
-      const qty = o.items.reduce((s, it) => s + Number(it.qtyOrdered ?? 0), 0);
-      const fee = Number(o.shippingFee ?? 0);
+      // Chỉ tính trên SL giao (qtyOrdered), không tính hàng trả
+      const qty = o.items.reduce(
+        (s, it) => s + Math.max(0, Number(it.qtyOrdered ?? 0)),
+        0,
+      );
+      let fee = Number(o.shippingFee ?? 0);
+      if (fee <= 0) {
+        if (resolved.feeType === 'per_qty') {
+          fee = Math.round(
+            o.items.reduce((s, it) => {
+              const q = Math.max(0, Number(it.qtyOrdered ?? 0));
+              const customRate = shipperProdFees[String(it.productId)];
+              const rate =
+                customRate !== undefined &&
+                customRate !== null &&
+                Number.isFinite(Number(customRate))
+                  ? Math.max(0, Number(customRate))
+                  : resolved.unitFee;
+              return s + q * rate;
+            }, 0),
+          );
+        } else {
+          fee = Number(o.location?.fixedShipFee ?? 0);
+        }
+      }
+
       totalQty += qty;
       totalFee += fee;
       const dKey = o.orderDate.toISOString().slice(0, 10);
@@ -1560,22 +1640,21 @@ export class TelegramWorkflowsService {
     }
 
     const lines: string[] = [
-      `🚚 <b>TỔNG KẾT SHIP — ${escapeHtml(resolved.name.toUpperCase())}</b>`,
-      `📅 Kỳ: <b>${periodLabel}</b>`,
-      `• Số phiếu PXK đã giao: <b>${pxks.length} phiếu</b>`,
+      `🚚 <b>LƯƠNG SHIP — ${escapeHtml(resolved.name.toUpperCase())}</b>`,
+      `📅 Kỳ: <b>${periodLabel}</b> (${resolved.feeType === 'per_qty' ? 'Theo SL sản phẩm' : 'Khoán theo điểm'})`,
+      `• Tổng số phiếu đã giao: <b>${pxks.length} phiếu</b>`,
       `• Tổng SL giao: <b>${Math.round(totalQty).toLocaleString('vi-VN')} chai</b>`,
-      `• Tổng tiền ship: <b>${formatVnd(totalFee)}</b>`,
+      `• 💰 <b>TỔNG LƯƠNG SHIP: ${formatVnd(totalFee)}</b>`,
     ];
 
     if (byDate.size > 0) {
-      lines.push('', `<b>Chi tiết theo ngày (gần nhất):</b>`);
-      Array.from(byDate.entries())
-        .slice(0, 10)
-        .forEach(([iso, v]) => {
-          lines.push(
-            `• ${fmtIsoDate(iso)}: ${v.trips} phiếu • ${Math.round(v.qty).toLocaleString('vi-VN')} chai • <b>${formatVnd(v.fee)}</b>`,
-          );
-        });
+      lines.push('', `<b>📆 Chi tiết từng ngày (${byDate.size} ngày):</b>`);
+      for (const [iso, v] of byDate.entries()) {
+        lines.push(
+          `• <b>${fmtIsoDate(iso)}</b>: ${v.trips} phiếu • ${Math.round(v.qty).toLocaleString('vi-VN')} chai → <b>${formatVnd(v.fee)}</b>`,
+        );
+      }
+      lines.push('', `👉 <b>TỔNG CỘNG: ${formatVnd(totalFee)}</b>`);
     }
 
     await transport.sendMessage(chatId, lines.join('\n'));

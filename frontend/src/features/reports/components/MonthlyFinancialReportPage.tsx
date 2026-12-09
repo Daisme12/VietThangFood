@@ -19,6 +19,7 @@ import {
   RightOutlined,
   EyeOutlined,
   EditOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import {
   getSystemToday,
@@ -43,6 +44,7 @@ import {
   useMasterList,
 } from '../../../lib/masterDataStore';
 import { getAllBatchRecipes } from '../../../lib/batchConversionStore';
+import { useShipperProductFees } from '../../../lib/shipperProductFeesStore';
 import {
   SearchableFilterSelect,
   FilterSelectOption,
@@ -147,6 +149,16 @@ interface ShipperTripDetail {
   amount: number;
 }
 
+interface ShipperProductSummary {
+  key: string;
+  sku: string;
+  productName: string;
+  unit: string;
+  totalQty: number;
+  unitFee: number;
+  totalAmount: number;
+}
+
 interface ShipperSalaryGroup {
   key: string;
   shipperName: string;
@@ -156,6 +168,7 @@ interface ShipperSalaryGroup {
   totalQty: number;
   totalSalary: number;
   trips: ShipperTripDetail[];
+  productBreakdown: ShipperProductSummary[];
 }
 
 function readAllExpenseSheets(): Record<string, MonthlyExpenseSheet> {
@@ -271,9 +284,11 @@ export const MonthlyFinancialReportPage: React.FC = () => {
   const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const { list: masterCustomers, upsert: upsertMasterCustomer } =
     useMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const { feesMap: shipperProductFeesMap } = useShipperProductFees();
   const [selectedShipperKey, setSelectedShipperKey] = useState<string | null>(null);
   const [editingTripFees, setEditingTripFees] = useState<Record<string, string>>({});
   const [savingTripId, setSavingTripId] = useState<string | null>(null);
+  const [recalculatingShip, setRecalculatingShip] = useState(false);
   const [batchRecipes, setBatchRecipes] = useState(() => getAllBatchRecipes());
 
   // Danh sách phiếu thu công nợ (tải toàn bộ từ MySQL để tính dư nợ gốc lũy kế chính xác)
@@ -615,7 +630,8 @@ export const MonthlyFinancialReportPage: React.FC = () => {
 
   // Tổng hợp Lương Ship tự động từ các PXK hiệu lực trong tháng
   // - Khoán: mỗi PXK = 1 chuyến cố định (xóa PXK tự trừ)
-  // - Theo số lượng: đơn giá/chai × Tổng SL giao (không trừ SL trả)
+  // - Theo số lượng từng sản phẩm: ∑ (SL giao SP_i × Giá ship SP_i) — CHỈ tính SL giao, KHÔNG tính hàng trả
+  // - Cách A: PXK đã có shippingFee > 0 giữ nguyên; PXK đang 0 đ tự tính theo bảng giá sản phẩm mới
   const { shipperSalaryGroups, totalShipSalary } = useMemo(() => {
     const shipperById = new Map(masterShippers.map((s) => [String(s.id), s]));
     const shipperByName = new Map(
@@ -624,8 +640,17 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     const locationByName = new Map(
       masterLocations.map((l) => [l.name.trim().toLowerCase(), l]),
     );
+    const productByCode = new Map(
+      masterProducts.map((p) => [p.code.trim().toLowerCase(), p]),
+    );
+    const productByName = new Map(
+      masterProducts.map((p) => [p.name.trim().toLowerCase(), p]),
+    );
 
-    const groupMap = new Map<string, ShipperSalaryGroup>();
+    const groupMap = new Map<
+      string,
+      ShipperSalaryGroup & { _prodMap: Map<string, ShipperProductSummary> }
+    >();
 
     monthOrders.forEach((ord) => {
       const locObj = locationByName.get((ord.locationName || '').trim().toLowerCase());
@@ -657,16 +682,59 @@ export const MonthlyFinancialReportPage: React.FC = () => {
               ? 'per_qty'
               : 'fixed';
 
+      const shipperProdFees = shipperObj?.id
+        ? shipperProductFeesMap[String(shipperObj.id)] ?? {}
+        : {};
+      const defaultUnitFee = Number(shipperObj?.unitFee ?? 0);
+
+      // Tính bảng giá theo từng sản phẩm (chỉ tính SL giao it.quantity, bỏ qua hàng trả)
+      let computedByProducts = 0;
+      const itemBreakdownForOrder: Array<{
+        key: string;
+        sku: string;
+        productName: string;
+        unit: string;
+        qty: number;
+        rate: number;
+        lineAmount: number;
+      }> = [];
+
+      for (const it of ord.items || []) {
+        const qty = Math.max(0, Number(it.quantity) || 0);
+        if (qty <= 0) continue;
+        const prodObj =
+          productByCode.get((it.sku || '').trim().toLowerCase()) ||
+          productByName.get((it.name || '').trim().toLowerCase());
+        const customRate = prodObj ? shipperProdFees[String(prodObj.id)] : undefined;
+        const rate =
+          customRate !== undefined && customRate !== null && Number.isFinite(Number(customRate))
+            ? Math.max(0, Number(customRate))
+            : defaultUnitFee;
+        const lineAmount = qty * rate;
+        computedByProducts += lineAmount;
+        const pKey = prodObj
+          ? `p_${prodObj.id}`
+          : `n_${(it.sku || it.name || '').trim().toLowerCase()}`;
+        itemBreakdownForOrder.push({
+          key: pKey,
+          sku: prodObj?.code || it.sku || '',
+          productName: prodObj?.name || it.name || 'Sản phẩm',
+          unit: prodObj?.unit || it.unit || 'Chai',
+          qty,
+          rate,
+          lineAmount,
+        });
+      }
+
       let amount = Number(ord.shippingFee ?? 0);
       let unitRate = 0;
 
       if (feeType === 'per_qty') {
-        const defaultUnitFee = Number(shipperObj?.unitFee ?? 0);
         if (amount > 0 && deliveredQty > 0) {
           unitRate = Math.round(amount / deliveredQty);
         } else {
-          unitRate = defaultUnitFee;
-          amount = Math.round(defaultUnitFee * deliveredQty);
+          amount = Math.round(computedByProducts);
+          unitRate = deliveredQty > 0 ? Math.round(amount / deliveredQty) : defaultUnitFee;
         }
       } else {
         if (amount <= 0) {
@@ -690,40 +758,98 @@ export const MonthlyFinancialReportPage: React.FC = () => {
         amount,
       };
 
-      const existing = groupMap.get(key);
+      let existing = groupMap.get(key);
       if (!existing) {
-        groupMap.set(key, {
+        existing = {
           key,
           shipperName: displayName,
           feeType: shipperObj?.feeType === 'per_qty' ? 'per_qty' : feeType,
           unitFee: Number(shipperObj?.unitFee ?? unitRate ?? 0),
-          tripCount: 1,
-          totalQty: deliveredQty,
-          totalSalary: amount,
-          trips: [trip],
-        });
-      } else {
-        existing.tripCount += 1;
-        existing.totalQty += deliveredQty;
-        existing.totalSalary += amount;
-        existing.trips.push(trip);
+          tripCount: 0,
+          totalQty: 0,
+          totalSalary: 0,
+          trips: [],
+          productBreakdown: [],
+          _prodMap: new Map(),
+        };
+        groupMap.set(key, existing);
+      }
+      existing.tripCount += 1;
+      existing.totalQty += deliveredQty;
+      existing.totalSalary += amount;
+      existing.trips.push(trip);
+
+      for (const ib of itemBreakdownForOrder) {
+        const cur = existing._prodMap.get(ib.key);
+        if (!cur) {
+          existing._prodMap.set(ib.key, {
+            key: ib.key,
+            sku: ib.sku,
+            productName: ib.productName,
+            unit: ib.unit,
+            totalQty: ib.qty,
+            unitFee: ib.rate,
+            totalAmount: Math.round(ib.lineAmount),
+          });
+        } else {
+          cur.totalQty += ib.qty;
+          cur.totalAmount = Math.round(cur.totalQty * cur.unitFee);
+        }
       }
     });
 
-    const groups = Array.from(groupMap.values())
-      .map((g) => ({
+    const groups: ShipperSalaryGroup[] = Array.from(groupMap.values())
+      .map(({ _prodMap, ...g }) => ({
         ...g,
         trips: [...g.trips].sort((a, b) => {
           const ta = parseOrderDate(a.dateStr)?.getTime() ?? 0;
           const tb = parseOrderDate(b.dateStr)?.getTime() ?? 0;
           return tb - ta || b.code.localeCompare(a.code);
         }),
+        productBreakdown: Array.from(_prodMap.values()).sort(
+          (a, b) => b.totalAmount - a.totalAmount || b.totalQty - a.totalQty,
+        ),
       }))
       .sort((a, b) => b.totalSalary - a.totalSalary || b.tripCount - a.tripCount);
 
     const total = groups.reduce((s, g) => s + g.totalSalary, 0);
     return { shipperSalaryGroups: groups, totalShipSalary: total };
-  }, [monthOrders, masterShippers, masterLocations]);
+  }, [monthOrders, masterShippers, masterLocations, masterProducts, shipperProductFeesMap]);
+
+  const handleRecalculateMonthShippingFees = async () => {
+    if (recalculatingShip) return;
+    const [yStr, mStr] = selectedMonthKey.split('-');
+    const year = Number(yStr);
+    const month = Number(mStr);
+    if (!year || !month) return;
+    if (
+      !window.confirm(
+        `Tính lại tiền ship cho toàn bộ PXK tháng ${String(month).padStart(2, '0')}/${year} theo bảng giá ship hiện tại?`,
+      )
+    ) {
+      return;
+    }
+    setRecalculatingShip(true);
+    try {
+      const res = await httpRequest<{ updatedCount: number; totalShippingFee: number }>(
+        '/orders/recalculate-month-shipping-fees',
+        {
+          method: 'POST',
+          body: JSON.stringify({ year, month }),
+        },
+      );
+      await syncOrdersFromBackend();
+      setAllOrders(getUnifiedOrdersList());
+      showNotify(
+        'success',
+        `Đã tính lại tiền ship cho ${res.updatedCount} PXK tháng ${String(month).padStart(2, '0')}/${year} (Tổng: ${fmtSpace(res.totalShippingFee)} đ).`,
+      );
+    } catch (err: any) {
+      showNotify('error', err?.message || 'Lỗi khi tính lại tiền ship tháng.');
+    } finally {
+      setRecalculatingShip(false);
+    }
+  };
 
   const selectedShipperDetail = useMemo(
     () =>
@@ -1574,11 +1700,23 @@ export const MonthlyFinancialReportPage: React.FC = () => {
                       <CarOutlined />
                     </span>
                     <div>
-                      <div className="text-xs font-extrabold text-slate-900">
-                        4. Lương ship
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-extrabold text-slate-900">
+                          4. Lương ship
+                        </span>
+                        <button
+                          type="button"
+                          disabled={recalculatingShip}
+                          onClick={() => void handleRecalculateMonthShippingFees()}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 hover:bg-emerald-200 disabled:opacity-50 text-emerald-800 text-[10px] font-bold transition cursor-pointer"
+                          title="Áp dụng bảng giá ship mới (Theo sản phẩm / Khoán điểm) cho toàn bộ PXK trong tháng này"
+                        >
+                          <ReloadOutlined spin={recalculatingShip} />
+                          <span>{recalculatingShip ? 'Đang tính...' : 'Tính lại theo bảng giá mới'}</span>
+                        </button>
                       </div>
                       <div className="text-[10px] font-medium text-slate-500">
-                        Tự động tổng hợp từ PXK trong tháng ({shipperSalaryGroups.length} ship)
+                        Tự động tổng hợp từ PXK trong tháng ({shipperSalaryGroups.length} ship • chỉ tính SL giao)
                       </div>
                     </div>
                   </div>
@@ -2507,6 +2645,67 @@ export const MonthlyFinancialReportPage: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto">
+              {/* Bảng tổng hợp theo từng sản phẩm trong tháng (khi Shipper tính theo SL sản phẩm) */}
+              {selectedShipperDetail.feeType === 'per_qty' &&
+                selectedShipperDetail.productBreakdown.length > 0 && (
+                  <div className="p-4 border-b border-slate-200 bg-emerald-50/30">
+                    <div className="text-xs font-extrabold text-emerald-900 uppercase mb-2 flex items-center justify-between">
+                      <span>
+                        Tổng hợp theo từng sản phẩm đã giao ({selectedShipperDetail.productBreakdown.length} món — chỉ tính SL giao)
+                      </span>
+                      <span className="text-emerald-700 font-black">
+                        Tổng theo bảng giá SP:{' '}
+                        {fmtSpace(
+                          selectedShipperDetail.productBreakdown.reduce(
+                            (s, p) => s + p.totalAmount,
+                            0,
+                          ),
+                        )}{' '}
+                        đ
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-emerald-200 bg-white overflow-hidden">
+                      <table className="min-w-full border-collapse text-xs">
+                        <thead className="bg-emerald-50 text-emerald-900 font-extrabold uppercase text-[11px] border-b border-emerald-200">
+                          <tr>
+                            <th className="px-3 py-2 text-center w-10">STT</th>
+                            <th className="px-3 py-2 text-left">Sản phẩm</th>
+                            <th className="px-3 py-2 text-right">Tổng SL giao</th>
+                            <th className="px-3 py-2 text-right">Đơn giá ship / SP</th>
+                            <th className="px-4 py-2 text-right">Thành tiền ship</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {selectedShipperDetail.productBreakdown.map((p, idx) => (
+                            <tr key={p.key} className="hover:bg-emerald-50/40">
+                              <td className="px-3 py-1.5 text-center text-slate-400 font-semibold">
+                                {idx + 1}
+                              </td>
+                              <td className="px-3 py-1.5 font-bold text-slate-800">
+                                {p.productName}
+                                {p.sku && (
+                                  <span className="ml-1.5 font-mono text-[10px] font-normal text-slate-400">
+                                    ({p.sku})
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-1.5 text-right font-bold text-slate-900">
+                                {fmtSpace(p.totalQty)} {p.unit}
+                              </td>
+                              <td className="px-3 py-1.5 text-right text-slate-600 font-semibold">
+                                {fmtSpace(p.unitFee)} đ
+                              </td>
+                              <td className="px-4 py-1.5 text-right font-black text-emerald-700">
+                                {fmtSpace(p.totalAmount)} đ
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
               <table className="min-w-full border-collapse text-xs">
                 <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] sticky top-0 z-10 border-b border-slate-200">
                   <tr>
