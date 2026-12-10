@@ -673,12 +673,20 @@ export const MonthlyFinancialReportPage: React.FC = () => {
         0,
       );
 
+      const savedAmount = Number(ord.shippingFee ?? 0);
+      // Nếu PXK cũ chưa có tiền ship (0 đ), ưu tiên hình thức tính hiện tại của Shipper để khớp bảng giá mới
       const feeType: 'fixed' | 'per_qty' =
-        ord.shipFeeType === 'per_qty'
-          ? 'per_qty'
-          : ord.shipFeeType === 'fixed'
-            ? 'fixed'
-            : shipperObj?.feeType === 'per_qty'
+        savedAmount > 0
+          ? ord.shipFeeType === 'per_qty'
+            ? 'per_qty'
+            : ord.shipFeeType === 'fixed'
+              ? 'fixed'
+              : shipperObj?.feeType === 'per_qty'
+                ? 'per_qty'
+                : 'fixed'
+          : shipperObj?.feeType === 'per_qty'
+            ? 'per_qty'
+            : ord.shipFeeType === 'per_qty'
               ? 'per_qty'
               : 'fixed';
 

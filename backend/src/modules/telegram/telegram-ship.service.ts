@@ -5,7 +5,12 @@ import {
   TelegramTransport,
   TelegramWorkflowsService,
 } from './telegram-workflows.service';
-import { escapeHtml, parseTargetDate } from './utils/telegram-format.util';
+import {
+  escapeHtml,
+  formatUtcIso,
+  getVnNow,
+  parseTargetDate,
+} from './utils/telegram-format.util';
 
 interface ShipTelegramPhotoSize {
   file_id: string;
@@ -50,6 +55,8 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TelegramShipService.name);
   private pollingActive = false;
   private lastUpdateId = 0;
+  private nightlyScheduleTimer: NodeJS.Timeout | null = null;
+  private lastNightlyScheduleDate = '';
   private readonly pendingMediaGroups = new Map<
     string,
     {
@@ -122,6 +129,9 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
         this.logger.log(
           'Nhóm Ship đang chạy ở chế độ dùng chung TELEGRAM_BOT_TOKEN (ủy quyền xử lý độc lập qua TelegramShipService).',
         );
+        if (this.isPollingEnabled) {
+          this.startNightlyTomorrowOrdersScheduler();
+        }
       }
       return;
     }
@@ -134,15 +144,61 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
     this.pollingActive = true;
     void this.registerBotCommands();
     void this.pollLoop();
+    this.startNightlyTomorrowOrdersScheduler();
     this.logger.log('Telegram Ship Bot độc lập đã sẵn sàng lắng nghe ảnh PGH từ nhóm Ship.');
   }
 
   onModuleDestroy(): void {
     this.pollingActive = false;
+    if (this.nightlyScheduleTimer) {
+      clearInterval(this.nightlyScheduleTimer);
+      this.nightlyScheduleTimer = null;
+    }
     for (const grp of this.pendingMediaGroups.values()) {
       clearTimeout(grp.timer);
     }
     this.pendingMediaGroups.clear();
+  }
+
+  /**
+   * Tự động gửi lịch tổng đơn hàng & danh sách điểm giao NGÀY MAI vào Nhóm Ship lúc 23:31 giờ VN
+   * (cùng khung giờ tổng kết cuối ngày với Bot ERP chính).
+   */
+  private startNightlyTomorrowOrdersScheduler(): void {
+    const shipChatId = this.getShipChatId();
+    if (!shipChatId || !this.activeBotToken) return;
+    if (this.nightlyScheduleTimer) clearInterval(this.nightlyScheduleTimer);
+
+    const checkAndNotify = async () => {
+      const vnNow = getVnNow();
+      const hour = vnNow.getUTCHours();
+      const minute = vnNow.getUTCMinutes();
+      const todayIso = formatUtcIso(vnNow);
+
+      if (hour === 23 && minute === 31 && this.lastNightlyScheduleDate !== todayIso) {
+        this.lastNightlyScheduleDate = todayIso;
+        try {
+          await this.sendNightlyTomorrowOrdersSchedule();
+        } catch (err: any) {
+          this.logger.warn(
+            `Lỗi gửi lịch giao hàng ngày mai cho Nhóm Ship lúc 23:31: ${err?.message || err}`,
+          );
+        }
+      }
+    };
+
+    this.nightlyScheduleTimer = setInterval(() => {
+      void checkAndNotify();
+    }, 30_000);
+  }
+
+  async sendNightlyTomorrowOrdersSchedule(overrideChatId?: number): Promise<void> {
+    const chatId = overrideChatId ?? (this.getShipChatId() ? Number(this.getShipChatId()) : 0);
+    if (!chatId || !this.activeBotToken) return;
+    const target = parseTargetDate('ngày mai');
+    const report = await this.reportsService.buildShipOrdersScheduleReport(target);
+    const header = `🌙 <b>THÔNG BÁO TỰ ĐỘNG 23:31 — LỊCH GIAO NGÀY MAI</b>\n\n`;
+    await this.sendMessage(chatId, `${header}${report}`, this.buildShipOrdersKeyboard());
   }
 
   // ===========================================================================
