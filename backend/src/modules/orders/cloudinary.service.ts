@@ -77,8 +77,8 @@ export class CloudinaryService {
       : `data:${options?.mimeType || 'image/jpeg'};base64,${trimmed}`;
 
     const timestamp = Math.floor(Date.now() / 1000);
-    // Ép dung lượng tối thiểu ngay lúc upload: giới hạn cạnh lớn nhất 1080px + WebP + quality auto:eco (~40-90KB)
-    const transformation = 'c_limit,w_1080,h_1440,q_auto:eco,f_webp';
+    // Giữ độ nét rõ chữ viết tay & chữ ký: tối đa 1920x2560 + WebP + quality auto:good (~150-300KB)
+    const transformation = 'c_limit,w_1920,h_2560,q_auto:good,f_webp';
     const safeCode = (options?.orderCode || 'pxk').replace(/[^a-zA-Z0-9_-]/g, '');
     const publicId = `pxk_${safeCode}_${timestamp}_${Math.random().toString(36).slice(2, 6)}`;
 

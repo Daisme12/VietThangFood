@@ -68,7 +68,7 @@ interface ScannedPxkCard {
   skipped: boolean;
 }
 
-async function compressImageToJpeg(file: Blob, maxWidth = 1280): Promise<{
+async function compressImageToJpeg(file: Blob, maxWidth = 1800): Promise<{
   dataUrl: string;
   mimeType: string;
 }> {
@@ -95,7 +95,7 @@ async function compressImageToJpeg(file: Blob, maxWidth = 1280): Promise<{
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         resolve({
-          dataUrl: canvas.toDataURL('image/jpeg', 0.84),
+          dataUrl: canvas.toDataURL('image/jpeg', 0.90),
           mimeType: 'image/jpeg',
         });
       };

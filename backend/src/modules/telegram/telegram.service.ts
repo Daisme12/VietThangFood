@@ -385,13 +385,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             if (upd.message?.text || upd.message?.photo?.length) {
               const incomingText = upd.message.text || upd.message.caption || '';
               const photos = upd.message.photo;
-              // Chọn cỡ ảnh vừa (~800px) thay vì cỡ gốc 1280px+ để giảm ~60% token ảnh mà vẫn sắc nét
+              // Lấy ảnh độ phân giải cao nhất Telegram gửi về (~1280px) để lưu Cloudinary sắc nét chữ viết tay
               const bestPhotoFileId =
                 Array.isArray(photos) && photos.length > 0
-                  ? (
-                      photos.find((p) => Math.max(p.width || 0, p.height || 0) >= 720) ??
-                      photos[photos.length - 1]
-                    ).file_id
+                  ? photos[photos.length - 1].file_id
                   : undefined;
               // Nếu tin nhắn thuộc Nhóm Ship (dùng chung bot) → chuyển hẳn sang TelegramShipService xử lý tách biệt
               if (

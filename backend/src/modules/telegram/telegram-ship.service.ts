@@ -377,10 +377,7 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
               const photos = upd.message.photo;
               const bestPhotoFileId =
                 Array.isArray(photos) && photos.length > 0
-                  ? (
-                      photos.find((p) => Math.max(p.width || 0, p.height || 0) >= 720) ??
-                      photos[photos.length - 1]
-                    ).file_id
+                  ? photos[photos.length - 1].file_id
                   : undefined;
               await this.handleIncomingMessage(
                 upd.message.chat.id,

@@ -288,7 +288,7 @@ export const DeliverySlipListPage: React.FC = () => {
           });
         };
         img.onload = () => {
-          const maxSide = 1600;
+          const maxSide = 2000;
           const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
           const w = Math.max(1, Math.round(img.width * scale));
           const h = Math.max(1, Math.round(img.height * scale));
@@ -305,7 +305,7 @@ export const DeliverySlipListPage: React.FC = () => {
             return;
           }
           ctx.drawImage(img, 0, 0, w, h);
-          const outUrl = canvas.toDataURL('image/jpeg', 0.86);
+          const outUrl = canvas.toDataURL('image/jpeg', 0.92);
           const commaIdx = outUrl.indexOf(',');
           resolve({
             base64: commaIdx >= 0 ? outUrl.slice(commaIdx + 1) : outUrl,
