@@ -84,7 +84,7 @@ export const AboutPage: React.FC = () => {
                       src={img}
                       alt={`Hồ sơ thành lập & chứng nhận ${idx + 1}`}
                       className="w-full h-auto object-contain rounded-lg"
-                      loading="lazy"
+                      decoding="async"
                     />
                   </div>
                 </StaggerItem>
@@ -122,7 +122,7 @@ export const AboutPage: React.FC = () => {
                       src={img}
                       alt={`Nguyên liệu tự nhiên ${idx + 1}`}
                       className="w-full h-full object-cover hover:scale-105 transition duration-500"
-                      loading="lazy"
+                      decoding="async"
                     />
                   </div>
                 </StaggerItem>
@@ -150,7 +150,7 @@ export const AboutPage: React.FC = () => {
                     src={img}
                     alt={`Sản phẩm giai đoạn đầu ${idx + 1}`}
                     className="h-44 sm:h-52 w-auto object-contain rounded-xl shadow-xs hover:scale-105 transition duration-300"
-                    loading="lazy"
+                    decoding="async"
                   />
                 </StaggerItem>
               ))}
@@ -173,7 +173,7 @@ export const AboutPage: React.FC = () => {
                     src={img}
                     alt={`Bộ nhận diện 2023-2024 (${idx + 1})`}
                     className="h-56 sm:h-64 w-auto object-contain rounded-xl hover:scale-105 transition duration-300"
-                    loading="lazy"
+                    decoding="async"
                   />
                 </StaggerItem>
               ))}
@@ -193,7 +193,7 @@ export const AboutPage: React.FC = () => {
                       src={img}
                       alt={`Hành trình Hàn Châu 2023-2024 (${idx + 1})`}
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                      loading="lazy"
+                      decoding="async"
                     />
                     <span className="pointer-events-none absolute inset-0 bg-black/0 group-hover:bg-black/20 transition flex items-center justify-center">
                       <span className="opacity-0 group-hover:opacity-100 transition h-9 w-9 rounded-full bg-white/90 text-slate-900 inline-flex items-center justify-center shadow-md">
@@ -225,7 +225,7 @@ export const AboutPage: React.FC = () => {
                     src={img}
                     alt={`Sản phẩm nhận diện mới ${idx + 1}`}
                     className="max-h-full max-w-full w-auto object-contain hover:scale-105 transition duration-300"
-                    loading="lazy"
+                    decoding="async"
                   />
                 </StaggerItem>
               ))}

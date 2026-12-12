@@ -53,7 +53,7 @@ export const PannaCottaPage: React.FC = () => {
               src={PANNA_COTTA_DATA.packImage}
               alt="Hũ Panna Cotta"
               className="max-h-60 sm:max-h-64 w-auto object-contain"
-              loading="lazy"
+              decoding="async"
             />
           </div>
         </Reveal>

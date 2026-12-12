@@ -52,7 +52,7 @@ export const GingerTeaPage: React.FC = () => {
                 src={img}
                 alt={`Poster Trà Gừng Hàn Châu ${idx + 1}`}
                 className="w-full h-auto block object-cover group-hover:scale-[1.03] transition duration-300"
-                loading="lazy"
+                decoding="async"
               />
               <span className="absolute bottom-2 right-2 h-7 w-7 rounded-full bg-black/55 text-white inline-flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
                 <ZoomInOutlined className="text-xs" />
@@ -97,7 +97,7 @@ export const GingerTeaPage: React.FC = () => {
           src={GINGER_TEA_DATA.boxImage}
           alt="Hộp Trà Gừng Hàn Châu"
           className="h-72 sm:h-[400px] md:h-[480px] w-auto max-w-full object-contain hover:scale-105 transition duration-300"
-          loading="lazy"
+          decoding="async"
         />
       </Reveal>
 

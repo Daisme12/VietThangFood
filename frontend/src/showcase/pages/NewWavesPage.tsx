@@ -50,13 +50,13 @@ export const NewWavesPage: React.FC = () => {
                 src={coffeeSection.bottleImage}
                 alt={coffeeSection.itemTitle}
                 className="relative z-10 h-64 sm:h-72 w-auto object-contain drop-shadow-md hover:scale-105 transition duration-300"
-                loading="lazy"
+                decoding="async"
               />
               <img
                 src={coffeeSection.beansImage}
                 alt="Hạt cà phê rang"
                 className="-mt-16 w-72 sm:w-96 h-auto object-contain pointer-events-none"
-                loading="lazy"
+                decoding="async"
               />
             </div>
           </Reveal>
@@ -79,7 +79,7 @@ export const NewWavesPage: React.FC = () => {
             src={tcddSection.image}
             alt={tcddSection.title}
             className="w-full max-w-5xl max-h-[560px] object-contain mx-auto hover:scale-[1.015] transition duration-500"
-            loading="lazy"
+            decoding="async"
           />
         </Reveal>
       </section>
@@ -100,7 +100,7 @@ export const NewWavesPage: React.FC = () => {
             src={lyChuaSection.image}
             alt={lyChuaSection.title}
             className="h-72 sm:h-96 w-auto object-contain drop-shadow-md hover:scale-105 transition duration-300"
-            loading="lazy"
+            decoding="async"
           />
         </Reveal>
       </section>
@@ -121,7 +121,7 @@ export const NewWavesPage: React.FC = () => {
             src={senVaiSection.image}
             alt={senVaiSection.title}
             className="h-72 sm:h-96 w-auto object-contain drop-shadow-md hover:scale-105 transition duration-300"
-            loading="lazy"
+            decoding="async"
           />
           <p className="mt-4 text-xs sm:text-sm text-slate-600">{senVaiSection.caption}</p>
         </Reveal>
@@ -150,7 +150,7 @@ export const NewWavesPage: React.FC = () => {
                 src={item.image}
                 alt={item.name}
                 className="h-52 sm:h-64 w-auto object-contain hover:scale-105 transition duration-300"
-                loading="lazy"
+                decoding="async"
               />
               <span className="mt-3 text-xs sm:text-sm font-medium text-slate-800">
                 {item.name}

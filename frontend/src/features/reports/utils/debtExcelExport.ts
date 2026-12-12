@@ -268,12 +268,13 @@ export async function exportDebtWorkbook({
   const usedSheetNames = new Set<string>(['tổng thanh toán']);
 
   // =========================================================================
-  // SHEET 1: TỔNG THANH TOÁN (BẢNG TRÁI: NGÀY | ĐỊA ĐIỂM | SỐ LƯỢNG | TRẢ | ẢNH GIAO HÀNG | BẢNG PHẢI: ĐỊA ĐIỂM | TỔNG TIỀN)
+  // SHEET 1: TỔNG THANH TOÁN (BẢNG TRÁI: NGÀY | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | ẢNH GIAO HÀNG | BẢNG PHẢI: ĐỊA ĐIỂM | TỔNG TIỀN)
   // =========================================================================
   const wsSummary = wb.addWorksheet('Tổng Thanh Toán');
   wsSummary.columns = [
-    { key: 'date', width: 16 },
-    { key: 'location', width: 32 },
+    { key: 'date', width: 15 },
+    { key: 'location', width: 30 },
+    { key: 'productName', width: 32 },
     { key: 'qtyDelivered', width: 14 },
     { key: 'qtyReturned', width: 14 },
     { key: 'slipImage', width: 18 },
@@ -283,10 +284,17 @@ export async function exportDebtWorkbook({
     { key: 'sumTotal', width: 20 },
   ];
 
-  // Header Row 1 (Bảng bên trái A1:E1)
-  const headerRow = wsSummary.addRow(['NGÀY', 'ĐỊA ĐIỂM', 'SỐ LƯỢNG', 'TRẢ HÀNG', 'ẢNH GIAO HÀNG']);
+  // Header Row 1 (Bảng bên trái A1:F1)
+  const headerRow = wsSummary.addRow([
+    'NGÀY',
+    'ĐỊA ĐIỂM',
+    'TÊN SẢN PHẨM',
+    'SỐ LƯỢNG',
+    'TRẢ HÀNG',
+    'ẢNH GIAO HÀNG',
+  ]);
   headerRow.height = 24;
-  for (let col = 1; col <= 5; col++) {
+  for (let col = 1; col <= 6; col++) {
     const cell = headerRow.getCell(col);
     cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
@@ -303,58 +311,94 @@ export async function exportDebtWorkbook({
       grandTotalAll += day.dayTotal;
       grandDeliveredAll += day.dayDeliveredQty;
       grandReturnedAll += day.dayReturnedQty;
-      const row = wsSummary.addRow([
-        day.dateStr,
-        locGroup.locationName,
-        Number(day.dayDeliveredQty),
-        Number(day.dayReturnedQty),
-        '',
-      ]);
-      row.height = 20;
 
-      row.getCell(1).font = { name: 'Calibri', size: 11 };
-      row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-      row.getCell(1).border = THIN_BORDER;
+      const dayProducts =
+        day.products.length > 0
+          ? day.products
+          : [
+              {
+                name: '',
+                unit: '',
+                qtyDelivered: day.dayDeliveredQty,
+                qtyReturned: day.dayReturnedQty,
+                unitPrice: 0,
+                vatRate: 0,
+                totalAfterVat: day.dayTotal,
+              },
+            ];
 
-      row.getCell(2).font = { name: 'Calibri', size: 11 };
-      row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-      row.getCell(2).border = THIN_BORDER;
+      const dayStartRow = wsSummary.rowCount + 1;
+      dayProducts.forEach((prod, pIdx) => {
+        const row = wsSummary.addRow([
+          pIdx === 0 ? day.dateStr : '',
+          locGroup.locationName,
+          prod.name,
+          Number(prod.qtyDelivered),
+          Number(prod.qtyReturned),
+          '',
+        ]);
+        row.height = 20;
 
-      row.getCell(3).font = { name: 'Calibri', size: 11 };
-      row.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
-      row.getCell(3).numFmt = NUM_FMT_MONEY;
-      row.getCell(3).border = THIN_BORDER;
+        row.getCell(1).font = { name: 'Calibri', size: 11 };
+        row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
+        row.getCell(1).border = THIN_BORDER;
 
-      row.getCell(4).font = {
-        name: 'Calibri',
-        size: 11,
-        color: day.dayReturnedQty > 0 ? { argb: 'FFDC2626' } : { argb: 'FF000000' },
-      };
-      row.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
-      row.getCell(4).numFmt = NUM_FMT_MONEY;
-      row.getCell(4).border = THIN_BORDER;
+        row.getCell(2).font = { name: 'Calibri', size: 11 };
+        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+        row.getCell(2).border = THIN_BORDER;
 
-      const imgCell = row.getCell(5);
-      imgCell.border = THIN_BORDER;
-      imgCell.alignment = { vertical: 'middle', horizontal: 'center' };
-      if (day.slipImageUrls.length > 0) {
-        const firstUrl = day.slipImageUrls[0];
-        imgCell.value = {
-          text:
-            day.slipImageUrls.length > 1
-              ? `Xem ảnh (${day.slipImageUrls.length})`
-              : 'Xem ảnh',
-          hyperlink: firstUrl,
-          tooltip: firstUrl,
-        };
-        imgCell.font = {
+        row.getCell(3).font = { name: 'Calibri', size: 11 };
+        row.getCell(3).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+        row.getCell(3).border = THIN_BORDER;
+
+        row.getCell(4).font = { name: 'Calibri', size: 11 };
+        row.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+        row.getCell(4).numFmt = NUM_FMT_MONEY;
+        row.getCell(4).border = THIN_BORDER;
+
+        row.getCell(5).font = {
           name: 'Calibri',
           size: 11,
-          color: { argb: 'FF1D4ED8' },
-          underline: true,
+          color: prod.qtyReturned > 0 ? { argb: 'FFDC2626' } : { argb: 'FF000000' },
         };
-      } else {
-        imgCell.font = { name: 'Calibri', size: 11 };
+        row.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
+        row.getCell(5).numFmt = NUM_FMT_MONEY;
+        row.getCell(5).border = THIN_BORDER;
+
+        const imgCell = row.getCell(6);
+        imgCell.border = THIN_BORDER;
+        imgCell.alignment = { vertical: 'middle', horizontal: 'center' };
+        if (pIdx === 0 && day.slipImageUrls.length > 0) {
+          const firstUrl = day.slipImageUrls[0];
+          imgCell.value = {
+            text:
+              day.slipImageUrls.length > 1
+                ? `Xem ảnh (${day.slipImageUrls.length})`
+                : 'Xem ảnh',
+            hyperlink: firstUrl,
+            tooltip: firstUrl,
+          };
+          imgCell.font = {
+            name: 'Calibri',
+            size: 11,
+            color: { argb: 'FF1D4ED8' },
+            underline: true,
+          };
+        } else {
+          imgCell.font = { name: 'Calibri', size: 11 };
+        }
+      });
+
+      const dayEndRow = wsSummary.rowCount;
+      if (dayEndRow > dayStartRow) {
+        wsSummary.mergeCells(dayStartRow, 1, dayEndRow, 1);
+        wsSummary.mergeCells(dayStartRow, 6, dayEndRow, 6);
+        for (let r = dayStartRow; r <= dayEndRow; r++) {
+          wsSummary.getCell(r, 1).border = THIN_BORDER;
+          wsSummary.getCell(r, 6).border = THIN_BORDER;
+        }
+        wsSummary.getCell(dayStartRow, 1).alignment = { vertical: 'middle', horizontal: 'left' };
+        wsSummary.getCell(dayStartRow, 6).alignment = { vertical: 'middle', horizontal: 'center' };
       }
     });
 
@@ -375,13 +419,14 @@ export async function exportDebtWorkbook({
     const locSubRow = wsSummary.addRow([
       '',
       '',
+      '',
       Number(locGroup.locationDeliveredQty),
       Number(locGroup.locationReturnedQty),
       '',
     ]);
     locSubRow.height = 21;
-    wsSummary.mergeCells(locSubRow.number, 1, locSubRow.number, 2);
-    for (let col = 1; col <= 5; col++) {
+    wsSummary.mergeCells(locSubRow.number, 1, locSubRow.number, 3);
+    for (let col = 1; col <= 6; col++) {
       const c = locSubRow.getCell(col);
       c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
       c.fill = {
@@ -390,7 +435,7 @@ export async function exportDebtWorkbook({
         fgColor: { argb: 'FFF5F5F5' },
       };
       c.border = THIN_BORDER;
-      if (col === 3 || col === 4) {
+      if (col === 4 || col === 5) {
         c.alignment = { vertical: 'middle', horizontal: 'right' };
         c.numFmt = NUM_FMT_MONEY;
       } else {
@@ -404,13 +449,14 @@ export async function exportDebtWorkbook({
   const summaryTotalRow = wsSummary.addRow([
     'TỔNG',
     '',
+    '',
     Number(grandDeliveredAll),
     Number(grandReturnedAll),
     '',
   ]);
   summaryTotalRow.height = 26;
-  wsSummary.mergeCells(summaryTotalRow.number, 1, summaryTotalRow.number, 2);
-  for (let col = 1; col <= 5; col++) {
+  wsSummary.mergeCells(summaryTotalRow.number, 1, summaryTotalRow.number, 3);
+  for (let col = 1; col <= 6; col++) {
     const cell = summaryTotalRow.getCell(col);
     cell.fill = {
       type: 'pattern',
@@ -425,18 +471,18 @@ export async function exportDebtWorkbook({
     };
     cell.alignment = {
       vertical: 'middle',
-      horizontal: col === 3 || col === 4 ? 'right' : 'left',
+      horizontal: col === 4 || col === 5 ? 'right' : 'left',
     };
     cell.border = THIN_BORDER;
-    if (col === 3 || col === 4) {
+    if (col === 4 || col === 5) {
       cell.numFmt = NUM_FMT_MONEY;
     }
   }
 
-  // Bảng tổng hợp các địa điểm bên cạnh (Cột H & I, bắt đầu từ dòng 2)
+  // Bảng tổng hợp các địa điểm bên cạnh (Cột I & J, bắt đầu từ dòng 2)
   const sideHeaderRowIdx = 2;
-  const sideHeaderG = wsSummary.getCell(sideHeaderRowIdx, 8);
-  const sideHeaderH = wsSummary.getCell(sideHeaderRowIdx, 9);
+  const sideHeaderG = wsSummary.getCell(sideHeaderRowIdx, 9);
+  const sideHeaderH = wsSummary.getCell(sideHeaderRowIdx, 10);
   sideHeaderG.value = 'Địa điểm';
   sideHeaderH.value = 'Tổng Tiền';
   [sideHeaderG, sideHeaderH].forEach((cell) => {
@@ -447,8 +493,8 @@ export async function exportDebtWorkbook({
 
   locationGroups.forEach((locGroup, idx) => {
     const rIdx = sideHeaderRowIdx + 1 + idx;
-    const cellG = wsSummary.getCell(rIdx, 8);
-    const cellH = wsSummary.getCell(rIdx, 9);
+    const cellG = wsSummary.getCell(rIdx, 9);
+    const cellH = wsSummary.getCell(rIdx, 10);
     cellG.value = locGroup.locationName;
     cellG.font = { name: 'Calibri', size: 11 };
     cellG.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
@@ -462,8 +508,8 @@ export async function exportDebtWorkbook({
   });
 
   const sideTotalRowIdx = sideHeaderRowIdx + 1 + locationGroups.length;
-  const sideTotalG = wsSummary.getCell(sideTotalRowIdx, 8);
-  const sideTotalH = wsSummary.getCell(sideTotalRowIdx, 9);
+  const sideTotalG = wsSummary.getCell(sideTotalRowIdx, 9);
+  const sideTotalH = wsSummary.getCell(sideTotalRowIdx, 10);
   sideTotalG.value = 'TỔNG';
   sideTotalH.value = Number(grandTotalAll);
   [sideTotalG, sideTotalH].forEach((cell, i) => {

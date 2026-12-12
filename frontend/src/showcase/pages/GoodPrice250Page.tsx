@@ -75,7 +75,7 @@ export const GoodPrice250Page: React.FC = () => {
             src={GOOD_PRICE_250_DATA.groupBannerImage}
             alt="Bộ sản phẩm Good Price 250ml"
             className="w-full max-h-[480px] object-cover"
-            loading="lazy"
+            decoding="async"
           />
         </Reveal>
 
@@ -93,7 +93,7 @@ export const GoodPrice250Page: React.FC = () => {
                     src={c.image}
                     alt={c.name}
                     className="h-64 sm:h-80 md:h-[340px] w-auto object-contain drop-shadow-md hover:scale-105 transition duration-300"
-                    loading="lazy"
+                    decoding="async"
                   />
                 </div>
 

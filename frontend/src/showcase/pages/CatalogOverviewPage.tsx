@@ -35,7 +35,7 @@ export const CatalogOverviewPage: React.FC = () => {
                   src={prod.image}
                   alt={prod.name}
                   className="max-h-40 sm:max-h-52 w-auto object-contain group-hover:scale-105 transition duration-300"
-                  loading="lazy"
+                  decoding="async"
                 />
               </div>
               <h3 className="mt-4 text-sm sm:text-base font-semibold text-slate-900 group-hover:text-[#8c6b3b]">

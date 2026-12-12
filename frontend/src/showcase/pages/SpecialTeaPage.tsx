@@ -75,7 +75,7 @@ export const SpecialTeaPage: React.FC = () => {
                   src={item.image}
                   alt={item.name}
                   className="h-80 sm:h-[420px] md:h-[460px] w-auto max-w-full object-contain drop-shadow-xl hover:scale-105 transition duration-300"
-                  loading="lazy"
+                  decoding="async"
                 />
               </div>
               <div

@@ -56,7 +56,7 @@ export const HomePage: React.FC = () => {
                       src={sec.image}
                       alt={sec.scriptTitle}
                       className="w-full h-auto block object-cover group-hover:scale-[1.02] transition duration-500"
-                      loading="lazy"
+                      decoding="async"
                     />
                     <div className="pointer-events-none absolute inset-x-0 top-[18%] sm:top-[19%] px-4 text-center">
                       <h2
@@ -94,14 +94,14 @@ export const HomePage: React.FC = () => {
                       src={sec.image}
                       alt={sec.scriptTitle}
                       className="w-56 sm:w-72 md:w-80 lg:w-[340px] h-auto object-contain mx-auto mb-6 md:mb-0 md:mx-0 md:absolute md:top-[10%] md:left-[2%] z-10 group-hover:scale-[1.03] transition duration-300"
-                      loading="lazy"
+                      decoding="async"
                     />
                     {/* 4 chai sản phẩm lớn chiếm gần trọn khung */}
                     <img
                       src={sec.secondImage}
                       alt={`${sec.scriptTitle} — Bộ sưu tập`}
                       className="w-full max-w-4xl max-h-[680px] object-contain mx-auto md:ml-auto md:mr-0 group-hover:scale-[1.015] transition duration-500"
-                      loading="lazy"
+                      decoding="async"
                     />
                   </Link>
                 </Reveal>
@@ -121,7 +121,7 @@ export const HomePage: React.FC = () => {
                       src={sec.image}
                       alt={sec.scriptTitle}
                       className="w-full max-w-4xl max-h-[460px] object-contain mx-auto group-hover:scale-[1.02] transition duration-500"
-                      loading="lazy"
+                      decoding="async"
                     />
                   </Link>
                 </Reveal>
@@ -145,7 +145,7 @@ export const HomePage: React.FC = () => {
                         src={sec.image}
                         alt={sec.scriptTitle}
                         className="w-full max-h-[580px] object-contain mx-auto group-hover:scale-[1.02] transition duration-500"
-                        loading="lazy"
+                        decoding="async"
                       />
                     </Link>
                   </Reveal>
@@ -185,7 +185,7 @@ export const HomePage: React.FC = () => {
                       src={sec.image}
                       alt={sec.scriptTitle}
                       className="w-full max-w-2xl max-h-[420px] object-contain mx-auto group-hover:scale-[1.02] transition duration-500"
-                      loading="lazy"
+                      decoding="async"
                     />
                   </Link>
                 </Reveal>
@@ -221,7 +221,7 @@ export const HomePage: React.FC = () => {
                         src={sec.image}
                         alt={sec.scriptTitle}
                         className="w-full max-h-[480px] object-contain mx-auto group-hover:scale-[1.02] transition duration-500"
-                        loading="lazy"
+                        decoding="async"
                       />
                     </Link>
                   </Reveal>
@@ -262,7 +262,7 @@ export const HomePage: React.FC = () => {
                     src={sec.image}
                     alt={sec.scriptTitle}
                     className="w-full h-auto block object-contain mx-auto group-hover:scale-[1.015] transition duration-500"
-                    loading="lazy"
+                    decoding="async"
                   />
                 </Link>
                 <div className="mt-7 sm:mt-10 flex justify-center">
@@ -298,7 +298,7 @@ export const HomePage: React.FC = () => {
                             src={img}
                             alt={`${sec.scriptTitle} ${i + 1}`}
                             className="h-72 sm:h-80 md:h-[360px] w-auto object-contain mx-auto group-hover:scale-105 transition duration-300"
-                            loading="lazy"
+                            decoding="async"
                           />
                         </Link>
                       </StaggerItem>
@@ -329,7 +329,7 @@ export const HomePage: React.FC = () => {
                   src={item.image}
                   alt={item.caption}
                   className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                  loading="lazy"
+                  decoding="async"
                 />
               </Link>
             </StaggerItem>

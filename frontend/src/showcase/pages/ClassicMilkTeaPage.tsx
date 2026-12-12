@@ -102,7 +102,7 @@ export const ClassicMilkTeaPage: React.FC = () => {
                   src={f.image}
                   alt={f.name}
                   className="h-64 sm:h-80 md:h-[360px] w-auto object-contain drop-shadow-md hover:scale-105 transition duration-300"
-                  loading="lazy"
+                  decoding="async"
                 />
               </div>
 

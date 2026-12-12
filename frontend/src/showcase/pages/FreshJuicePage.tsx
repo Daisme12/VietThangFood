@@ -39,7 +39,7 @@ export const FreshJuicePage: React.FC = () => {
           src={FRESH_JUICE_DATA.phoneImage}
           alt="Lục Trà Chanh Leo"
           className="h-80 sm:h-[440px] w-auto object-contain mx-auto"
-          loading="lazy"
+          decoding="async"
         />
       </Reveal>
 
@@ -69,7 +69,7 @@ export const FreshJuicePage: React.FC = () => {
           src={FRESH_JUICE_DATA.bestsellerImage}
           alt="Best Seller This Summer - Lục Trà Chanh Leo & Trà Dâu Tằm"
           className="w-full h-auto block object-cover"
-          loading="lazy"
+          decoding="async"
         />
       </Reveal>
     </div>
