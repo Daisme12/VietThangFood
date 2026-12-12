@@ -3,6 +3,11 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { LoginPage } from '../features/auth/LoginPage';
 import { useAuthStore } from '../stores/useAuthStore';
+import { ShowcaseLayout } from '../showcase/components/ShowcaseLayout';
+import {
+  ShowcaseHomeElement,
+  showcasePublicRoutes,
+} from '../showcase/showcaseRoutes';
 
 // Lazy-load toàn bộ các trang chức năng để giảm ~70% dung lượng tải ban đầu
 const DeliverySlipListPage = lazy(() =>
@@ -133,10 +138,31 @@ const GuestOnly: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   return <>{children}</>;
 };
 
+/**
+ * Trang gốc "/":
+ * - Chưa đăng nhập: hiển thị thẳng Website giới thiệu thương hiệu (public, không cần login)
+ * - Đã đăng nhập: tự chuyển thẳng vào Admin ERP (/orders/list) như mặc định
+ */
+const RootEntry: React.FC = () => {
+  const user = useAuthStore((s) => s.user);
+  if (user) {
+    return <Navigate to="/orders/list" replace />;
+  }
+  return <ShowcaseLayout />;
+};
+
 export const AppRouter: React.FC = () => {
   return (
     <Suspense fallback={<PageLoader />}>
       <Routes>
+      {/* Trang gốc thông minh: chưa đăng nhập -> Trang chủ giới thiệu; đã đăng nhập -> Admin ERP */}
+      <Route path="/" element={<RootEntry />}>
+        <Route index element={<ShowcaseHomeElement />} />
+      </Route>
+
+      {/* Bộ trang Website giới thiệu thương hiệu (tĩnh, tách riêng tại src/showcase, không cần đăng nhập) */}
+      {showcasePublicRoutes}
+
       <Route
         path="/login"
         element={
@@ -146,7 +172,6 @@ export const AppRouter: React.FC = () => {
         }
       />
       <Route
-        path="/"
         element={
           <RequireAuth>
             <AppShell />
@@ -154,7 +179,6 @@ export const AppRouter: React.FC = () => {
         }
       >
         {/* Mặc định chuyển thẳng sang Danh sách phiếu hàng */}
-        <Route index element={<Navigate to="/orders/list" replace />} />
         <Route path="dashboard" element={<Navigate to="/orders/list" replace />} />
 
         {/* Phân hệ Đơn hàng: Gộp thẳng về trang Danh sách đơn hàng (Không cần trang duyệt đơn) */}

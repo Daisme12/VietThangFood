@@ -1333,4 +1333,60 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const sent = await this.sendMessage(this.allowedChatId, msg);
     return { sent, chatId: this.allowedChatId };
   }
+
+  /**
+   * Nhận thông tin liên hệ từ website giới thiệu công khai và gửi về nhóm Telegram.
+   */
+  async sendShowcaseContactInquiry(payload: {
+    name?: string;
+    phone?: string;
+    email?: string;
+    topic?: string;
+    message?: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    const name = String(payload.name ?? '').trim();
+    const phone = String(payload.phone ?? '').trim();
+    const email = String(payload.email ?? '').trim();
+    const topic = String(payload.topic ?? '').trim();
+    const message = String(payload.message ?? '').trim();
+
+    if (!phone || !message) {
+      return {
+        ok: false,
+        message: 'Vui lòng nhập số điện thoại và nội dung liên hệ.',
+      };
+    }
+
+    if (!this.allowedChatId || !this.botToken) {
+      this.logger.warn('Chưa cấu hình TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID để nhận liên hệ.');
+      return {
+        ok: false,
+        message: 'Hệ thống Telegram chưa được cấu hình.',
+      };
+    }
+
+    const nowStr = new Date().toLocaleString('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+    });
+
+    const lines = [
+      '📩 <b>LIÊN HỆ MỚI TỪ WEBSITE</b>',
+      `• <b>Họ và tên:</b> ${escapeHtml(name || 'Khách hàng')}`,
+      `• <b>Số điện thoại:</b> <code>${escapeHtml(phone)}</code>`,
+      ...(email ? [`• <b>Email:</b> ${escapeHtml(email)}`] : []),
+      ...(topic ? [`• <b>Nhu cầu:</b> ${escapeHtml(topic)}`] : []),
+      `• <b>Thời gian:</b> ${nowStr}`,
+      '',
+      '<b>Nội dung liên hệ:</b>',
+      escapeHtml(message),
+    ];
+
+    const sent = await this.sendMessage(this.allowedChatId, lines.join('\n'));
+    return {
+      ok: sent,
+      message: sent
+        ? 'Đã gửi thông tin thành công! VietThangFoods sẽ liên hệ lại sớm nhất.'
+        : 'Không thể gửi tin nhắn tới Telegram lúc này.',
+    };
+  }
 }

@@ -39,6 +39,7 @@ import {
   ToolOutlined,
   UserSwitchOutlined,
   LogoutOutlined,
+  GlobalOutlined,
   RightOutlined,
   UnorderedListOutlined,
   EnvironmentOutlined,
@@ -636,6 +637,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               </Tooltip>
             );
           })()}
+          <Tooltip title="Xem trang giới thiệu thương hiệu (Web khách hàng)">
+            <button
+              type="button"
+              onClick={() => navigate('/trang-chu')}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d8c3a0] bg-[#faf6f0] px-2.5 text-xs font-bold text-[#8c6b3b] hover:bg-[#a88450] hover:text-white hover:border-[#a88450] transition-colors cursor-pointer"
+              aria-label="Trang giới thiệu"
+            >
+              <GlobalOutlined className="text-sm" />
+              <span className="hidden xl:inline">Trang giới thiệu</span>
+            </button>
+          </Tooltip>
           <Tooltip title="Đăng xuất tài khoản">
             <button
               type="button"

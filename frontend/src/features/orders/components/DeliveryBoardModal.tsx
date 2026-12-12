@@ -233,10 +233,8 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
       const ws = wb.addWorksheet('Bang Giao Hang');
 
       ws.columns = [
-        { header: 'TÊN ĐỊA ĐIỂM', key: 'location', width: 28 },
-        { header: 'ĐỊA CHỈ', key: 'address', width: 42 },
-        { header: 'TÊN SẢN PHẨM', key: 'product', width: 32 },
-        { header: 'SỐ LƯỢNG', key: 'qty', width: 14 },
+        { header: 'TÊN ĐỊA ĐIỂM', key: 'location', width: 34 },
+        { header: 'ĐỊA CHỈ CỦA ĐỊA ĐIỂM', key: 'address', width: 56 },
       ];
 
       const thinBorder: any = {
@@ -261,53 +259,37 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
 
       let currentRowIdx = 2;
       groups.forEach((group, gIdx) => {
-        const startRow = currentRowIdx;
-        const endRow = currentRowIdx + group.items.length - 1;
         const isShaded = gIdx % 2 === 1;
-
-        group.items.forEach((item, iIdx) => {
-          const row = ws.getRow(currentRowIdx);
-          row.height = 24;
-          row.values = [
-            iIdx === 0 ? group.locationName : '',
-            iIdx === 0 ? group.address : '',
-            item.productName,
-            item.qty,
-          ];
-          row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-            cell.font = {
-              bold: colNumber === 1 || colNumber === 4,
-              size: 11,
-              color: { argb: 'FF0F172A' },
+        const row = ws.getRow(currentRowIdx);
+        row.height = 24;
+        row.values = [group.locationName, group.address || '—'];
+        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+          cell.font = {
+            bold: colNumber === 1,
+            size: 11,
+            color: { argb: 'FF0F172A' },
+          };
+          cell.alignment = {
+            vertical: 'middle',
+            horizontal: 'center',
+            wrapText: true,
+          };
+          cell.border = thinBorder;
+          if (isShaded) {
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: 'FFF1F5F9' },
             };
-            cell.alignment = {
-              vertical: 'middle',
-              horizontal: 'center',
-              wrapText: true,
-            };
-            cell.border = thinBorder;
-            if (isShaded) {
-              cell.fill = {
-                type: 'pattern',
-                pattern: 'solid',
-                fgColor: { argb: 'FFF1F5F9' },
-              };
-            }
-          });
-          currentRowIdx++;
+          }
         });
-
-        if (endRow > startRow) {
-          ws.mergeCells(startRow, 1, endRow, 1);
-          ws.mergeCells(startRow, 2, endRow, 2);
-        }
+        currentRowIdx++;
       });
 
       // Dòng tổng cộng
       const totalRow = ws.getRow(currentRowIdx);
       totalRow.height = 26;
-      totalRow.values = ['TỔNG CỘNG', '', '', grandTotalQty];
-      ws.mergeCells(currentRowIdx, 1, currentRowIdx, 3);
+      totalRow.values = ['TỔNG CỘNG', `${groups.length} địa điểm`];
       totalRow.eachCell({ includeEmpty: true }, (cell) => {
         cell.font = { bold: true, size: 12, color: { argb: 'FF0F172A' } };
         cell.fill = {
@@ -351,21 +333,10 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
     const rowsHtml = groups
       .map((g, gIdx) => {
         const bg = gIdx % 2 === 1 ? '#f8fafc' : '#ffffff';
-        const trs = g.items
-          .map((item, idx) => {
-            const locCells =
-              idx === 0
-                ? `<td rowspan="${g.items.length}" class="col-loc">${escapeHtml(g.locationName)}</td>
-                   <td rowspan="${g.items.length}" class="col-addr">${escapeHtml(g.address || '—')}</td>`
-                : '';
-            return `<tr style="background:${bg};">
-              ${locCells}
-              <td class="col-prod">${escapeHtml(item.productName)}</td>
-              <td class="col-qty">${item.qty.toLocaleString('vi-VN')}</td>
-            </tr>`;
-          })
-          .join('');
-        return `<tbody class="loc-group">${trs}</tbody>`;
+        return `<tbody class="loc-group"><tr style="background:${bg};">
+          <td class="col-loc">${escapeHtml(g.locationName)}</td>
+          <td class="col-addr">${escapeHtml(g.address || '—')}</td>
+        </tr></tbody>`;
       })
       .join('');
 
@@ -520,17 +491,15 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
   <table>
     <thead>
       <tr>
-        <th style="width:23%;">Tên địa điểm</th>
-        <th style="width:34%;">Địa chỉ của địa điểm</th>
-        <th style="width:31%;">Tên sản phẩm</th>
-        <th style="width:12%;white-space:nowrap;">Số lượng</th>
+        <th style="width:38%;">Tên địa điểm</th>
+        <th style="width:62%;">Địa chỉ của địa điểm</th>
       </tr>
     </thead>
     ${rowsHtml}
     <tfoot>
       <tr>
-        <td colspan="3" style="text-align:right;padding-right:16px;text-transform:uppercase;letter-spacing:0.5px;">Tổng cộng</td>
-        <td style="text-align:center;">${grandTotalQty.toLocaleString('vi-VN')}</td>
+        <td style="text-align:right;padding-right:16px;text-transform:uppercase;letter-spacing:0.5px;">Tổng cộng</td>
+        <td style="text-align:center;">${groups.length} địa điểm (${pghOrderCount} PGH)</td>
       </tr>
     </tfoot>
   </table>
@@ -650,19 +619,13 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
               <table className="w-full border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-slate-900 text-white uppercase text-[11px] tracking-wide">
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[20%]">
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[30%]">
                       Tên địa điểm
                     </th>
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[30%]">
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[50%]">
                       Địa chỉ của địa điểm
                     </th>
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[26%]">
-                      Tên sản phẩm
-                    </th>
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[10%]">
-                      Số lượng
-                    </th>
-                    <th className="border border-slate-700 px-3 py-2.5 text-center w-[14%]">
+                    <th className="border border-slate-700 px-3 py-2.5 text-center w-[20%]">
                       Thao tác
                     </th>
                   </tr>
@@ -675,82 +638,58 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
                         ? 'bg-slate-50'
                         : 'bg-white';
                     const isCreating = Boolean(creatingKeys[group.key]);
-                    return group.items.map((item, iIdx) => (
-                      <tr key={`${group.locationName}-${iIdx}`} className={rowBg}>
-                        {iIdx === 0 && (
-                          <>
-                            <td
-                              rowSpan={group.items.length}
-                              className="border border-slate-800 px-3.5 py-2.5 text-center align-middle font-bold text-slate-900"
-                            >
-                              {group.locationName}
-                            </td>
-                            <td
-                              rowSpan={group.items.length}
-                              className="border border-slate-800 px-3.5 py-2.5 text-center align-middle text-slate-800 leading-snug"
-                            >
-                              {group.address || '—'}
-                            </td>
-                          </>
-                        )}
-                        <td className="border border-slate-800 px-3.5 py-2 text-center align-middle font-semibold text-slate-900">
-                          {item.productName}
+                    return (
+                      <tr key={group.key} className={rowBg}>
+                        <td className="border border-slate-800 px-3.5 py-3 text-center align-middle font-bold text-slate-900">
+                          {group.locationName}
                         </td>
-                        <td className="border border-slate-800 px-3.5 py-2 text-center align-middle font-black text-slate-900">
-                          {item.qty.toLocaleString('vi-VN')}
+                        <td className="border border-slate-800 px-3.5 py-3 text-center align-middle text-slate-800 leading-snug">
+                          {group.address || '—'}
                         </td>
-                        {iIdx === 0 && (
-                          <td
-                            rowSpan={group.items.length}
-                            className="border border-slate-800 px-2.5 py-2 text-center align-middle"
-                          >
-                            {group.isDelivered ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-extrabold whitespace-nowrap">
-                                <CheckCircleOutlined />
-                                <span>Đã tạo PXK</span>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isCreating}
-                                onClick={() => void handleConfirmDeliverAndCreatePxk(group)}
-                                className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
-                                title="Xác nhận đã giao hàng & tự động tạo nhanh PXK (chống tạo trùng)"
-                              >
-                                {isCreating ? (
-                                  <>
-                                    <LoadingOutlined />
-                                    <span>Đang tạo PXK...</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <CheckCircleOutlined />
-                                    <span>
-                                      Xác nhận giao
-                                      {group.pendingPghOrders.length > 1
-                                        ? ` (${group.pendingPghOrders.length})`
-                                        : ''}
-                                    </span>
-                                  </>
-                                )}
-                              </button>
-                            )}
-                          </td>
-                        )}
+                        <td className="border border-slate-800 px-2.5 py-2.5 text-center align-middle">
+                          {group.isDelivered ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-extrabold whitespace-nowrap">
+                              <CheckCircleOutlined />
+                              <span>Đã tạo PXK</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isCreating}
+                              onClick={() => void handleConfirmDeliverAndCreatePxk(group)}
+                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+                              title="Xác nhận đã giao hàng & tự động tạo nhanh PXK (chống tạo trùng)"
+                            >
+                              {isCreating ? (
+                                <>
+                                  <LoadingOutlined />
+                                  <span>Đang tạo PXK...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircleOutlined />
+                                  <span>
+                                    Xác nhận giao
+                                    {group.pendingPghOrders.length > 1
+                                      ? ` (${group.pendingPghOrders.length})`
+                                      : ''}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </td>
                       </tr>
-                    ));
+                    );
                   })}
                 </tbody>
                 <tfoot>
                   <tr className="bg-slate-200/90 font-black text-slate-900">
                     <td
-                      colSpan={3}
+                      colSpan={2}
                       className="border border-slate-800 px-4 py-2.5 text-right uppercase text-xs tracking-wide"
                     >
-                      Tổng cộng
-                    </td>
-                    <td className="border border-slate-800 px-3.5 py-2.5 text-center text-sm">
-                      {grandTotalQty.toLocaleString('vi-VN')}
+                      Tổng cộng: {groups.length} địa điểm ({pghOrderCount} PGH)
                     </td>
                     <td className="border border-slate-800 px-3 py-2.5 text-center text-xs text-emerald-800">
                       {deliveredGroupCount}/{groups.length} đã giao
