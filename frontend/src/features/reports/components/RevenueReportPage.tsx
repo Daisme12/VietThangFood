@@ -15,6 +15,7 @@ import {
   EditOutlined,
   DeleteOutlined,
   EyeOutlined,
+  CloseOutlined,
 } from '@ant-design/icons';
 import {
   DateRangePicker,
@@ -96,6 +97,8 @@ interface DailyOrderGroup {
   isAllPaid: boolean;
 }
 
+type PaymentStatus = 'paid' | 'partial' | 'unpaid';
+
 interface LocationRevenueGroup {
   locationName: string;
   customerName: string;
@@ -108,6 +111,8 @@ interface LocationRevenueGroup {
   totalAfterVat: number;
   paidAmount: number;
   unpaidAmount: number;
+  priorDebtPaidExtra: number;
+  paymentStatus: PaymentStatus;
   isAllPaid: boolean;
   notes: string;
 }
@@ -123,6 +128,9 @@ interface CustomerRevenueGroup {
   totalAfterVat: number;
   paidAmount: number;
   unpaidAmount: number;
+  priorDebtPaidExtra: number;
+  receiptCount: number;
+  paymentStatus: PaymentStatus;
   isAllPaid: boolean;
 }
 
@@ -367,12 +375,16 @@ export const RevenueReportPage: React.FC = () => {
   const navigate = useNavigate();
   const [viewingSlipData, setViewingSlipData] = useState<DeliverySlipData | null>(null);
 
-  // Mặc định chọn TUẦN NÀY giống hệt Ảnh 1
-  const [activeWeekTab, setActiveWeekTab] = useState<WeekTabKey | null>('w_current');
+  // Mặc định chọn cả tháng hiện tại (đồng bộ trực tiếp với Báo cáo Tháng)
+  const [activeWeekTab, setActiveWeekTab] = useState<WeekTabKey | null>(null);
   const [selectedDayTab, setSelectedDayTab] = useState<'today' | 'tomorrow' | null>(null);
-  const [dateRange, setDateRange] = useState<DateRangePickerValue>(() =>
-    getWeekRangeByOffset(0),
-  );
+  const [dateRange, setDateRange] = useState<DateRangePickerValue>(() => {
+    const today = getSystemToday();
+    return {
+      from: new Date(today.getFullYear(), today.getMonth(), 1, 0, 0, 0),
+      to: new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59),
+    };
+  });
 
   // Bộ lọc Khách hàng, Địa điểm, Ship, Từ khóa
   const [filterCustomer, setFilterCustomer] = useState<string>('');
@@ -411,6 +423,18 @@ export const RevenueReportPage: React.FC = () => {
   const [collectModalOpen, setCollectModalOpen] = useState<boolean>(false);
   const [collectModalDefaults, setCollectModalDefaults] =
     useState<DebtReceiptModalDefaults | null>(null);
+  const [summaryModalTab, setSummaryModalTab] = useState<
+    'total' | 'paid' | 'unpaid' | null
+  >(null);
+
+  useEffect(() => {
+    if (!summaryModalTab) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSummaryModalTab(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [summaryModalTab]);
 
   useEffect(() => {
     const fetchReceipts = () => {
@@ -444,7 +468,32 @@ export const RevenueReportPage: React.FC = () => {
     savePaidOrdersMap(next);
   };
 
-  // Tính danh sách PXK đã được thanh toán thông qua Phiếu thu (đồng bộ 100% từ Báo cáo tháng / Telegram Agent)
+  // Chuẩn hoá tra cứu Khách hàng theo ID ưu tiên -> tên chuẩn hoá (đồng bộ 100% với Báo cáo Tháng)
+  const customerResolver = useMemo(() => {
+    const custById = new Map<number, MasterCustomer>();
+    const custByName = new Map<string, MasterCustomer>();
+    masterCustomers.forEach((c) => {
+      const idNum = Number(c.id);
+      if (Number.isFinite(idNum) && idNum > 0) custById.set(idNum, c);
+      custByName.set(c.name.trim().toLowerCase(), c);
+    });
+
+    const resolveCustomerName = (
+      custId?: number | null,
+      custName?: string | null,
+    ): string => {
+      if (custId && custById.has(Number(custId))) {
+        return custById.get(Number(custId))!.name;
+      }
+      const clean = (custName || 'Khách lẻ').trim();
+      const matched = custByName.get(clean.toLowerCase());
+      return matched ? matched.name : clean;
+    };
+
+    return { custById, custByName, resolveCustomerName };
+  }, [masterCustomers]);
+
+  // Tính danh sách PXK đã được thanh toán thông qua Phiếu thu (dùng cho trạng thái cấp từng PXK / ngày)
   const receiptPaidOrderIds = useMemo(() => {
     const paidSet = new Set<string>();
     if (debtReceipts.length === 0) return paidSet;
@@ -469,12 +518,16 @@ export const RevenueReportPage: React.FC = () => {
     // 1. Nếu tổng phiếu thu >= (Dư nợ cũ + Tổng toàn bộ PXK) của khách hàng -> toàn bộ PXK của khách là ĐÃ THU
     const billedByCust = new Map<string, number>();
     pxkList.forEach((o) => {
-      const k = (o.customerName || '').trim().toLowerCase();
+      const k = customerResolver
+        .resolveCustomerName((o as any).customerId, o.customerName)
+        .toLowerCase();
       billedByCust.set(k, (billedByCust.get(k) ?? 0) + calcOrderTotals(o).afterVat);
     });
     const receivedByCust = new Map<string, number>();
     debtReceipts.forEach((r) => {
-      const k = (r.customerName || '').trim().toLowerCase();
+      const k = customerResolver
+        .resolveCustomerName(r.customerId, r.customerName)
+        .toLowerCase();
       receivedByCust.set(k, (receivedByCust.get(k) ?? 0) + Number(r.amount || 0));
     });
 
@@ -487,7 +540,9 @@ export const RevenueReportPage: React.FC = () => {
     });
 
     pxkList.forEach((o) => {
-      const ck = (o.customerName || '').trim().toLowerCase();
+      const ck = customerResolver
+        .resolveCustomerName((o as any).customerId, o.customerName)
+        .toLowerCase();
       if (fullyPaidCustomers.has(ck)) {
         paidSet.add(o.id);
       }
@@ -507,7 +562,9 @@ export const RevenueReportPage: React.FC = () => {
     >();
 
     debtReceipts.forEach((r) => {
-      const custKey = (r.customerName || '').trim().toLowerCase();
+      const custKey = customerResolver
+        .resolveCustomerName(r.customerId, r.customerName)
+        .toLowerCase();
       const locKey = (r.locationName || '').trim().toLowerCase();
       const from = r.periodFrom || '';
       const to = r.periodTo || '';
@@ -529,7 +586,10 @@ export const RevenueReportPage: React.FC = () => {
 
     groupReceiptSum.forEach((g) => {
       const matchedOrders = pxkList.filter((o) => {
-        if ((o.customerName || '').trim().toLowerCase() !== g.custKey) return false;
+        const oCustKey = customerResolver
+          .resolveCustomerName((o as any).customerId, o.customerName)
+          .toLowerCase();
+        if (oCustKey !== g.custKey) return false;
         if (g.locKey && (o.locationName || '').trim().toLowerCase() !== g.locKey) {
           return false;
         }
@@ -549,7 +609,7 @@ export const RevenueReportPage: React.FC = () => {
     });
 
     return paidSet;
-  }, [allOrders, debtReceipts, masterCustomers]);
+  }, [allOrders, debtReceipts, masterCustomers, customerResolver]);
 
   const checkPaid = (ord: SharedApprovedOrderRecord): boolean =>
     receiptPaidOrderIds.has(ord.id) || isOrderPaidSynced(allOrders, paidOrderIds, ord);
@@ -648,28 +708,166 @@ export const RevenueReportPage: React.FC = () => {
     masterFilterOptions.locationSalesPersonMap,
   ]);
 
-  // Tổng hợp doanh thu toàn kỳ
-  const overallTotals = useMemo(() => {
-    let totalRevenue = 0;
-    let paidRevenue = 0;
-    let unpaidRevenue = 0;
+  // Bản đồ Người phụ trách theo Khách hàng (để lọc đúng phiếu thu chung "Tất cả điểm" khi đang lọc Người phụ trách)
+  const customerSalesPeopleMap = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    const addSp = (custName: string, sp: string) => {
+      const k = custName.trim().toLowerCase();
+      if (!k) return;
+      const set = map.get(k) || new Set<string>();
+      set.add(sp.trim().toLowerCase());
+      map.set(k, set);
+    };
 
-    filteredOrders.forEach((o) => {
-      const { afterVat } = calcOrderTotals(o);
-      totalRevenue += afterVat;
-      if (checkPaid(o)) {
-        paidRevenue += afterVat;
-      } else {
-        unpaidRevenue += afterVat;
+    masterLocations.forEach((loc) => {
+      const cName = customerResolver.resolveCustomerName(
+        loc.customerId ? Number(loc.customerId) : null,
+        '',
+      );
+      const sp = (loc.salesPerson || '').trim();
+      addSp(cName, sp || UNASSIGNED_SALES_PERSON_VALUE);
+    });
+
+    pghOrders.forEach((o) => {
+      const cName = customerResolver.resolveCustomerName(
+        (o as any).customerId ? Number((o as any).customerId) : null,
+        o.customerName,
+      );
+      const sp = (
+        o.salesPerson ||
+        masterFilterOptions.locationSalesPersonMap.get(
+          (o.locationName || '').trim().toLowerCase(),
+        ) ||
+        ''
+      ).trim();
+      addSp(cName, sp || UNASSIGNED_SALES_PERSON_VALUE);
+    });
+
+    return map;
+  }, [
+    masterLocations,
+    pghOrders,
+    customerResolver,
+    masterFilterOptions.locationSalesPersonMap,
+  ]);
+
+  // Lọc Phiếu thu công nợ (debt_receipts) trong cùng kỳ & bộ lọc -> đồng bộ 100% với Báo cáo Tháng
+  const filteredReceipts = useMemo(() => {
+    const toLocalIso = (d: Date): string =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const fromIso = dateRange.from ? toLocalIso(dateRange.from) : '';
+    const toIso = dateRange.to ? toLocalIso(dateRange.to) : '';
+    const targetCustLower = filterCustomer.trim().toLowerCase();
+    const targetLocLower = filterLocation.trim().toLowerCase();
+    const targetSpLower = filterSalesPerson.trim().toLowerCase();
+
+    return debtReceipts.filter((r) => {
+      // 1. Lọc theo ngày thu (receiptDate YYYY-MM-DD)
+      const rDate = (r.receiptDate || '').slice(0, 10);
+      if (fromIso && (!rDate || rDate < fromIso)) return false;
+      if (toIso && (!rDate || rDate > toIso)) return false;
+
+      // 2. Lọc theo Khách hàng
+      const rCustName = customerResolver.resolveCustomerName(
+        r.customerId,
+        r.customerName,
+      );
+      if (targetCustLower && rCustName.toLowerCase() !== targetCustLower) {
+        return false;
+      }
+
+      // 3. Lọc theo Địa điểm (nếu đang lọc 1 địa điểm cụ thể)
+      const rLocLower = (r.locationName || '').trim().toLowerCase();
+      if (targetLocLower && rLocLower !== targetLocLower) {
+        return false;
+      }
+
+      // 4. Lọc theo Người phụ trách
+      if (filterSalesPerson) {
+        if (rLocLower) {
+          const sp = (
+            masterFilterOptions.locationSalesPersonMap.get(rLocLower) || ''
+          ).trim();
+          if (filterSalesPerson === UNASSIGNED_SALES_PERSON_VALUE) {
+            if (sp) return false;
+          } else if (sp.toLowerCase() !== targetSpLower) {
+            return false;
+          }
+        } else {
+          const spSet = customerSalesPeopleMap.get(rCustName.toLowerCase());
+          const lookupKey =
+            filterSalesPerson === UNASSIGNED_SALES_PERSON_VALUE
+              ? UNASSIGNED_SALES_PERSON_VALUE.toLowerCase()
+              : targetSpLower;
+          if (!spSet || !spSet.has(lookupKey)) return false;
+        }
+      }
+
+      return true;
+    });
+  }, [
+    debtReceipts,
+    dateRange,
+    filterCustomer,
+    filterLocation,
+    filterSalesPerson,
+    customerResolver,
+    masterFilterOptions.locationSalesPersonMap,
+    customerSalesPeopleMap,
+  ]);
+
+  // Tổng hợp số tiền thực thu từ Phiếu thu theo Khách hàng & theo Địa điểm
+  const receiptSummary = useMemo(() => {
+    const paidByCustomer = new Map<string, number>();
+    const receiptCountByCustomer = new Map<string, number>();
+    const canonicalCustomerName = new Map<string, string>();
+    const paidByLocation = new Map<string, number>();
+
+    filteredReceipts.forEach((r) => {
+      const amount = Number(r.amount || 0);
+      if (amount <= 0) return;
+      const cName = customerResolver.resolveCustomerName(
+        r.customerId,
+        r.customerName,
+      );
+      const cKey = cName.toLowerCase();
+      canonicalCustomerName.set(cKey, cName);
+      paidByCustomer.set(cKey, (paidByCustomer.get(cKey) ?? 0) + amount);
+      receiptCountByCustomer.set(
+        cKey,
+        (receiptCountByCustomer.get(cKey) ?? 0) + 1,
+      );
+
+      const locKey = (r.locationName || '').trim().toLowerCase();
+      if (locKey) {
+        const clKey = `${cKey}::${locKey}`;
+        paidByLocation.set(clKey, (paidByLocation.get(clKey) ?? 0) + amount);
       }
     });
 
     return {
-      totalRevenue,
-      paidRevenue,
-      unpaidRevenue,
+      paidByCustomer,
+      receiptCountByCustomer,
+      canonicalCustomerName,
+      paidByLocation,
     };
-  }, [filteredOrders, paidOrderIds, receiptPaidOrderIds]);
+  }, [filteredReceipts, customerResolver]);
+
+  const resolvePaymentStatus = (
+    totalAfterVat: number,
+    paidAmount: number,
+    allOrdersMarkedPaid: boolean,
+  ): PaymentStatus => {
+    if (
+      allOrdersMarkedPaid ||
+      (totalAfterVat > 0 && paidAmount >= totalAfterVat - 1) ||
+      (totalAfterVat === 0 && paidAmount > 0)
+    ) {
+      return 'paid';
+    }
+    if (paidAmount > 0) return 'partial';
+    return 'unpaid';
+  };
 
   // Tổng sản phẩm toàn kỳ (với Giá bán trung bình)
   const overallSummaryProducts = useMemo(
@@ -712,6 +910,25 @@ export const RevenueReportPage: React.FC = () => {
       .sort((a, b) => b.timestamp - a.timestamp);
   };
 
+  // Đếm số địa điểm phát sinh trong kỳ của mỗi khách hàng (để phân bổ phiếu thu chung cho khách 1 điểm)
+  const customerPeriodLocationCount = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    filteredOrders.forEach((o) => {
+      const cName = customerResolver.resolveCustomerName(
+        (o as any).customerId ? Number((o as any).customerId) : null,
+        o.customerName,
+      );
+      const cKey = cName.toLowerCase();
+      const locKey = (o.locationName || cName).trim().toLowerCase();
+      const set = map.get(cKey) || new Set<string>();
+      set.add(locKey);
+      map.set(cKey, set);
+    });
+    const counts = new Map<string, number>();
+    map.forEach((s, k) => counts.set(k, s.size));
+    return counts;
+  }, [filteredOrders, customerResolver]);
+
   // Nhóm 1: DOANH THU THEO ĐỊA ĐIỂM
   const locationGroups: LocationRevenueGroup[] = useMemo(() => {
     const map = new Map<string, SharedApprovedOrderRecord[]>();
@@ -727,8 +944,7 @@ export const RevenueReportPage: React.FC = () => {
         let totalBeforeVat = 0;
         let totalVat = 0;
         let totalAfterVat = 0;
-        let paidAmount = 0;
-        let unpaidAmount = 0;
+        let legacyPaidAmount = 0;
         const notesSet = new Set<string>();
 
         locOrders.forEach((o) => {
@@ -736,17 +952,46 @@ export const RevenueReportPage: React.FC = () => {
           totalBeforeVat += t.beforeVat;
           totalVat += t.vat;
           totalAfterVat += t.afterVat;
-          if (checkPaid(o)) paidAmount += t.afterVat;
-          else unpaidAmount += t.afterVat;
+          if (checkPaid(o)) legacyPaidAmount += t.afterVat;
           if (o.note) notesSet.add(o.note);
         });
+
+        const customerName = customerResolver.resolveCustomerName(
+          (locOrders[0] as any)?.customerId
+            ? Number((locOrders[0] as any).customerId)
+            : null,
+          locOrders[0]?.customerName || '',
+        );
+        const cKey = customerName.toLowerCase();
+        const locKey = locationName.trim().toLowerCase();
+        const locReceiptPaid =
+          receiptSummary.paidByLocation.get(`${cKey}::${locKey}`) ?? 0;
+        const cusReceiptPaid = receiptSummary.paidByCustomer.get(cKey) ?? 0;
+        const isSingleLocationCustomer =
+          (customerPeriodLocationCount.get(cKey) ?? 0) === 1;
+
+        const paidAmount =
+          locReceiptPaid > 0
+            ? locReceiptPaid
+            : isSingleLocationCustomer && cusReceiptPaid > 0
+              ? cusReceiptPaid
+              : legacyPaidAmount;
+        const unpaidAmount = Math.max(0, totalAfterVat - paidAmount);
+        const priorDebtPaidExtra = Math.max(0, paidAmount - totalAfterVat);
+        const allOrdersMarkedPaid =
+          locOrders.length > 0 && locOrders.every((o) => checkPaid(o));
+        const paymentStatus = resolvePaymentStatus(
+          totalAfterVat,
+          paidAmount,
+          allOrdersMarkedPaid,
+        );
 
         const avgVatRate =
           totalBeforeVat > 0 ? Math.round((totalVat / totalBeforeVat) * 100) : 8;
 
         return {
           locationName,
-          customerName: locOrders[0]?.customerName || '',
+          customerName,
           orders: locOrders,
           dailyGroups: buildDailyGroups(locOrders),
           summaryProducts: aggregateProductsWithAveragePrice(locOrders),
@@ -756,40 +1001,85 @@ export const RevenueReportPage: React.FC = () => {
           totalAfterVat,
           paidAmount,
           unpaidAmount,
-          isAllPaid: locOrders.length > 0 && locOrders.every((o) => checkPaid(o)),
+          priorDebtPaidExtra,
+          paymentStatus,
+          isAllPaid: paymentStatus === 'paid',
           notes: Array.from(notesSet).join('; '),
         };
       })
       .sort((a, b) => a.locationName.localeCompare(b.locationName, 'vi'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredOrders, paidOrderIds, receiptPaidOrderIds]);
+  }, [
+    filteredOrders,
+    paidOrderIds,
+    receiptPaidOrderIds,
+    receiptSummary,
+    customerPeriodLocationCount,
+    customerResolver,
+  ]);
 
-  // Nhóm 2: DOANH THU THEO KHÁCH HÀNG
+  // Nhóm 2: DOANH THU THEO KHÁCH HÀNG (bao gồm cả khách chỉ có Phiếu thu nợ cũ trong kỳ -> khớp 100% Báo cáo Tháng)
   const customerGroups: CustomerRevenueGroup[] = useMemo(() => {
-    const map = new Map<string, SharedApprovedOrderRecord[]>();
+    const map = new Map<
+      string,
+      { canonicalName: string; orders: SharedApprovedOrderRecord[] }
+    >();
+
     filteredOrders.forEach((o) => {
-      const key = o.customerName || 'Khách lẻ';
-      const list = map.get(key) || [];
-      list.push(o);
-      map.set(key, list);
+      const cName = customerResolver.resolveCustomerName(
+        (o as any).customerId ? Number((o as any).customerId) : null,
+        o.customerName,
+      );
+      const cKey = cName.toLowerCase();
+      const cur = map.get(cKey);
+      if (cur) {
+        cur.orders.push(o);
+      } else {
+        map.set(cKey, { canonicalName: cName, orders: [o] });
+      }
+    });
+
+    // Bổ sung các khách có Phiếu thu trong kỳ nhưng không phát sinh PXK mới trong kỳ
+    receiptSummary.paidByCustomer.forEach((amount, cKey) => {
+      if (amount > 0 && !map.has(cKey)) {
+        map.set(cKey, {
+          canonicalName:
+            receiptSummary.canonicalCustomerName.get(cKey) || 'Khách hàng',
+          orders: [],
+        });
+      }
     });
 
     return Array.from(map.entries())
-      .map(([customerName, cusOrders]) => {
+      .map(([cKey, { canonicalName: customerName, orders: cusOrders }]) => {
         let totalBeforeVat = 0;
         let totalVat = 0;
         let totalAfterVat = 0;
-        let paidAmount = 0;
-        let unpaidAmount = 0;
+        let legacyManualPaid = 0;
 
         cusOrders.forEach((o) => {
           const t = calcOrderTotals(o);
           totalBeforeVat += t.beforeVat;
           totalVat += t.vat;
           totalAfterVat += t.afterVat;
-          if (checkPaid(o)) paidAmount += t.afterVat;
-          else unpaidAmount += t.afterVat;
+          if (isOrderPaidSynced(allOrders, paidOrderIds, o)) {
+            legacyManualPaid += t.afterVat;
+          }
         });
+
+        const receiptPaid = receiptSummary.paidByCustomer.get(cKey) ?? 0;
+        const receiptCount = receiptSummary.receiptCountByCustomer.get(cKey) ?? 0;
+        // Ưu tiên số tiền thực thu từ Phiếu thu (tránh cộng trùng với tick tay cũ)
+        const paidAmount = receiptPaid > 0 ? receiptPaid : legacyManualPaid;
+        const unpaidAmount = Math.max(0, totalAfterVat - paidAmount);
+        const priorDebtPaidExtra = Math.max(0, paidAmount - totalAfterVat);
+        const allOrdersMarkedPaid =
+          cusOrders.length > 0 && cusOrders.every((o) => checkPaid(o));
+        const paymentStatus = resolvePaymentStatus(
+          totalAfterVat,
+          paidAmount,
+          allOrdersMarkedPaid,
+        );
 
         // Các địa điểm thuộc khách hàng này
         const subLocMap = new Map<string, SharedApprovedOrderRecord[]>();
@@ -800,23 +1090,41 @@ export const RevenueReportPage: React.FC = () => {
           subLocMap.set(lk, l);
         });
 
+        const isSingleLoc = subLocMap.size === 1;
+
         const subLocations: LocationRevenueGroup[] = Array.from(subLocMap.entries()).map(
           ([locName, lOrders]) => {
             let lBefore = 0;
             let lVat = 0;
             let lAfter = 0;
-            let lPaid = 0;
-            let lUnpaid = 0;
+            let lLegacyPaid = 0;
             const nSet = new Set<string>();
             lOrders.forEach((o) => {
               const t = calcOrderTotals(o);
               lBefore += t.beforeVat;
               lVat += t.vat;
               lAfter += t.afterVat;
-              if (checkPaid(o)) lPaid += t.afterVat;
-              else lUnpaid += t.afterVat;
+              if (checkPaid(o)) lLegacyPaid += t.afterVat;
               if (o.note) nSet.add(o.note);
             });
+
+            const locKey = locName.trim().toLowerCase();
+            const locReceiptPaid =
+              receiptSummary.paidByLocation.get(`${cKey}::${locKey}`) ?? 0;
+            const lPaid =
+              locReceiptPaid > 0
+                ? locReceiptPaid
+                : isSingleLoc && receiptPaid > 0
+                  ? receiptPaid
+                  : lLegacyPaid;
+            const lUnpaid = Math.max(0, lAfter - lPaid);
+            const lExtra = Math.max(0, lPaid - lAfter);
+            const lStatus = resolvePaymentStatus(
+              lAfter,
+              lPaid,
+              lOrders.length > 0 && lOrders.every((o) => checkPaid(o)),
+            );
+
             return {
               locationName: locName,
               customerName,
@@ -829,7 +1137,9 @@ export const RevenueReportPage: React.FC = () => {
               totalAfterVat: lAfter,
               paidAmount: lPaid,
               unpaidAmount: lUnpaid,
-              isAllPaid: lOrders.length > 0 && lOrders.every((o) => checkPaid(o)),
+              priorDebtPaidExtra: lExtra,
+              paymentStatus: lStatus,
+              isAllPaid: lStatus === 'paid',
               notes: Array.from(nSet).join('; '),
             };
           },
@@ -846,19 +1156,71 @@ export const RevenueReportPage: React.FC = () => {
           totalAfterVat,
           paidAmount,
           unpaidAmount,
-          isAllPaid: cusOrders.length > 0 && cusOrders.every((o) => checkPaid(o)),
+          priorDebtPaidExtra,
+          receiptCount,
+          paymentStatus,
+          isAllPaid: paymentStatus === 'paid',
         };
       })
       .sort((a, b) => a.customerName.localeCompare(b.customerName, 'vi'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredOrders, paidOrderIds, receiptPaidOrderIds]);
+  }, [
+    filteredOrders,
+    allOrders,
+    paidOrderIds,
+    receiptPaidOrderIds,
+    receiptSummary,
+    customerResolver,
+  ]);
+
+  // Tổng hợp doanh thu toàn kỳ — ĐÃ THU đồng bộ 100% theo Phiếu thu thực tế (khớp Báo cáo Tháng)
+  const overallTotals = useMemo(() => {
+    let totalRevenue = 0;
+    let paidRevenue = 0;
+    let unpaidRevenue = 0;
+    let priorDebtPaidExtra = 0;
+
+    customerGroups.forEach((c) => {
+      totalRevenue += c.totalAfterVat;
+      paidRevenue += c.paidAmount;
+      unpaidRevenue += c.unpaidAmount;
+      priorDebtPaidExtra += c.priorDebtPaidExtra;
+    });
+
+    return {
+      totalRevenue,
+      paidRevenue,
+      unpaidRevenue,
+      priorDebtPaidExtra,
+      receiptCount: filteredReceipts.length,
+    };
+  }, [customerGroups, filteredReceipts.length]);
 
   // Thu công nợ -> mở Popup Thu nợ nhanh dùng chung (DebtReceiptModal) đã điền sẵn thông tin
   const handleTogglePayOrders = (
     orders: SharedApprovedOrderRecord[],
     targetLabel: string,
+    overrideRemainingAmount?: number,
+    overrideCustomerName?: string,
   ) => {
-    const currentlyAllPaid = orders.every((o) => checkPaid(o));
+    const isPaidByReceiptInPeriod =
+      overrideRemainingAmount !== undefined &&
+      overrideRemainingAmount <= 0 &&
+      (orders.length === 0 ||
+        !orders.some((o) => isOrderPaidSynced(allOrders, paidOrderIds, o)));
+
+    if (isPaidByReceiptInPeriod) {
+      showNotify(
+        'info',
+        `Khoản "${targetLabel}" đã được ghi nhận thu đủ trong kỳ qua Phiếu thu — xem hoặc xoá phiếu thu ở mục Báo cáo Tháng.`,
+      );
+      return;
+    }
+
+    const currentlyAllPaid =
+      orders.length > 0 &&
+      orders.every((o) => checkPaid(o)) &&
+      (overrideRemainingAmount === undefined || overrideRemainingAmount <= 0);
 
     if (currentlyAllPaid) {
       const coveredByReceipt = orders.some((o) => receiptPaidOrderIds.has(o.id));
@@ -888,12 +1250,17 @@ export const RevenueReportPage: React.FC = () => {
     }
 
     const unpaidOrders = orders.filter((o) => !checkPaid(o));
-    const unpaidAmount = unpaidOrders.reduce(
+    const computedUnpaidAmount = unpaidOrders.reduce(
       (sum, o) => sum + calcOrderTotals(o).afterVat,
       0,
     );
+    const unpaidAmount =
+      overrideRemainingAmount !== undefined
+        ? Math.max(0, overrideRemainingAmount)
+        : computedUnpaidAmount;
 
     const firstCustName = (
+      overrideCustomerName ||
       unpaidOrders[0]?.customerName ||
       orders[0]?.customerName ||
       ''
@@ -998,8 +1365,21 @@ export const RevenueReportPage: React.FC = () => {
     if (activeWeekTab === 'w_minus_3') return '3 tuần trước';
     if (activeWeekTab === 'w_minus_4') return '4 tuần trước';
     if (activeWeekTab === 'w_next') return 'Tuần tới';
+    if (dateRange.from && dateRange.to) {
+      const f = dateRange.from;
+      const t = dateRange.to;
+      const lastDay = new Date(f.getFullYear(), f.getMonth() + 1, 0).getDate();
+      if (
+        f.getDate() === 1 &&
+        t.getFullYear() === f.getFullYear() &&
+        t.getMonth() === f.getMonth() &&
+        t.getDate() === lastDay
+      ) {
+        return `Tháng ${f.getMonth() + 1}/${f.getFullYear()}`;
+      }
+    }
     return 'Tùy chọn';
-  }, [selectedDayTab, activeWeekTab]);
+  }, [selectedDayTab, activeWeekTab, dateRange]);
 
   const dateRangeText = useMemo(() => {
     const f = dateRange.from ? formatDisplayDate(dateRange.from) : getTodayDateStr();
@@ -1233,39 +1613,78 @@ export const RevenueReportPage: React.FC = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* TỔNG DOANH THU */}
-          <div className="rounded-xl bg-slate-50/90 border border-slate-200/90 px-4 py-3 flex items-center gap-3">
-            <span className="text-blue-600 text-base">
-              <WalletOutlined />
-            </span>
-            <div>
-              <div className="text-[11px] font-bold uppercase text-slate-500">
-                TỔNG DOANH THU
-              </div>
-              <div className="text-base font-black text-slate-900">
-                {fmtSpace(overallTotals.totalRevenue)} VNĐ
+          <button
+            type="button"
+            onClick={() => setSummaryModalTab('total')}
+            className="text-left rounded-xl bg-slate-50/90 hover:bg-slate-100/90 border border-slate-200/90 hover:border-blue-300 hover:shadow-xs px-4 py-3 flex items-center justify-between gap-3 transition cursor-pointer group"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="text-blue-600 text-base shrink-0">
+                <WalletOutlined />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase text-slate-500">
+                  TỔNG DOANH THU
+                </div>
+                <div className="text-base font-black text-slate-900">
+                  {fmtSpace(overallTotals.totalRevenue)} VNĐ
+                </div>
               </div>
             </div>
-          </div>
+            <span className="text-[11px] font-bold text-slate-400 group-hover:text-blue-600 flex items-center gap-1 shrink-0 transition">
+              <EyeOutlined />
+              <span className="hidden sm:inline">Xem</span>
+            </span>
+          </button>
 
           {/* ĐÃ THU */}
-          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-4 py-3 flex items-center gap-2">
-            <span className="text-xs font-extrabold uppercase text-emerald-700">
-              ĐÃ THU
+          <button
+            type="button"
+            onClick={() => setSummaryModalTab('paid')}
+            className="text-left rounded-xl bg-emerald-50/70 hover:bg-emerald-50 border border-emerald-200/80 hover:border-emerald-400 hover:shadow-xs px-4 py-3 flex items-center justify-between gap-3 transition cursor-pointer group"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-extrabold uppercase text-emerald-700">
+                  ĐÃ THU
+                </span>
+                <span className="text-base font-black text-emerald-700">
+                  {fmtSpace(overallTotals.paidRevenue)} VNĐ
+                </span>
+              </div>
+              {(overallTotals.receiptCount > 0 || overallTotals.priorDebtPaidExtra > 0) && (
+                <div className="text-[11px] font-medium text-emerald-700/80 mt-0.5">
+                  {overallTotals.receiptCount > 0 && `${overallTotals.receiptCount} phiếu thu trong kỳ`}
+                  {overallTotals.priorDebtPaidExtra > 0 &&
+                    `${overallTotals.receiptCount > 0 ? ' • ' : ''}gồm ${fmtSpace(overallTotals.priorDebtPaidExtra)} đ trả nợ kỳ trước`}
+                </div>
+              )}
+            </div>
+            <span className="text-[11px] font-bold text-emerald-600/70 group-hover:text-emerald-700 flex items-center gap-1 shrink-0 transition">
+              <EyeOutlined />
+              <span className="hidden sm:inline">Xem</span>
             </span>
-            <span className="text-base font-black text-emerald-700">
-              {fmtSpace(overallTotals.paidRevenue)} VNĐ
-            </span>
-          </div>
+          </button>
 
           {/* CHƯA THU */}
-          <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 px-4 py-3 flex flex-col justify-center">
-            <span className="text-[11px] font-extrabold uppercase text-amber-800">
-              CHƯA THU
+          <button
+            type="button"
+            onClick={() => setSummaryModalTab('unpaid')}
+            className="text-left rounded-xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200/80 hover:border-amber-400 hover:shadow-xs px-4 py-3 flex items-center justify-between gap-3 transition cursor-pointer group"
+          >
+            <div className="min-w-0">
+              <div className="text-[11px] font-extrabold uppercase text-amber-800">
+                CHƯA THU (TRONG KỲ)
+              </div>
+              <div className="text-base font-black text-amber-900">
+                {fmtSpace(overallTotals.unpaidRevenue)} VNĐ
+              </div>
+            </div>
+            <span className="text-[11px] font-bold text-amber-700/70 group-hover:text-amber-900 flex items-center gap-1 shrink-0 transition">
+              <EyeOutlined />
+              <span className="hidden sm:inline">Xem</span>
             </span>
-            <span className="text-base font-black text-amber-900">
-              {fmtSpace(overallTotals.unpaidRevenue)} VNĐ
-            </span>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -1361,13 +1780,30 @@ export const RevenueReportPage: React.FC = () => {
                           {cus.locationGroups.map((l) => l.locationName).join(', ') || '—'}
                         </td>
                         <td className="px-4 py-3 text-center font-semibold text-slate-700">
-                          {cus.orders.length} phiếu
+                          {cus.orders.length > 0 ? (
+                            `${cus.orders.length} phiếu`
+                          ) : (
+                            <span className="text-[11px] font-semibold text-emerald-700">
+                              Thu nợ kỳ trước
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-bold text-slate-900 whitespace-nowrap">
                           {fmtSpace(cus.totalAfterVat)} đ
                         </td>
-                        <td className="px-4 py-3 text-right font-semibold text-slate-700 whitespace-nowrap">
-                          {fmtSpace(cus.paidAmount)} đ
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div
+                            className={`font-bold ${
+                              cus.paidAmount > 0 ? 'text-emerald-700' : 'text-slate-500'
+                            }`}
+                          >
+                            {fmtSpace(cus.paidAmount)} đ
+                          </div>
+                          {cus.priorDebtPaidExtra > 0 && (
+                            <div className="text-[10px] font-medium text-emerald-600/80">
+                              +{fmtSpace(cus.priorDebtPaidExtra)} đ nợ cũ
+                            </div>
+                          )}
                         </td>
                         <td
                           className={`px-4 py-3 text-right font-bold whitespace-nowrap ${
@@ -1380,20 +1816,33 @@ export const RevenueReportPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              handleTogglePayOrders(cus.orders, cus.customerName)
+                              handleTogglePayOrders(
+                                cus.orders,
+                                cus.customerName,
+                                cus.unpaidAmount,
+                                cus.customerName,
+                              )
                             }
                             title={
-                              cus.isAllPaid
-                                ? 'Bấm để chuyển lại trạng thái Chưa thu'
-                                : 'Bấm để xác nhận Đã thu đủ công nợ khách hàng này'
+                              cus.paymentStatus === 'paid'
+                                ? 'Đã thu đủ trong kỳ'
+                                : cus.paymentStatus === 'partial'
+                                  ? `Đã thu ${fmtSpace(cus.paidAmount)} đ — bấm để thu tiếp phần còn lại (${fmtSpace(cus.unpaidAmount)} đ)`
+                                  : 'Bấm để lập phiếu thu công nợ khách hàng này'
                             }
                             className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border cursor-pointer ${
-                              cus.isAllPaid
+                              cus.paymentStatus === 'paid'
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-rose-50 text-rose-600 border-rose-200'
+                                : cus.paymentStatus === 'partial'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-rose-50 text-rose-600 border-rose-200'
                             }`}
                           >
-                            {cus.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                            {cus.paymentStatus === 'paid'
+                              ? 'ĐÃ THU ĐỦ'
+                              : cus.paymentStatus === 'partial'
+                                ? 'THU 1 PHẦN'
+                                : 'CHƯA THU'}
                           </button>
                         </td>
                       </tr>
@@ -1490,15 +1939,26 @@ export const RevenueReportPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-bold text-slate-600 hidden sm:inline">
                         {fmtSpace(loc.totalAfterVat)} VNĐ
+                        {loc.paymentStatus === 'partial' && (
+                          <span className="ml-1.5 text-emerald-700 font-semibold">
+                            (Đã thu {fmtSpace(loc.paidAmount)} đ)
+                          </span>
+                        )}
                       </span>
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
-                          loc.isAllPaid
+                          loc.paymentStatus === 'paid'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-rose-50 text-rose-600 border-rose-200'
+                            : loc.paymentStatus === 'partial'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : 'bg-rose-50 text-rose-600 border-rose-200'
                         }`}
                       >
-                        {loc.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                        {loc.paymentStatus === 'paid'
+                          ? 'ĐÃ THU ĐỦ'
+                          : loc.paymentStatus === 'partial'
+                            ? 'THU 1 PHẦN'
+                            : 'CHƯA THU'}
                       </span>
                       <span className="text-slate-400 text-xs">
                         {isOpen ? <UpOutlined /> : <DownOutlined />}
@@ -1514,7 +1974,12 @@ export const RevenueReportPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() =>
-                            handleTogglePayOrders(loc.orders, loc.locationName)
+                            handleTogglePayOrders(
+                              loc.orders,
+                              loc.locationName,
+                              loc.unpaidAmount,
+                              loc.customerName,
+                            )
                           }
                           className={`px-4 py-1.5 rounded-full text-xs font-extrabold uppercase flex items-center gap-1.5 cursor-pointer transition shadow-2xs ${
                             loc.isAllPaid
@@ -1523,7 +1988,13 @@ export const RevenueReportPage: React.FC = () => {
                           }`}
                         >
                           {loc.isAllPaid ? <CheckCircleOutlined /> : <WalletOutlined />}
-                          <span>{loc.isAllPaid ? 'ĐÃ THU CÔNG NỢ' : 'THU CÔNG NỢ'}</span>
+                          <span>
+                            {loc.isAllPaid
+                              ? 'ĐÃ THU CÔNG NỢ'
+                              : loc.paymentStatus === 'partial'
+                                ? `THU TIẾP (${fmtSpace(loc.unpaidAmount)} đ)`
+                                : 'THU CÔNG NỢ'}
+                          </span>
                         </button>
 
                         <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold gap-1">
@@ -1616,7 +2087,9 @@ export const RevenueReportPage: React.FC = () => {
             DOANH THU THEO KHÁCH HÀNG
           </div>
 
-          {customerGroups.map((cus) => {
+          {customerGroups
+            .filter((cus) => cus.orders.length > 0)
+            .map((cus) => {
             const isOpen = !!expandedCustomers[cus.customerName];
             const defaultMode =
               cus.locationGroups.length > 1 ? 'locations' : 'days';
@@ -1645,15 +2118,26 @@ export const RevenueReportPage: React.FC = () => {
                   <div className="flex items-center gap-3">
                     <span className="text-xs font-bold text-slate-600 hidden sm:inline">
                       {fmtSpace(cus.totalAfterVat)} VNĐ
+                      {cus.paymentStatus === 'partial' && (
+                        <span className="ml-1.5 text-emerald-700 font-semibold">
+                          (Đã thu {fmtSpace(cus.paidAmount)} đ)
+                        </span>
+                      )}
                     </span>
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
-                        cus.isAllPaid
+                        cus.paymentStatus === 'paid'
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-rose-50 text-rose-600 border-rose-200'
+                          : cus.paymentStatus === 'partial'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-rose-50 text-rose-600 border-rose-200'
                       }`}
                     >
-                      {cus.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                      {cus.paymentStatus === 'paid'
+                        ? 'ĐÃ THU ĐỦ'
+                        : cus.paymentStatus === 'partial'
+                          ? 'THU 1 PHẦN'
+                          : 'CHƯA THU'}
                     </span>
                     <span className="text-slate-400 text-xs">
                       {isOpen ? <UpOutlined /> : <DownOutlined />}
@@ -1668,7 +2152,12 @@ export const RevenueReportPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() =>
-                          handleTogglePayOrders(cus.orders, cus.customerName)
+                          handleTogglePayOrders(
+                            cus.orders,
+                            cus.customerName,
+                            cus.unpaidAmount,
+                            cus.customerName,
+                          )
                         }
                         className={`px-4 py-1.5 rounded-full text-xs font-extrabold uppercase flex items-center gap-1.5 cursor-pointer transition shadow-2xs ${
                           cus.isAllPaid
@@ -1677,7 +2166,13 @@ export const RevenueReportPage: React.FC = () => {
                         }`}
                       >
                         {cus.isAllPaid ? <CheckCircleOutlined /> : <WalletOutlined />}
-                        <span>{cus.isAllPaid ? 'ĐÃ THU CÔNG NỢ' : 'THU CÔNG NỢ'}</span>
+                        <span>
+                          {cus.isAllPaid
+                            ? 'ĐÃ THU CÔNG NỢ'
+                            : cus.paymentStatus === 'partial'
+                              ? `THU TIẾP (${fmtSpace(cus.unpaidAmount)} đ)`
+                              : 'THU CÔNG NỢ'}
+                        </span>
                       </button>
 
                       {/* 3 Chế độ xem bên trong Khách hàng */}
@@ -1774,12 +2269,18 @@ export const RevenueReportPage: React.FC = () => {
                                   <td className="px-4 py-3 text-center">
                                     <span
                                       className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
-                                        loc.isAllPaid
+                                        loc.paymentStatus === 'paid'
                                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                          : 'bg-rose-50 text-rose-600 border-rose-200'
+                                          : loc.paymentStatus === 'partial'
+                                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                            : 'bg-rose-50 text-rose-600 border-rose-200'
                                       }`}
                                     >
-                                      {loc.isAllPaid ? 'ĐÃ THU' : 'CHƯA THU'}
+                                      {loc.paymentStatus === 'paid'
+                                        ? 'ĐÃ THU ĐỦ'
+                                        : loc.paymentStatus === 'partial'
+                                          ? 'THU 1 PHẦN'
+                                          : 'CHƯA THU'}
                                     </span>
                                   </td>
                                 </tr>
@@ -1980,6 +2481,412 @@ export const RevenueReportPage: React.FC = () => {
         </div>
       </div>
 
+      {/* POPUP XEM NHANH TỔNG DOANH THU / ĐÃ THU / CHƯA THU */}
+      {summaryModalTab && (() => {
+        const formatIsoToVn = (iso?: string | null) => {
+          if (!iso) return '—';
+          const parts = iso.slice(0, 10).split('-');
+          if (parts.length !== 3) return iso;
+          return `${parts[2]}/${parts[1]}/${parts[0]}`;
+        };
+
+        const billedCustomers = customerGroups
+          .filter((c) => c.orders.length > 0)
+          .sort((a, b) => b.totalAfterVat - a.totalAfterVat);
+
+        const unpaidCustomers = customerGroups
+          .filter((c) => c.unpaidAmount > 0)
+          .sort((a, b) => b.unpaidAmount - a.unpaidAmount);
+
+        const sortedReceipts = [...filteredReceipts].sort((a, b) => {
+          const da = (a.receiptDate || '').slice(0, 10);
+          const db = (b.receiptDate || '').slice(0, 10);
+          if (da !== db) return db.localeCompare(da);
+          return Number(b.id || 0) - Number(a.id || 0);
+        });
+
+        const legacyPaidCustomers = customerGroups.filter(
+          (c) => c.receiptCount === 0 && c.paidAmount > 0,
+        );
+
+        const totalBeforeVatSum = billedCustomers.reduce((s, c) => s + c.totalBeforeVat, 0);
+        const totalVatSum = billedCustomers.reduce((s, c) => s + c.totalVat, 0);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5"
+            onClick={() => setSummaryModalTab(null)}
+          >
+            <div
+              className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[86vh] flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header Popup */}
+              <div className="bg-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold uppercase tracking-wide">
+                    {summaryModalTab === 'total'
+                      ? 'CHI TIẾT TỔNG DOANH THU'
+                      : summaryModalTab === 'paid'
+                        ? 'CHI TIẾT ĐÃ THU TRONG KỲ'
+                        : 'CHI TIẾT CHƯA THU TRONG KỲ'}
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">
+                    {dateRangeText}
+                    {filterCustomer ? ` • KH: ${filterCustomer}` : ''}
+                    {filterLocation ? ` • Điểm: ${filterLocation}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSummaryModalTab(null)}
+                  className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer transition shrink-0"
+                  title="Đóng (ESC)"
+                >
+                  <CloseOutlined />
+                </button>
+              </div>
+
+              {/* 3 Tab chuyển nhanh ngay trong Popup */}
+              <div className="px-5 pt-3 pb-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSummaryModalTab('total')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer border ${
+                    summaryModalTab === 'total'
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  TỔNG DOANH THU: {fmtSpace(overallTotals.totalRevenue)} đ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSummaryModalTab('paid')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer border ${
+                    summaryModalTab === 'paid'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                      : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100/70'
+                  }`}
+                >
+                  ĐÃ THU: {fmtSpace(overallTotals.paidRevenue)} đ ({sortedReceipts.length} phiếu)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSummaryModalTab('unpaid')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer border ${
+                    summaryModalTab === 'unpaid'
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                      : 'bg-amber-50/80 text-amber-900 border-amber-200 hover:bg-amber-100/70'
+                  }`}
+                >
+                  CHƯA THU: {fmtSpace(overallTotals.unpaidRevenue)} đ ({unpaidCustomers.length} KH)
+                </button>
+              </div>
+
+              {/* Nội dung cuộn */}
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
+                {/* TAB 1: TỔNG DOANH THU */}
+                {summaryModalTab === 'total' && (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Số phiếu PXK</div>
+                        <div className="text-sm font-black text-slate-900">{filteredOrders.length} phiếu</div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Trước VAT</div>
+                        <div className="text-sm font-black text-slate-900">{fmtSpace(totalBeforeVatSum)} đ</div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Thuế VAT</div>
+                        <div className="text-sm font-black text-slate-900">{fmtSpace(totalVatSum)} đ</div>
+                      </div>
+                      <div className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase text-blue-700">Tổng sau VAT</div>
+                        <div className="text-sm font-black text-blue-800">{fmtSpace(overallTotals.totalRevenue)} đ</div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 overflow-x-auto">
+                      <table className="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead className="bg-slate-900 text-white font-extrabold uppercase text-[11px]">
+                          <tr>
+                            <th className="px-3 py-2.5 text-center w-10">STT</th>
+                            <th className="px-3 py-2.5 text-left">KHÁCH HÀNG</th>
+                            <th className="px-3 py-2.5 text-center">SỐ PXK</th>
+                            <th className="px-3 py-2.5 text-right">DOANH THU</th>
+                            <th className="px-3 py-2.5 text-right">ĐÃ THU</th>
+                            <th className="px-3 py-2.5 text-right">CÒN NỢ</th>
+                            <th className="px-3 py-2.5 text-center">TRẠNG THÁI</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {billedCustomers.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                                Không có phát sinh doanh thu nào trong kỳ đang lọc.
+                              </td>
+                            </tr>
+                          ) : (
+                            billedCustomers.map((cus, idx) => (
+                              <tr key={cus.customerName} className="hover:bg-slate-50">
+                                <td className="px-3 py-2.5 text-center text-slate-400 font-semibold">{idx + 1}</td>
+                                <td className="px-3 py-2.5 font-bold text-slate-900 uppercase">{cus.customerName}</td>
+                                <td className="px-3 py-2.5 text-center text-slate-600 font-semibold">{cus.orders.length}</td>
+                                <td className="px-3 py-2.5 text-right font-bold text-slate-900 whitespace-nowrap">
+                                  {fmtSpace(cus.totalAfterVat)} đ
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">
+                                  {fmtSpace(cus.paidAmount)} đ
+                                </td>
+                                <td className={`px-3 py-2.5 text-right font-bold whitespace-nowrap ${cus.unpaidAmount > 0 ? 'text-rose-700' : 'text-slate-400'}`}>
+                                  {fmtSpace(cus.unpaidAmount)} đ
+                                </td>
+                                <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                                      cus.paymentStatus === 'paid'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : cus.paymentStatus === 'partial'
+                                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                          : 'bg-rose-50 text-rose-600 border-rose-200'
+                                    }`}
+                                  >
+                                    {cus.paymentStatus === 'paid'
+                                      ? 'ĐÃ THU ĐỦ'
+                                      : cus.paymentStatus === 'partial'
+                                        ? 'THU 1 PHẦN'
+                                        : 'CHƯA THU'}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+
+                {/* TAB 2: ĐÃ THU (DANH SÁCH PHIẾU THU TRONG KỲ) */}
+                {summaryModalTab === 'paid' && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50/70 border border-emerald-200 px-4 py-2.5 text-xs">
+                      <span className="font-bold text-emerald-900">
+                        Tổng thực thu trong kỳ:{' '}
+                        <strong className="text-sm font-black text-emerald-700">
+                          {fmtSpace(overallTotals.paidRevenue)} VNĐ
+                        </strong>
+                      </span>
+                      {overallTotals.priorDebtPaidExtra > 0 && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-white border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                          Trong đó {fmtSpace(overallTotals.priorDebtPaidExtra)} đ trả nợ kỳ trước
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 overflow-x-auto">
+                      <table className="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead className="bg-slate-900 text-white font-extrabold uppercase text-[11px]">
+                          <tr>
+                            <th className="px-3 py-2.5 text-left">MÃ PHIẾU</th>
+                            <th className="px-3 py-2.5 text-center">NGÀY THU</th>
+                            <th className="px-3 py-2.5 text-left">KHÁCH HÀNG</th>
+                            <th className="px-3 py-2.5 text-left">ĐỊA ĐIỂM</th>
+                            <th className="px-3 py-2.5 text-center">KỲ CÔNG NỢ</th>
+                            <th className="px-3 py-2.5 text-left">HÌNH THỨC / GHI CHÚ</th>
+                            <th className="px-3 py-2.5 text-right">SỐ TIỀN THU</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {sortedReceipts.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                                Chưa có phiếu thu nào trong khoảng ngày đang lọc.
+                              </td>
+                            </tr>
+                          ) : (
+                            sortedReceipts.map((r) => {
+                              const cName = customerResolver.resolveCustomerName(
+                                r.customerId,
+                                r.customerName,
+                              );
+                              const periodText =
+                                r.periodFrom || r.periodTo
+                                  ? `${formatIsoToVn(r.periodFrom)} → ${formatIsoToVn(r.periodTo)}`
+                                  : '—';
+                              return (
+                                <tr key={r.id} className="hover:bg-emerald-50/30">
+                                  <td className="px-3 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                    {r.code || `PT-${r.id}`}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center text-slate-600 whitespace-nowrap">
+                                    {formatIsoToVn(r.receiptDate)}
+                                  </td>
+                                  <td className="px-3 py-2.5 font-bold text-slate-900">
+                                    {cName}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-slate-600">
+                                    {r.locationName ? (
+                                      <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100 text-[11px] font-semibold">
+                                        {r.locationName}
+                                      </span>
+                                    ) : (
+                                      <span className="italic text-slate-400">Tất cả điểm</span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center text-slate-600 whitespace-nowrap">
+                                    {periodText}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-slate-600">
+                                    {r.paymentMethod && (
+                                      <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">
+                                        {r.paymentMethod === 'bank'
+                                          ? 'CK'
+                                          : r.paymentMethod === 'cash'
+                                            ? 'TM'
+                                            : r.paymentMethod}
+                                      </span>
+                                    )}
+                                    <span>{r.note || '—'}</span>
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right font-extrabold text-emerald-700 whitespace-nowrap">
+                                    +{fmtSpace(Number(r.amount || 0))} đ
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                        {sortedReceipts.length > 0 && (
+                          <tfoot className="bg-slate-50 border-t border-slate-200 font-extrabold text-xs">
+                            <tr>
+                              <td colSpan={6} className="px-3 py-2.5 text-right uppercase text-slate-700">
+                                TỔNG PHIẾU THU ({sortedReceipts.length} PHIẾU):
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-black text-emerald-700 whitespace-nowrap">
+                                +{fmtSpace(
+                                  sortedReceipts.reduce(
+                                    (s, r) => s + Number(r.amount || 0),
+                                    0,
+                                  ),
+                                )}{' '}
+                                đ
+                              </td>
+                            </tr>
+                          </tfoot>
+                        )}
+                      </table>
+                    </div>
+
+                    {legacyPaidCustomers.length > 0 && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs space-y-1.5">
+                        <div className="font-bold text-slate-700">
+                          Đơn đánh dấu đã thu thủ công (không có phiếu thu):
+                        </div>
+                        {legacyPaidCustomers.map((c) => (
+                          <div
+                            key={c.customerName}
+                            className="flex items-center justify-between text-slate-700"
+                          >
+                            <span className="font-semibold">{c.customerName}</span>
+                            <span className="font-bold text-emerald-700">
+                              +{fmtSpace(c.paidAmount)} đ
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* TAB 3: CHƯA THU TRONG KỲ */}
+                {summaryModalTab === 'unpaid' && (
+                  <div className="rounded-xl border border-slate-200 overflow-x-auto">
+                    <table className="min-w-full divide-y divide-slate-200 text-xs">
+                      <thead className="bg-slate-900 text-white font-extrabold uppercase text-[11px]">
+                        <tr>
+                          <th className="px-3 py-2.5 text-center w-10">STT</th>
+                          <th className="px-3 py-2.5 text-left">KHÁCH HÀNG</th>
+                          <th className="px-3 py-2.5 text-center">SỐ PXK</th>
+                          <th className="px-3 py-2.5 text-right">PHÁT SINH KỲ</th>
+                          <th className="px-3 py-2.5 text-right">ĐÃ THU</th>
+                          <th className="px-3 py-2.5 text-right">CÒN NỢ</th>
+                          <th className="px-3 py-2.5 text-center">THAO TÁC</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white">
+                        {unpaidCustomers.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="px-4 py-8 text-center text-emerald-600 font-semibold">
+                              Tất cả khách hàng trong kỳ đã thu đủ!
+                            </td>
+                          </tr>
+                        ) : (
+                          unpaidCustomers.map((cus, idx) => (
+                            <tr key={cus.customerName} className="hover:bg-amber-50/30">
+                              <td className="px-3 py-2.5 text-center text-slate-400 font-semibold">
+                                {idx + 1}
+                              </td>
+                              <td className="px-3 py-2.5 font-bold text-slate-900 uppercase">
+                                {cus.customerName}
+                              </td>
+                              <td className="px-3 py-2.5 text-center text-slate-600 font-semibold">
+                                {cus.orders.length}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold text-slate-800 whitespace-nowrap">
+                                {fmtSpace(cus.totalAfterVat)} đ
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold text-emerald-700 whitespace-nowrap">
+                                {fmtSpace(cus.paidAmount)} đ
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-extrabold text-rose-700 whitespace-nowrap">
+                                {fmtSpace(cus.unpaidAmount)} đ
+                              </td>
+                              <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSummaryModalTab(null);
+                                    handleTogglePayOrders(
+                                      cus.orders,
+                                      cus.customerName,
+                                      cus.unpaidAmount,
+                                      cus.customerName,
+                                    );
+                                  }}
+                                  className="px-2.5 py-1 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-extrabold uppercase cursor-pointer transition"
+                                >
+                                  Thu nợ
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      {unpaidCustomers.length > 0 && (
+                        <tfoot className="bg-slate-50 border-t border-slate-200 font-extrabold text-xs">
+                          <tr>
+                            <td colSpan={5} className="px-3 py-2.5 text-right uppercase text-slate-700">
+                              TỔNG CHƯA THU ({unpaidCustomers.length} KHÁCH HÀNG):
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-black text-rose-700 whitespace-nowrap">
+                              {fmtSpace(overallTotals.unpaidRevenue)} đ
+                            </td>
+                            <td />
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* MODAL XEM PHIẾU KHI ẤN VÀO DÒNG */}
       <DeliverySlipModal
         isOpen={Boolean(viewingSlipData)}
@@ -1994,7 +2901,11 @@ export const RevenueReportPage: React.FC = () => {
         allOrders={allOrders}
         debtReceipts={debtReceipts}
         onClose={() => setCollectModalOpen(false)}
-        onCreated={(created) => setDebtReceipts((prev) => [created, ...prev])}
+        onCreated={(created) =>
+          setDebtReceipts((prev) =>
+            prev.some((r) => r.id === created.id) ? prev : [created, ...prev],
+          )
+        }
       />
     </div>
   );

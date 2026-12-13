@@ -51,6 +51,7 @@ import {
   LoadingOutlined,
   SyncOutlined,
   BugOutlined,
+  BookOutlined,
 } from '@ant-design/icons';
 import {
   ERROR_LOG_UPDATED_EVENT,
@@ -154,6 +155,7 @@ const MENU_DATA: MainMenuItem[] = [
     label: 'HỆ THỐNG',
     icon: <SettingOutlined />,
     items: [
+      { label: 'HƯỚNG DẪN SỬ DỤNG', to: '/guide', icon: <BookOutlined /> },
       { label: 'CẤU HÌNH XƯỞNG', to: '/settings/config', icon: <ToolOutlined /> },
       { label: 'CẤU HÌNH VAT', to: '/settings/vat', icon: <DollarOutlined /> },
       { label: 'NGƯỜI DÙNG & PHÂN QUYỀN', to: '/settings/users', icon: <UserSwitchOutlined /> },
@@ -637,6 +639,21 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               </Tooltip>
             );
           })()}
+          <Tooltip title="Hướng dẫn sử dụng hệ thống">
+            <button
+              type="button"
+              onClick={() => navigate('/guide')}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                location.pathname === '/guide' || location.pathname === '/settings/guide'
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-600 hover:text-white hover:border-blue-600'
+              }`}
+              aria-label="Hướng dẫn sử dụng"
+            >
+              <BookOutlined className="text-sm" />
+              <span className="hidden xl:inline">Hướng dẫn</span>
+            </button>
+          </Tooltip>
           <Tooltip title="Xem trang giới thiệu thương hiệu (Web khách hàng)">
             <button
               type="button"

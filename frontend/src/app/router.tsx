@@ -115,6 +115,9 @@ const UserListPage = lazy(() =>
 const ProductionRecordPage = lazy(() =>
   import('../features/catalog/ProductionRecordPage').then((m) => ({ default: m.ProductionRecordPage })),
 );
+const UserGuidePage = lazy(() =>
+  import('../features/guide/UserGuidePage').then((m) => ({ default: m.UserGuidePage })),
+);
 
 const PageLoader: React.FC = () => (
   <div className="flex items-center justify-center min-h-[45vh] text-xs font-bold text-slate-400">
@@ -285,7 +288,11 @@ export const AppRouter: React.FC = () => {
           <Route path="vat" element={<VatConfigPage />} />
           <Route path="categories" element={<CompanyConfigPage />} />
           <Route path="users" element={<UserListPage />} />
+          <Route path="guide" element={<UserGuidePage />} />
         </Route>
+
+        {/* Hướng dẫn sử dụng hệ thống */}
+        <Route path="guide" element={<UserGuidePage />} />
 
         {/* Fallback route */}
         <Route path="*" element={<Navigate to="/" replace />} />
