@@ -432,11 +432,14 @@ export class CustomersService {
       isHidden?: boolean;
     },
   ) {
-    return this.prisma.shipper.update({
+    const existing = await this.prisma.shipper.findUnique({ where: { id } });
+    const nextName = body.name !== undefined ? body.name.trim() : undefined;
+
+    const updated = await this.prisma.shipper.update({
       where: { id },
       data: {
         ...(body.code !== undefined ? { code: body.code.trim() } : {}),
-        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+        ...(nextName !== undefined ? { name: nextName } : {}),
         ...(body.phone !== undefined ? { phone: body.phone } : {}),
         ...(body.vehicleType !== undefined ? { vehicleType: body.vehicleType } : {}),
         ...(body.feeType !== undefined
@@ -449,6 +452,54 @@ export class CustomersService {
         ...(body.isHidden !== undefined ? { isHidden: body.isHidden } : {}),
       },
     });
+
+    // Đồng bộ tên mới sang toàn bộ đơn hàng (PGH/PXK) & bản đồ Telegram Shipper
+    if (existing && nextName && nextName !== existing.name) {
+      await this.prisma.order.updateMany({
+        where: {
+          OR: [{ shipperId: id }, { shipperName: existing.name }],
+        },
+        data: {
+          shipperId: id,
+          shipperName: nextName,
+        },
+      });
+
+      try {
+        const tgRow = await this.prisma.setting.findUnique({
+          where: { settingKey: 'telegram_shipper_map_v1' },
+        });
+        if (tgRow?.settingValue) {
+          const parsed = JSON.parse(tgRow.settingValue) as Record<
+            string,
+            { shipperId?: number; shipperName?: string; [k: string]: unknown }
+          >;
+          let changed = false;
+          for (const entry of Object.values(parsed)) {
+            if (
+              entry &&
+              (Number(entry.shipperId) === id ||
+                (entry.shipperName || '').trim().toLowerCase() ===
+                  existing.name.trim().toLowerCase())
+            ) {
+              entry.shipperId = id;
+              entry.shipperName = nextName;
+              changed = true;
+            }
+          }
+          if (changed) {
+            await this.prisma.setting.update({
+              where: { settingKey: 'telegram_shipper_map_v1' },
+              data: { settingValue: JSON.stringify(parsed) },
+            });
+          }
+        }
+      } catch {
+        // Bỏ qua nếu setting telegram chưa tồn tại hoặc không phải JSON
+      }
+    }
+
+    return updated;
   }
 }
 

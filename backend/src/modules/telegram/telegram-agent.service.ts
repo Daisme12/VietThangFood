@@ -377,7 +377,7 @@ export class TelegramAgentService {
 
       for (const o of pxks) {
         const ship = o.shipper || o.location?.shipper;
-        const name = (o.shipperName || ship?.name || '').trim();
+        const name = (ship?.name || o.shipperName || '').trim();
         if (!name && Number(o.shippingFee ?? 0) <= 0) continue;
         const key = ship?.id ? `id_${ship.id}` : `name_${name.toLowerCase()}`;
         const qty = o.items.reduce(

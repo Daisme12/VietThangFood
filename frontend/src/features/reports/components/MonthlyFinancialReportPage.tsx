@@ -661,8 +661,9 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           : undefined) ||
         (locObj?.shipperId ? shipperById.get(String(locObj.shipperId)) : undefined);
 
+      // Ưu tiên tên mới nhất từ danh mục Shipper (theo shipperId) để đổi tên Shipper tự cập nhật ngay
       const resolvedName =
-        (ord.shipperName || '').trim() || shipperObj?.name || '';
+        (shipperObj?.name || '').trim() || (ord.shipperName || '').trim();
       if (!resolvedName && Number(ord.shippingFee ?? 0) <= 0) {
         return;
       }
