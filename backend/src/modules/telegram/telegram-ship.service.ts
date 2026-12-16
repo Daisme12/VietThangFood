@@ -548,7 +548,10 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    if (/^\/luongship(?:@\w+)?(?:\s|$)/i.test(text)) {
+    if (
+      /^\/luongship(?:@\w+)?(?:\s|$)/i.test(text) ||
+      /^(?:lương\s*ship|luong\s*ship)(?:\s|$)/i.test(text)
+    ) {
       await this.workflowsService.handleShipperSalaryCommand(
         this.transport,
         chatId,

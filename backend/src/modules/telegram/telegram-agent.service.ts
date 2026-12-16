@@ -356,6 +356,22 @@ export class TelegramAgentService {
       const fromDate = new Date(Date.UTC(y, m - 1, 1));
       const toDate = new Date(Date.UTC(y, m, 0, 23, 59, 59));
 
+      // Đọc bảng giá ship theo từng sản phẩm để đồng bộ 100% với Báo cáo Tháng
+      let allProdFees: Record<string, Record<string, number>> = {};
+      try {
+        const feeRow = await this.prisma.setting.findUnique({
+          where: { settingKey: 'shipper_product_fees_v1' },
+        });
+        if (feeRow?.settingValue) {
+          const parsed = JSON.parse(feeRow.settingValue);
+          if (parsed && typeof parsed === 'object') {
+            allProdFees = parsed;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
       const pxks = await this.prisma.order.findMany({
         where: {
           kind: 'pxk',
@@ -366,17 +382,25 @@ export class TelegramAgentService {
         include: {
           shipper: true,
           location: { include: { shipper: true } },
-          items: { select: { qtyOrdered: true } },
+          items: { select: { productId: true, qtyOrdered: true } },
         },
+        orderBy: [{ orderDate: 'desc' }, { id: 'desc' }],
       });
 
       const byShipper = new Map<
         string,
-        { name: string; trips: number; totalQty: number; salary: number }
+        {
+          name: string;
+          trips: number;
+          totalQty: number;
+          salary: number;
+          byDate: Map<string, { trips: number; qty: number; salary: number }>;
+        }
       >();
 
       for (const o of pxks) {
         const ship = o.shipper || o.location?.shipper;
+        if (ship?.isHidden) continue;
         const name = (ship?.name || o.shipperName || '').trim();
         if (!name && Number(o.shippingFee ?? 0) <= 0) continue;
         const key = ship?.id ? `id_${ship.id}` : `name_${name.toLowerCase()}`;
@@ -387,30 +411,73 @@ export class TelegramAgentService {
         let fee = Number(o.shippingFee ?? 0);
         if (fee <= 0) {
           if (ship?.feeType === 'per_qty') {
-            fee = Number(ship.unitFee ?? 0) * qty;
+            const shipFees = ship?.id ? (allProdFees[String(ship.id)] ?? {}) : {};
+            fee = Math.round(
+              o.items.reduce((s, it) => {
+                const q = Math.max(0, Number(it.qtyOrdered ?? 0));
+                const customRate = shipFees[String(it.productId)];
+                const rate =
+                  customRate !== undefined &&
+                  customRate !== null &&
+                  Number.isFinite(Number(customRate))
+                    ? Math.max(0, Number(customRate))
+                    : Number(ship.unitFee ?? 0);
+                return s + q * rate;
+              }, 0),
+            );
           } else {
             fee = Number(o.location?.fixedShipFee ?? 0);
           }
         }
+        const roundedFee = Math.round(fee);
         const cur = byShipper.get(key) || {
           name: name || 'Chưa gắn ship',
           trips: 0,
           totalQty: 0,
           salary: 0,
+          byDate: new Map(),
         };
         cur.trips += 1;
         cur.totalQty += qty;
-        cur.salary += Math.round(fee);
+        cur.salary += roundedFee;
+
+        const isoDay = o.orderDate.toISOString().slice(0, 10);
+        const dCur = cur.byDate.get(isoDay) || { trips: 0, qty: 0, salary: 0 };
+        dCur.trips += 1;
+        dCur.qty += qty;
+        dCur.salary += roundedFee;
+        cur.byDate.set(isoDay, dCur);
+
         byShipper.set(key, cur);
       }
 
-      const shippers = Array.from(byShipper.values()).sort(
-        (a, b) => b.salary - a.salary,
-      );
+      const fmtDay = (iso: string) => {
+        const [yy, mm, dd] = iso.split('-');
+        return dd && mm && yy ? `${dd}/${mm}/${yy}` : iso;
+      };
+
+      const shippers = Array.from(byShipper.values())
+        .sort((a, b) => b.salary - a.salary)
+        .map((s) => ({
+          name: s.name,
+          trips: s.trips,
+          totalQty: s.totalQty,
+          salary: s.salary,
+          dailyBreakdown: Array.from(s.byDate.entries())
+            .sort((a, b) => b[0].localeCompare(a[0]))
+            .map(([iso, d]) => ({
+              date: fmtDay(iso),
+              trips: d.trips,
+              qty: d.qty,
+              salary: d.salary,
+            })),
+        }));
       return {
         month: monthKey,
         totalSalary: shippers.reduce((s, x) => s + x.salary, 0),
         shippers,
+        displayHint:
+          'Luôn trình bày rõ lương từng ngày (ngày, số chuyến, số chai, tiền ship) kèm TỔNG TIỀN của từng shipper và tổng cộng toàn tháng.',
       };
     }
 

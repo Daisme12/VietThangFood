@@ -413,10 +413,14 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
           if (cellText !== '') hasAnyValue = true;
 
           if (fieldDef.type === 'select' && fieldDef.options) {
-            if (!cellText) {
+            const lower = cellText.toLowerCase();
+            if (
+              !cellText ||
+              (!fieldDef.required &&
+                ['-', '—', 'không', 'khong', 'none', 'null'].includes(lower))
+            ) {
               rawForm[fieldDef.key] = '';
             } else {
-              const lower = cellText.toLowerCase();
               const matchedOpt =
                 fieldDef.options.find(
                   (o) =>
@@ -452,7 +456,8 @@ export function MasterDataListPage<T extends { id: string; active: boolean }>(
 
         for (const f of p.fields) {
           const val = rawForm[f.key];
-          if (val !== undefined && (val !== '' || !oldRow)) {
+          // Cho phép xoá trắng (ghi đè bằng rỗng) với các trường không bắt buộc khi cột đó có mặt trong file Excel
+          if (val !== undefined && (val !== '' || !oldRow || !f.required)) {
             mergedValues[f.key] = val;
           }
           // Đảm bảo trường select bắt buộc khi tạo mới luôn có giá trị hợp lệ

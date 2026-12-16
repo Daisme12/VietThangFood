@@ -15,7 +15,6 @@ import {
   WifiOutlined,
   ToolOutlined,
   CarOutlined,
-  CloseOutlined,
   RightOutlined,
   EyeOutlined,
   EditOutlined,
@@ -64,6 +63,14 @@ import {
   ExpenseVoucherRecord,
 } from './ExpenseVoucherModal';
 import { showNotify } from '../../../lib/notify';
+import {
+  ShipperTripDetail,
+  ShipperProductSummary,
+  ShipperSalaryGroup,
+  UnpaidCustomerSummary,
+} from './monthly/types';
+import { ShipperSalaryDetailModal } from './monthly/ShipperSalaryDetailModal';
+import { CustomerLocationDebtModal } from './monthly/CustomerLocationDebtModal';
 
 const STORAGE_KEY_MONTHLY_EXPENSES = 'vietthang_monthly_report_expenses_v1';
 
@@ -83,28 +90,6 @@ export interface MonthlyExpenseSheet {
     staffSalary: number; // Lương nhân viên
   };
   variable: VariableExpenseItem[];
-}
-
-interface UnpaidCustomerSummary {
-  customerId: number | null;
-  customerName: string;
-  locations: string[];
-  orderCount: number;
-  openingDebt: number; // Dư nợ cũ ban đầu lưu ở khách hàng (sửa trực tiếp được)
-  priorCarryDebt: number; // Nợ tồn tự động từ các tháng trước tháng đang chọn
-  baseDebt: number; // Dư nợ gốc = openingDebt + priorCarryDebt
-  totalBilled: number; // Tổng tiền tháng đang chọn
-  totalPaid: number; // Đã thanh toán trong tháng (từ Phiếu thu)
-  totalUnpaid: number; // Còn nợ = baseDebt + totalBilled - totalPaid
-  orders: Array<{
-    id: string;
-    code: string;
-    dateStr: string;
-    isoDate: string;
-    locationId: number | null;
-    locationName: string;
-    amount: number;
-  }>;
 }
 
 function getOrderIsoDate(dateStr?: string | null): string {
@@ -136,39 +121,6 @@ function formatIsoToVn(iso?: string | null): string {
   const parts = iso.slice(0, 10).split('-');
   if (parts.length !== 3) return iso;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
-
-interface ShipperTripDetail {
-  id: string;
-  code: string;
-  dateStr: string;
-  locationName: string;
-  deliveredQty: number;
-  feeType: 'fixed' | 'per_qty';
-  unitRate: number;
-  amount: number;
-}
-
-interface ShipperProductSummary {
-  key: string;
-  sku: string;
-  productName: string;
-  unit: string;
-  totalQty: number;
-  unitFee: number;
-  totalAmount: number;
-}
-
-interface ShipperSalaryGroup {
-  key: string;
-  shipperName: string;
-  feeType: 'fixed' | 'per_qty';
-  unitFee: number;
-  tripCount: number;
-  totalQty: number;
-  totalSalary: number;
-  trips: ShipperTripDetail[];
-  productBreakdown: ShipperProductSummary[];
 }
 
 function readAllExpenseSheets(): Record<string, MonthlyExpenseSheet> {
@@ -660,6 +612,11 @@ export const MonthlyFinancialReportPage: React.FC = () => {
           ? shipperByName.get(ord.shipperName.trim().toLowerCase())
           : undefined) ||
         (locObj?.shipperId ? shipperById.get(String(locObj.shipperId)) : undefined);
+
+      // Bỏ qua các Shipper đã bị ẩn (isHidden / active === false) trong danh mục Đơn vị Ship
+      if (shipperObj && shipperObj.active === false) {
+        return;
+      }
 
       // Ưu tiên tên mới nhất từ danh mục Shipper (theo shipperId) để đổi tên Shipper tự cập nhật ngay
       const resolvedName =
@@ -2376,214 +2333,18 @@ export const MonthlyFinancialReportPage: React.FC = () => {
       </div>
 
       {/* POPUP 1: CHI TIẾT CÔNG NỢ TỪNG ĐỊA ĐIỂM THEO BỘ LỌC THỜI GIAN */}
-      {detailCustomerObj && detailLocationBreakdown && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-4"
-          onClick={() => setDetailCustomerKey(null)}
-        >
-          <div
-            className="w-full max-w-6xl min-h-[72vh] max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="bg-[#0b1329] text-white px-6 py-4 flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <h3 className="text-base sm:text-lg font-black tracking-wide uppercase">
-                  CÔNG NỢ TỪNG ĐIỂM: {detailCustomerObj.customerName}
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
-                  Dư nợ gốc: <strong>{fmtSpace(detailCustomerObj.baseDebt)} đ</strong> • Còn nợ hiện tại:{' '}
-                  <strong className={detailCustomerObj.totalUnpaid <= 0 ? 'text-emerald-300' : 'text-rose-300'}>
-                    {detailCustomerObj.totalUnpaid <= 0
-                      ? '0 đ (Hết nợ)'
-                      : `${fmtSpace(detailCustomerObj.totalUnpaid)} đ`}
-                  </strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailCustomerKey(null)}
-                className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition cursor-pointer"
-              >
-                <CloseOutlined />
-              </button>
-            </div>
-
-            {/* Bộ lọc thời gian chuẩn DateRangePicker giống các trang khác */}
-            <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="font-extrabold text-slate-700">Lọc thời gian:</span>
-                <div className="w-[295px]">
-                  <DateRangePicker
-                    value={{
-                      from: detailFromDate
-                        ? new Date(`${detailFromDate}T00:00:00`)
-                        : undefined,
-                      to: detailToDate
-                        ? new Date(`${detailToDate}T00:00:00`)
-                        : undefined,
-                    }}
-                    onChange={(range) => {
-                      const fmt = (d?: Date) =>
-                        d
-                          ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                          : '';
-                      setDetailFromDate(fmt(range.from));
-                      setDetailToDate(fmt(range.to));
-                    }}
-                    placeholder={['Từ ngày', 'Đến ngày']}
-                  />
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const b = getMonthBounds(selectedMonthKey);
-                    setDetailFromDate(b.startIso);
-                    setDetailToDate(b.endIso);
-                  }}
-                  className="h-9 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 px-3.5 text-xs font-bold text-slate-700 transition cursor-pointer"
-                >
-                  Tháng {selectedMonthKey.split('-')[1]}/{selectedMonthKey.split('-')[0]}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const [y, m] = selectedMonthKey.split('-').map(Number);
-                    const prevY = m === 1 ? y - 1 : y;
-                    const prevM = m === 1 ? 12 : m - 1;
-                    const b = getMonthBounds(`${prevY}-${String(prevM).padStart(2, '0')}`);
-                    setDetailFromDate(b.startIso);
-                    setDetailToDate(b.endIso);
-                  }}
-                  className="h-9 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 px-3.5 text-xs font-bold text-slate-700 transition cursor-pointer"
-                >
-                  Tháng trước
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDetailFromDate('');
-                    setDetailToDate('');
-                  }}
-                  className="h-9 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 px-3.5 text-xs font-bold text-slate-700 transition cursor-pointer"
-                >
-                  Tất cả thời gian
-                </button>
-              </div>
-            </div>
-
-            <div className="overflow-y-auto flex-1">
-              <table className="min-w-full divide-y divide-slate-200 text-left text-xs sm:text-[13px]">
-                <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] sticky top-0 z-10">
-                  <tr>
-                    <th className="px-5 py-3">Địa Điểm Giao Hàng</th>
-                    <th className="px-4 py-3 text-center w-24">Số PXK</th>
-                    <th className="px-4 py-3 text-right w-40">Phát Sinh Kỳ</th>
-                    <th className="px-4 py-3 text-right w-40 text-emerald-700">Thu Riêng Điểm</th>
-                    <th className="px-4 py-3 text-right w-40 text-rose-700">Còn Lại Kỳ</th>
-                    <th className="px-4 py-3 text-center w-40">Thao Tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {detailLocationBreakdown.rows.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
-                        Không có dữ liệu phát sinh trong khoảng thời gian đã chọn.
-                      </td>
-                    </tr>
-                  ) : (
-                    detailLocationBreakdown.rows.map((loc) => {
-                      const locRemain = loc.totalBilled - loc.locationReceipts;
-                      return (
-                        <tr key={loc.locationName} className="hover:bg-slate-50">
-                          <td className="px-5 py-3.5 font-bold text-slate-900">
-                            {loc.locationName}
-                          </td>
-                          <td className="px-4 py-3.5 text-center font-semibold text-slate-600">
-                            {loc.orderCount}
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-bold text-slate-900 tabular-nums">
-                            {fmtSpace(loc.totalBilled)} đ
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-bold text-emerald-700 tabular-nums">
-                            {fmtSpace(loc.locationReceipts)} đ
-                          </td>
-                          <td className="px-4 py-3.5 text-right font-black tabular-nums">
-                            <span
-                              className={`inline-block rounded-lg px-2.5 py-1 ${
-                                locRemain <= 0
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-rose-50 text-rose-700'
-                              }`}
-                            >
-                              {fmtSpace(Math.max(0, locRemain))} đ
-                            </span>
-                          </td>
-                          <td className="px-4 py-3.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDetailCustomerKey(null);
-                                openCollectModal({
-                                  customerId: detailCustomerObj.customerId,
-                                  locationId: loc.locationId,
-                                  periodFrom: detailFromDate,
-                                  periodTo: detailToDate,
-                                  suggestedAmount: Math.max(0, locRemain),
-                                });
-                              }}
-                              className="inline-flex items-center gap-1.5 whitespace-nowrap h-8 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 text-xs font-extrabold text-white shadow-2xs transition cursor-pointer"
-                            >
-                              <DollarOutlined />
-                              <span>Thu điểm này</span>
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="px-6 py-4 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
-              <div className="text-slate-600 font-semibold">
-                Tổng phát sinh kỳ lọc:{' '}
-                <strong className="text-slate-900">
-                  {fmtSpace(detailLocationBreakdown.totalBilledInRange)} đ
-                </strong>
-                {detailLocationBreakdown.generalReceiptsInRange > 0 && (
-                  <span className="ml-2 text-emerald-700">
-                    • Phiếu thu chung KH trong kỳ:{' '}
-                    <strong>{fmtSpace(detailLocationBreakdown.generalReceiptsInRange)} đ</strong>
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDetailCustomerKey(null);
-                  openCollectModal({
-                    customerId: detailCustomerObj.customerId,
-                    periodFrom: detailFromDate,
-                    periodTo: detailToDate,
-                    suggestedAmount: Math.max(
-                      0,
-                      detailLocationBreakdown.totalBilledInRange -
-                        detailLocationBreakdown.totalReceiptsInRange,
-                    ),
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 h-9 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 text-xs font-extrabold text-white shadow-xs transition cursor-pointer"
-              >
-                <DollarOutlined />
-                <span>Thu nợ chung cả khách hàng</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CustomerLocationDebtModal
+        customer={detailCustomerObj}
+        breakdown={detailLocationBreakdown}
+        selectedMonthKey={selectedMonthKey}
+        detailFromDate={detailFromDate}
+        detailToDate={detailToDate}
+        getMonthBounds={getMonthBounds}
+        onChangeFromDate={setDetailFromDate}
+        onChangeToDate={setDetailToDate}
+        onCollect={openCollectModal}
+        onClose={() => setDetailCustomerKey(null)}
+      />
 
       {/* POPUP 2: THU NỢ NHANH (DÙNG CHUNG DebtReceiptModal) */}
       <DebtReceiptModal
@@ -2615,213 +2376,17 @@ export const MonthlyFinancialReportPage: React.FC = () => {
         onRenameCustomCategory={handleRenameCustomExpenseCategory}
         onDeleteCustomCategory={handleDeleteCustomExpenseCategory}
       />
-      {/* POPUP CHI TIẾT LƯƠNG SHIP THEO TỪNG PXK TRONG THÁNG */}
-      {selectedShipperDetail && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-4"
-          onClick={() => setSelectedShipperKey(null)}
-        >
-          <div
-            className="w-full max-w-4xl max-h-[88vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="bg-[#0b1329] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center">
-                  <CarOutlined className="text-lg" />
-                </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-black tracking-wide">
-                    CHI TIẾT LƯƠNG SHIP: {selectedShipperDetail.shipperName.toUpperCase()}
-                  </h3>
-                  <p className="text-[11px] text-slate-300">
-                    {monthDisplayLabel} •{' '}
-                    {selectedShipperDetail.feeType === 'per_qty'
-                      ? `Tính theo số lượng giao (${fmtSpace(selectedShipperDetail.unitFee)} đ/chai)`
-                      : 'Tính khoán cố định theo từng điểm giao hàng'}{' '}
-                    • {selectedShipperDetail.tripCount} chuyến •{' '}
-                    {fmtSpace(selectedShipperDetail.totalQty)} chai
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedShipperKey(null)}
-                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <CloseOutlined />
-              </button>
-            </div>
 
-            <div className="flex-1 overflow-y-auto">
-              {/* Bảng tổng hợp theo từng sản phẩm trong tháng (khi Shipper tính theo SL sản phẩm) */}
-              {selectedShipperDetail.feeType === 'per_qty' &&
-                selectedShipperDetail.productBreakdown.length > 0 && (
-                  <div className="p-4 border-b border-slate-200 bg-emerald-50/30">
-                    <div className="text-xs font-extrabold text-emerald-900 uppercase mb-2 flex items-center justify-between">
-                      <span>
-                        Tổng hợp theo từng sản phẩm đã giao ({selectedShipperDetail.productBreakdown.length} món — chỉ tính SL giao)
-                      </span>
-                      <span className="text-emerald-700 font-black">
-                        Tổng theo bảng giá SP:{' '}
-                        {fmtSpace(
-                          selectedShipperDetail.productBreakdown.reduce(
-                            (s, p) => s + p.totalAmount,
-                            0,
-                          ),
-                        )}{' '}
-                        đ
-                      </span>
-                    </div>
-                    <div className="rounded-xl border border-emerald-200 bg-white overflow-hidden">
-                      <table className="min-w-full border-collapse text-xs">
-                        <thead className="bg-emerald-50 text-emerald-900 font-extrabold uppercase text-[11px] border-b border-emerald-200">
-                          <tr>
-                            <th className="px-3 py-2 text-center w-10">STT</th>
-                            <th className="px-3 py-2 text-left">Sản phẩm</th>
-                            <th className="px-3 py-2 text-right">Tổng SL giao</th>
-                            <th className="px-3 py-2 text-right">Đơn giá ship / SP</th>
-                            <th className="px-4 py-2 text-right">Thành tiền ship</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {selectedShipperDetail.productBreakdown.map((p, idx) => (
-                            <tr key={p.key} className="hover:bg-emerald-50/40">
-                              <td className="px-3 py-1.5 text-center text-slate-400 font-semibold">
-                                {idx + 1}
-                              </td>
-                              <td className="px-3 py-1.5 font-bold text-slate-800">
-                                {p.productName}
-                                {p.sku && (
-                                  <span className="ml-1.5 font-mono text-[10px] font-normal text-slate-400">
-                                    ({p.sku})
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-bold text-slate-900">
-                                {fmtSpace(p.totalQty)} {p.unit}
-                              </td>
-                              <td className="px-3 py-1.5 text-right text-slate-600 font-semibold">
-                                {fmtSpace(p.unitFee)} đ
-                              </td>
-                              <td className="px-4 py-1.5 text-right font-black text-emerald-700">
-                                {fmtSpace(p.totalAmount)} đ
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-              <table className="min-w-full border-collapse text-xs">
-                <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] sticky top-0 z-10 border-b border-slate-200">
-                  <tr>
-                    <th className="px-3 py-2.5 text-center w-12">STT</th>
-                    <th className="px-3 py-2.5 text-center">Ngày</th>
-                    <th className="px-3 py-2.5 text-left">Mã PXK</th>
-                    <th className="px-3 py-2.5 text-left">Điểm giao hàng</th>
-                    <th className="px-3 py-2.5 text-right">SL giao</th>
-                    <th className="px-3 py-2.5 text-right">Đơn giá / Loại</th>
-                    <th className="px-4 py-2.5 text-right">Thành tiền</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {selectedShipperDetail.trips.map((t, idx) => (
-                    <tr key={`${t.id}-${idx}`} className="hover:bg-slate-50/80">
-                      <td className="px-3 py-2.5 text-center text-slate-500 font-semibold">
-                        {idx + 1}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-bold text-slate-800 whitespace-nowrap">
-                        {t.dateStr}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono font-bold text-emerald-700 whitespace-nowrap">
-                        {t.code}
-                      </td>
-                      <td className="px-3 py-2.5 font-semibold text-slate-800">
-                        {t.locationName}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-bold text-slate-900">
-                        {fmtSpace(t.deliveredQty)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-slate-600 whitespace-nowrap">
-                        {t.feeType === 'per_qty'
-                          ? `${fmtSpace(t.unitRate)} đ/chai`
-                          : 'Khoán điểm'}
-                      </td>
-                      <td className="px-4 py-2 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end relative">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            disabled={savingTripId === t.id}
-                            value={
-                              editingTripFees[t.id] !== undefined
-                                ? editingTripFees[t.id]
-                                : fmtSpace(Math.round(t.amount))
-                            }
-                            onFocus={(e) => {
-                              setEditingTripFees((prev) => ({
-                                ...prev,
-                                [t.id]: String(Math.round(t.amount)),
-                              }));
-                              e.currentTarget.select();
-                            }}
-                            onChange={(e) => {
-                              const digits = e.target.value.replace(/[^\d]/g, '');
-                              setEditingTripFees((prev) => ({
-                                ...prev,
-                                [t.id]: digits ? fmtSpace(Number(digits)) : '',
-                              }));
-                            }}
-                            onBlur={() => void handleSaveTripShippingFee(t)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.currentTarget.blur();
-                              } else if (e.key === 'Escape') {
-                                setEditingTripFees((prev) => {
-                                  const next = { ...prev };
-                                  delete next[t.id];
-                                  return next;
-                                });
-                                e.currentTarget.blur();
-                              }
-                            }}
-                            title="Bấm vào để sửa phí ship chuyến này (Enter hoặc bấm ra ngoài để lưu)"
-                            className={`w-28 px-2.5 py-1 pr-6 text-right text-xs font-black rounded-lg border transition outline-none ${
-                              savingTripId === t.id
-                                ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-wait'
-                                : 'bg-white border-slate-200 text-emerald-700 hover:border-emerald-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100'
-                            }`}
-                          />
-                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
-                            đ
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="bg-slate-900 text-white font-extrabold text-xs sticky bottom-0">
-                  <tr>
-                    <td colSpan={4} className="px-4 py-3 text-right uppercase">
-                      TỔNG LƯƠNG SHIP ({selectedShipperDetail.tripCount} CHUYẾN):
-                    </td>
-                    <td className="px-3 py-3 text-right font-black">
-                      {fmtSpace(selectedShipperDetail.totalQty)}
-                    </td>
-                    <td />
-                    <td className="px-4 py-3 text-right text-sm font-black text-emerald-300 whitespace-nowrap">
-                      {fmtSpace(selectedShipperDetail.totalSalary)} đ
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* POPUP 4: LƯƠNG SHIP (MẶC ĐỊNH TỔNG THEO NGÀY, CÓ NÚT CHUYỂN CHI TIẾT TRÊN HEADER) */}
+      <ShipperSalaryDetailModal
+        shipperDetail={selectedShipperDetail}
+        monthDisplayLabel={monthDisplayLabel}
+        editingTripFees={editingTripFees}
+        savingTripId={savingTripId}
+        setEditingTripFees={setEditingTripFees}
+        onSaveTripShippingFee={handleSaveTripShippingFee}
+        onClose={() => setSelectedShipperKey(null)}
+      />
     </div>
   );
 };

@@ -1513,7 +1513,9 @@ export class TelegramWorkflowsService {
       return;
     }
 
-    const arg = text.replace(/^\/luongship(?:@\w+)?\s*/i, '').trim();
+    const arg = text
+      .replace(/^(?:\/luongship(?:@\w+)?|lương\s*ship|luong\s*ship)\s*/i, '')
+      .trim();
     const argNorm = normalizeVnText(arg);
     const vnNow = getVnNow();
     let y = vnNow.getUTCFullYear();
