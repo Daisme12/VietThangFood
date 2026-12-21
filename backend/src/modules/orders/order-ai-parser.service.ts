@@ -961,75 +961,107 @@ export class OrderAiParserService {
 
     /**
      * Đối chiếu tổng quát theo địa chỉ thật trong MySQL (0 token, áp dụng chung cho mọi khách hàng).
-     * Chỉ trả kết quả khi có điểm khớp rõ ràng (số nhà + tên đường) và thắng tuyệt đối ứng viên thứ 2.
+     * Yêu cầu khớp cụm từ liền kề (VD: "39 trung kinh", "206 doi can", "vincom tran duy hung")
+     * hoặc trùng >= 3 từ đặc trưng — TUYỆT ĐỐI không khớp nhầm kiểu số "18" + chữ rời "hung" (Longwang 18 Trần Duy Hưng != 18 Phùng Hưng).
      */
     const matchLocationByAddress = (
       rawLoc: string,
       preferredCustomerId?: number | null,
     ): (typeof locations)[number] | null => {
+      const rawNorm = normalizeMultilingualText(rawLoc);
       const rawTokens = extractAddressTokens(rawLoc);
       if (rawTokens.length < 2) return null;
 
-      // Tìm số nhà / mã tòa nhà (VD: 39, 206, 88, 71, k6a, v101, ct4) trong rawLoc
       const rawCodeNums = new Set(extractStoreCodeNumbers(rawLoc));
-      const streetTokens = rawTokens.filter(
-        (tk) => /\d/.test(tk) && !/^(?:ch|lm|cs|lw|tl)\d+$/i.test(tk),
-      );
-      // Cần ít nhất 1 số nhà/mã tòa HOẶC >= 3 từ địa chỉ đặc trưng để tránh khớp nhầm tên quận/thành phố
-      if (streetTokens.length === 0 && rawTokens.length < 3) return null;
+      const rawBigramSet = new Set<string>();
+      for (let i = 0; i < rawTokens.length - 1; i++) {
+        rawBigramSet.add(`${rawTokens[i]} ${rawTokens[i + 1]}`);
+      }
 
       const scored: Array<{
         loc: (typeof locations)[number];
         score: number;
         overlap: number;
-        streetHit: boolean;
+        bigramHits: number;
       }> = [];
 
       for (const l of locations) {
         const addr = (l.address ?? '').trim();
-        if (!addr) continue;
-        const addrTokens = extractAddressTokens(addr);
-        if (addrTokens.length < 2) continue;
-        const addrSet = new Set(addrTokens);
+        const combinedTarget = `${l.name} ${addr}`.trim();
+        if (!combinedTarget) continue;
 
-        let overlap = 0;
-        let streetHit = false;
-        for (const tk of rawTokens) {
-          if (addrSet.has(tk)) {
-            overlap++;
-            if (streetTokens.includes(tk)) streetHit = true;
+        const addrTokens = extractAddressTokens(addr);
+        const nameTokens = extractAddressTokens(l.name);
+        const targetTokens = Array.from(new Set([...nameTokens, ...addrTokens]));
+        if (targetTokens.length < 2) continue;
+        const targetSet = new Set(targetTokens);
+
+        // Kiểm tra khớp cụm 2 từ liền kề (bigram) trong địa chỉ hoặc tên (VD: "39 trung", "trung kinh", "tran duy", "duy hung")
+        let bigramHits = 0;
+        for (let i = 0; i < addrTokens.length - 1; i++) {
+          if (rawBigramSet.has(`${addrTokens[i]} ${addrTokens[i + 1]}`)) {
+            bigramHits++;
+          }
+        }
+        for (let i = 0; i < nameTokens.length - 1; i++) {
+          if (rawBigramSet.has(`${nameTokens[i]} ${nameTokens[i + 1]}`)) {
+            bigramHits++;
           }
         }
 
-        if (overlap < 2) continue;
-        // Nếu rawLoc có số nhà/tòa rõ ràng thì địa chỉ đích BẮT BUỘC phải chứa ít nhất 1 số nhà/tòa đó
-        if (streetTokens.length > 0 && !streetHit) continue;
+        let overlap = 0;
+        let streetNumAdjacentHit = false;
+        for (const tk of rawTokens) {
+          if (targetSet.has(tk)) overlap++;
+        }
+        // Kiểm tra xem có khớp cụm "số nhà + tên đường liền kề" trong địa chỉ không (VD: "39 trung", "206 doi", "88 nguyen")
+        for (let i = 0; i < addrTokens.length - 1; i++) {
+          if (/\d/.test(addrTokens[i]) && rawBigramSet.has(`${addrTokens[i]} ${addrTokens[i + 1]}`)) {
+            streetNumAdjacentHit = true;
+            break;
+          }
+        }
 
-        const coverage = overlap / Math.max(1, Math.min(rawTokens.length, addrTokens.length));
-        if (coverage < 0.45) continue;
+        // BẮT BUỘC phải khớp ít nhất 1 cụm từ liền kề (bigramHits >= 1) VÀ >= 2 từ trùng
+        // (loại bỏ hoàn toàn trường hợp khớp rời rạc kiểu "18" + "hung" ở 2 đầu chuỗi!)
+        if (bigramHits < 1 || overlap < 2) continue;
 
-        let score = overlap * 10 + Math.round(coverage * 10);
-        if (streetHit) score += 12;
+        const addrOverlap = addrTokens.filter((tk) => rawTokens.includes(tk)).length;
+        const coverage =
+          addrTokens.length > 0
+            ? addrOverlap / Math.max(1, Math.min(rawTokens.length, addrTokens.length))
+            : 0;
 
-        // Thưởng điểm nếu trùng cả số cửa hàng (VD: CH89 <-> LoveMini 89店 / LM89)
+        // Nếu không khớp cụm số nhà liền kề và ít hơn 3 từ trùng thì yêu cầu coverage địa chỉ >= 0.5
+        if (!streetNumAdjacentHit && overlap < 3 && coverage < 0.5) continue;
+
+        let score = overlap * 10 + bigramHits * 15 + Math.round(coverage * 10);
+        if (streetNumAdjacentHit) score += 20;
+
+        // Kiểm tra trùng thương hiệu (bỏ khoảng trắng để "longwang" khớp "long wang")
+        const rawCompact = rawNorm.replace(/\s+/g, '');
+        const custCompact = normalizeMultilingualText(l.customer?.name ?? '').replace(/\s+/g, '');
+        if (custCompact.length >= 4 && rawCompact.includes(custCompact)) {
+          score += 18;
+        }
         if (rawCodeNums.size > 0) {
           const locNums = extractLocationSignature(`${l.name} ${l.code ?? ''}`).numbers;
           if (locNums.some((n) => rawCodeNums.has(n))) {
-            score += 20;
+            score += 18;
           }
         }
         if (preferredCustomerId && l.customerId === preferredCustomerId) {
           score += 3;
         }
 
-        scored.push({ loc: l, score, overlap, streetHit });
+        scored.push({ loc: l, score, overlap, bigramHits });
       }
 
       if (scored.length === 0) return null;
       scored.sort((a, b) => b.score - a.score);
       if (scored.length === 1) return scored[0].loc;
-      // Chỉ chốt khi ứng viên #1 thắng rõ ràng ứng viên #2 (tránh đoán bừa khi có 2 chi nhánh chung đường)
-      if (scored[0].score >= scored[1].score + 6) {
+      // Chỉ chốt khi ứng viên #1 thắng rõ ràng ứng viên #2
+      if (scored[0].score >= scored[1].score + 10) {
         return scored[0].loc;
       }
       return null;
@@ -1042,13 +1074,16 @@ export class OrderAiParserService {
       const sig = extractLocationSignature(rawLoc);
       if (!sig.norm) return true;
 
-      // 1. Khớp tên, mã hoặc tên kho
+      // 1. Khớp tên, mã hoặc tên kho (cả dạng bỏ khoảng trắng: "longwang" <-> "long wang")
       const lName = normalizeMultilingualText(loc.name);
       const lCode = normalizeMultilingualText(loc.code ?? '');
       const lWh = normalizeMultilingualText(loc.warehouseName ?? '');
+      const rawCompact = sig.norm.replace(/\s+/g, '');
+      const nameCompact = lName.replace(/\s+/g, '');
       if (
         (lCode && lCode.length >= 2 && sig.norm.includes(lCode)) ||
         (lName && (sig.norm.includes(lName) || lName.includes(sig.norm))) ||
+        (nameCompact.length >= 5 && rawCompact.includes(nameCompact)) ||
         (lWh.length >= 2 && (sig.norm.includes(lWh) || lWh.includes(sig.norm)))
       ) {
         return true;
@@ -1063,22 +1098,27 @@ export class OrderAiParserService {
         }
       }
 
-      // 3. Khớp địa chỉ (số nhà + tên đường)
+      // 3. Khớp cụm từ liền kề (bigram) trong tên hoặc địa chỉ (VD: "vincom tran duy hung" hoặc "39 trung kinh")
       const rawTokens = extractAddressTokens(rawLoc);
-      const addrSet = new Set(extractAddressTokens(loc.address ?? ''));
-      const streetTokens = rawTokens.filter(
-        (tk) => /\d/.test(tk) && !/^(?:ch|lm|cs|lw|tl)\d+$/i.test(tk),
-      );
-      let overlap = 0;
-      let streetHit = false;
-      for (const tk of rawTokens) {
-        if (addrSet.has(tk)) {
-          overlap++;
-          if (streetTokens.includes(tk)) streetHit = true;
+      const rawBigrams = new Set<string>();
+      for (let i = 0; i < rawTokens.length - 1; i++) {
+        rawBigrams.add(`${rawTokens[i]} ${rawTokens[i + 1]}`);
+      }
+      const checkTokens = [
+        ...extractAddressTokens(loc.name),
+        ...extractAddressTokens(loc.address ?? ''),
+      ];
+      let bigramHit = false;
+      for (let i = 0; i < checkTokens.length - 1; i++) {
+        if (rawBigrams.has(`${checkTokens[i]} ${checkTokens[i + 1]}`)) {
+          bigramHit = true;
+          break;
         }
       }
-      if (overlap >= 2 && (streetTokens.length === 0 || streetHit)) {
-        return true;
+      if (bigramHit) {
+        const targetSet = new Set(checkTokens);
+        const overlap = rawTokens.filter((tk) => targetSet.has(tk)).length;
+        if (overlap >= 2) return true;
       }
 
       return false;
