@@ -91,13 +91,20 @@ export const telegramGuide: GuideCategory = {
     },
     {
       id: 'telegram-admin-orders-pxk',
-      title: 'Ra đơn AI, Quét ảnh PXK & Dạy từ viết tắt trên nhóm Telegram Quản trị',
+      title: 'Trợ lý AI Agent: Ra đơn, Đổi trả, Thu chi (1–10 ảnh cùng lúc) & Quét PXK',
       summary:
-        'Dành cho Sale / Điều phối: tạo PGH ngay từ tin nhắn Zalo, quét ảnh PXK hàng loạt và dạy AI hiểu các từ viết tắt nội bộ.',
+        'Dành cho Sale / Điều phối / Kế toán: nhắn tự nhiên hoặc gửi cùng lúc 1–10 ảnh vào nhóm Telegram Agent để ra đơn PGH, báo giao kèm đổi trả, tạo phiếu thu/chi hàng loạt và quét PXK.',
       tags: [
         'telegram',
         'tele',
+        'agent',
+        'nhiều ảnh',
+        '10 ảnh',
         'order',
+        'trả hàng',
+        'đổi trả',
+        'thu tiền',
+        'chi tiền',
         'pxk',
         'viettat',
         'ra đơn telegram',
@@ -107,26 +114,57 @@ export const telegramGuide: GuideCategory = {
       quickLinks: [
         { label: 'Mở Danh sách phiếu hàng', to: '/orders/list' },
         { label: 'Mở Nhập đơn AI trên Web', to: '/orders/ai-import' },
+        { label: 'Mở Báo cáo Tháng (Thu / Chi)', to: '/reports/monthly' },
       ],
       steps: [
         {
-          title: 'Ra đơn nhanh bằng lệnh /order',
+          title: 'Ra đơn hàng loạt bằng tin nhắn hoặc 1–10 ảnh cùng lúc',
           description:
-            'Gõ /order kèm tin nhắn đặt hàng của khách (hoặc gửi ảnh chụp đơn kèm caption /order). AI sẽ tự tách điểm giao, tên món, số lượng và hiện nút bấm Duyệt để tạo PGH ngay trên hệ thống.',
+            'Gửi 1 đến 10 ảnh bảng đơn / ảnh chụp Zalo vào nhóm Telegram Agent kèm chữ "lên đơn" (hoặc gõ /order kèm tin nhắn/ảnh). AI sẽ tự đọc toàn bộ ảnh, lọc theo bộ sản phẩm đã cài của khách hàng, tự áp giá khu vực và gộp thành 1 nút "✅ Duyệt & Tạo PGH".',
         },
         {
-          title: 'Quét ảnh tạo PXK hàng loạt bằng lệnh /pxk',
+          title: 'Báo đơn giao kèm đổi trả / trả hàng bằng ảnh hoặc tin nhắn',
           description:
-            'Thả 1 hoặc nhiều ảnh phiếu giao hàng vào nhóm quản trị, sau đó gõ /pxk (hoặc nhắn "kiểm tra mấy phiếu này tạo PXK"). Bot sẽ đối chiếu từng phiếu với PGH gốc và hiện nút bấm duyệt tạo PXK.',
+            'Gửi 1–10 ảnh danh sách hàng đổi trả kèm chữ "trả hàng", "đổi trả" hoặc "đổi date" (hoặc nhắn text như "Umart: 11 macchiato, 13 hồng ts đổi date").',
+          subSteps: [
+            'Nếu ảnh/tin nhắn ghi rõ cả 2 số (VD: giao 20, trả 5) → hệ thống giữ đúng SL giao = 20, SL trả = 5.',
+            'Nếu ảnh chỉ có 1 cột số lượng và ghi "trả hàng" → AI tự hiểu đổi bù 1-1 (SL giao = SL trả, thành tiền = 0 đ, ghi chú "Đổi trả hàng").',
+          ],
+        },
+        {
+          title: 'Lập nhiều Phiếu thu / Phiếu chi cùng lúc từ 1–10 ảnh bill chuyển khoản',
+          description:
+            'Chọn 1 đến 10 ảnh biên lai chuyển khoản gửi 1 lượt vào nhóm Agent kèm lời nhắn tương ứng:',
+          subSteps: [
+            'Thu nợ khách hàng: kèm chữ "thu tiền" (hoặc ghi thêm tên khách / kỳ công nợ) → AI đọc từng bill, khớp khách hàng và gom vào 1 nút "✅ Duyệt & Lưu N Phiếu Thu".',
+            'Chi tiền / mua đồ / thanh toán NCC: kèm chữ "chi tiền" (hoặc nhắn nhiều dòng chi trên 1 tin) → AI đọc từng bill, tự phân vào đúng Loại chi mặc định → bấm "✅ Duyệt & Lưu N Phiếu Chi".',
+          ],
+        },
+        {
+          title: 'Quét ảnh tạo PXK hàng loạt & Tự động chuyển đơn cuối ngày',
+          description:
+            'Thả 1–10 ảnh phiếu giao hàng đã ký nhận rồi nhắn "check PXK" (hoặc gõ /pxk) để đối soát và duyệt tạo PXK hàng loạt.',
+          subSteps: [
+            'Tự động 21:55 hằng ngày: hệ thống tự chuyển các PGH hôm nay chưa có PXK sang ngày mai (giữ nguyên mã đơn gốc) và báo vào nhóm Agent.',
+            'Tự động 22:00 hằng ngày: hệ thống gửi lịch giao hàng ngày mai sang Nhóm Ship.',
+          ],
         },
         {
           title: 'Dạy từ viết tắt cho AI nhớ vĩnh viễn bằng lệnh /viettat',
           description:
             'Khi khách hay nhắn tên viết tắt mà AI chưa hiểu, dạy ngay trên Telegram bằng cú pháp: /viettat [từ viết tắt] = [tên món hoặc điểm chuẩn].',
           subSteps: [
-            'Ví dụ dạy tên món: /viettat ngô = Sữa Ngô 250ml',
+            'Ví dụ dạy tên món: /viettat ngô = Sữa Ngô 330ml',
             'Ví dụ xem danh sách từ viết tắt đã dạy: gõ /viettat',
           ],
+        },
+      ],
+      callouts: [
+        {
+          type: 'tip',
+          title: 'Mẹo gửi nhiều ảnh nhanh & không bị sót',
+          content:
+            'Mỗi lượt AI hỗ trợ tối đa 10 ảnh (đúng giới hạn 1 album của Telegram). Bạn có thể gửi album kèm chú thích ngay trên album, hoặc thả ảnh trước rồi nhắn lệnh sau (hệ thống tự lưu ảnh chờ trong 5 phút).',
         },
       ],
     },

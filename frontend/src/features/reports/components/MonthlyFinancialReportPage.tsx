@@ -2,28 +2,18 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { httpRequest } from '../../../lib/httpClient';
 import {
   CalendarOutlined,
-  PlusOutlined,
-  DeleteOutlined,
   DollarOutlined,
   WalletOutlined,
   AccountBookOutlined,
-  CheckCircleOutlined,
   PrinterOutlined,
   FileExcelOutlined,
   BankOutlined,
-  HomeOutlined,
-  WifiOutlined,
-  ToolOutlined,
-  CarOutlined,
-  RightOutlined,
-  EyeOutlined,
-  EditOutlined,
-  ReloadOutlined,
 } from '@ant-design/icons';
 import {
   getSystemToday,
   parseOrderDate,
   parseRawNumber,
+  formatIsoToVn,
   formatSpaceNumber as fmtSpace,
 } from '../../../lib/formatters';
 import {
@@ -39,15 +29,12 @@ import {
   MasterLocation,
   MasterProduct,
   MasterShipper,
+  createCustomerResolver,
   readMasterList,
   useMasterList,
 } from '../../../lib/masterDataStore';
 import { getAllBatchRecipes } from '../../../lib/batchConversionStore';
 import { useShipperProductFees } from '../../../lib/shipperProductFeesStore';
-import {
-  SearchableFilterSelect,
-  FilterSelectOption,
-} from '../../../components/ui/SearchableFilterSelect';
 import {
   DateRangePicker,
   DateRangePickerValue,
@@ -71,6 +58,10 @@ import {
 } from './monthly/types';
 import { ShipperSalaryDetailModal } from './monthly/ShipperSalaryDetailModal';
 import { CustomerLocationDebtModal } from './monthly/CustomerLocationDebtModal';
+import { ExpenseVouchersPanel } from './monthly/ExpenseVouchersPanel';
+import { FixedExpensesPanel } from './monthly/FixedExpensesPanel';
+import { CustomerDebtSummaryTable } from './monthly/CustomerDebtSummaryTable';
+import { DebtReceiptHistoryTable } from './monthly/DebtReceiptHistoryTable';
 
 const STORAGE_KEY_MONTHLY_EXPENSES = 'vietthang_monthly_report_expenses_v1';
 
@@ -114,13 +105,6 @@ function getMonthBounds(monthKey: string): {
   const nextM = m === 12 ? 1 : m + 1;
   const nextMonthStartIso = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
   return { startIso, endIso, nextMonthStartIso };
-}
-
-function formatIsoToVn(iso?: string | null): string {
-  if (!iso) return '—';
-  const parts = iso.slice(0, 10).split('-');
-  if (parts.length !== 3) return iso;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function readAllExpenseSheets(): Record<string, MonthlyExpenseSheet> {
@@ -884,14 +868,9 @@ export const MonthlyFinancialReportPage: React.FC = () => {
     let totalProductCost = 0;
     let totalQtySold = 0;
 
-    // Map chuẩn hoá tra cứu khách hàng theo tên (lowercase) hoặc ID
-    const custByName = new Map<string, MasterCustomer>();
-    const custById = new Map<number, MasterCustomer>();
-    masterCustomers.forEach((c) => {
-      const idNum = Number(c.id);
-      if (Number.isFinite(idNum) && idNum > 0) custById.set(idNum, c);
-      custByName.set(c.name.trim().toLowerCase(), c);
-    });
+    // Map chuẩn hoá tra cứu khách hàng theo tên (lowercase) hoặc ID (dùng chung)
+    const { custByName, resolveCustomerName: resolveCustomerKey } =
+      createCustomerResolver(masterCustomers);
 
     const locIdByName = new Map<string, number>();
     masterLocations.forEach((l) => {
@@ -901,13 +880,6 @@ export const MonthlyFinancialReportPage: React.FC = () => {
         locIdByName.set(l.name.trim().toLowerCase(), idNum);
       }
     });
-
-    const resolveCustomerKey = (custId?: number | null, custName?: string) => {
-      if (custId && custById.has(custId)) return custById.get(custId)!.name;
-      const clean = (custName || 'Khách lẻ').trim();
-      const matched = custByName.get(clean.toLowerCase());
-      return matched ? matched.name : clean;
-    };
 
     const customerMap = new Map<string, UnpaidCustomerSummary>();
     const ensureCustomerEntry = (custName: string): UnpaidCustomerSummary => {
@@ -1540,797 +1512,73 @@ export const MonthlyFinancialReportPage: React.FC = () => {
       {/* ===================================================================== */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* CỘT TRÁI (5 CỘT): CHI PHÍ CỐ ĐỊNH */}
-        <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden flex flex-col justify-between">
-          <div>
-            <div className="bg-[#0f172a] text-white px-5 py-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <HomeOutlined className="text-amber-400" />
-                <span className="text-xs font-extrabold uppercase tracking-wider">
-                  A. CHI PHÍ CỐ ĐỊNH TRONG THÁNG
-                </span>
-              </div>
-              <span className="text-xs font-black text-amber-300">
-                {fmtSpace(financialSummary.totalFixedExpenses)} đ
-              </span>
-            </div>
-
-            <div className="p-4 space-y-3.5">
-              {/* 1. Lương */}
-              <div
-                title="Chi phí lương cố định hàng tháng (Quản lý / Cố định)"
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-700 text-sm">
-                    <DollarOutlined />
-                  </span>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    1. Lương
-                  </div>
-                </div>
-                <div className="relative w-40">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={
-                      expenseSheet.fixed.managementSalary > 0
-                        ? fmtSpace(expenseSheet.fixed.managementSalary)
-                        : ''
-                    }
-                    onChange={(e) =>
-                      handleFixedChange('managementSalary', e.target.value)
-                    }
-                    placeholder="0"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 pr-7 text-right text-sm font-black text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                    đ
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. Thuê nhà */}
-              <div
-                title="Tiền thuê mặt bằng, kho bãi cố định"
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700 text-sm">
-                    <HomeOutlined />
-                  </span>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    2. Thuê nhà / Mặt bằng
-                  </div>
-                </div>
-                <div className="relative w-40">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={
-                      expenseSheet.fixed.rent > 0
-                        ? fmtSpace(expenseSheet.fixed.rent)
-                        : ''
-                    }
-                    onChange={(e) => handleFixedChange('rent', e.target.value)}
-                    placeholder="0"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 pr-7 text-right text-sm font-black text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                    đ
-                  </span>
-                </div>
-              </div>
-
-              {/* 3. Điện, nước, mạng */}
-              <div
-                title="Chi phí tiện ích vận hành bếp & văn phòng"
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-100 text-cyan-700 text-sm">
-                    <WifiOutlined />
-                  </span>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    3. Điện, nước, mạng
-                  </div>
-                </div>
-                <div className="relative w-40">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={
-                      expenseSheet.fixed.utilities > 0
-                        ? fmtSpace(expenseSheet.fixed.utilities)
-                        : ''
-                    }
-                    onChange={(e) =>
-                      handleFixedChange('utilities', e.target.value)
-                    }
-                    placeholder="0"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 pr-7 text-right text-sm font-black text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
-                    đ
-                  </span>
-                </div>
-              </div>
-
-              {/* 4. Lương ship (tự động tổng hợp từ PXK trong tháng) */}
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 overflow-hidden">
-                <div
-                  title="Tự động tính từ tất cả Phiếu Xuất Kho (PXK) trong tháng theo từng anh Ship (Khoán / Theo SL giao)"
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 text-sm">
-                      <CarOutlined />
-                    </span>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-extrabold text-slate-900">
-                          4. Lương ship
-                        </span>
-                        <button
-                          type="button"
-                          disabled={recalculatingShip}
-                          onClick={() => void handleRecalculateMonthShippingFees()}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 hover:bg-emerald-200 disabled:opacity-50 text-emerald-800 text-[10px] font-bold transition cursor-pointer"
-                          title="Áp dụng bảng giá ship mới (Theo sản phẩm / Khoán điểm) cho toàn bộ PXK trong tháng này"
-                        >
-                          <ReloadOutlined spin={recalculatingShip} />
-                          <span>{recalculatingShip ? 'Đang tính...' : 'Tính lại theo bảng giá mới'}</span>
-                        </button>
-                      </div>
-                      <div className="text-[10px] font-medium text-slate-500">
-                        Tự động tổng hợp từ PXK trong tháng ({shipperSalaryGroups.length} ship • chỉ tính SL giao)
-                      </div>
-                    </div>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-xl bg-white border border-emerald-200 text-right text-sm font-black text-emerald-700 min-w-[140px]">
-                    {fmtSpace(totalShipSalary)} đ
-                  </div>
-                </div>
-
-                {/* Danh sách từng anh Ship bên dưới — bấm vào để mở popup chi tiết */}
-                {shipperSalaryGroups.length > 0 ? (
-                  <div className="border-t border-emerald-200/70 divide-y divide-emerald-100 bg-white/80">
-                    {shipperSalaryGroups.map((g) => (
-                      <button
-                        key={g.key}
-                        type="button"
-                        onClick={() => {
-                          setEditingTripFees({});
-                          setSelectedShipperKey(g.key);
-                        }}
-                        className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-emerald-50/70 transition cursor-pointer group"
-                      >
-                        <div className="min-w-0 flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-800 truncate group-hover:text-emerald-800">
-                            {g.shipperName}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                              g.feeType === 'per_qty'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-blue-100 text-blue-800'
-                            }`}
-                          >
-                            {g.feeType === 'per_qty' ? 'Theo SL' : 'Khoán'}
-                          </span>
-                          <span className="text-[11px] text-slate-400 shrink-0">
-                            {g.tripCount} chuyến • {fmtSpace(g.totalQty)} chai
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-xs font-black text-slate-900 group-hover:text-emerald-700">
-                            {fmtSpace(g.totalSalary)} đ
-                          </span>
-                          <RightOutlined className="text-[10px] text-slate-400 group-hover:text-emerald-600" />
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="border-t border-emerald-200/70 px-3.5 py-2 text-[11px] text-slate-400 bg-white/60">
-                    Chưa có PXK nào gắn ship trong {monthDisplayLabel.toLowerCase()}.
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-slate-100 border-t border-slate-200 px-5 py-3 flex items-center justify-between text-xs">
-            <span className="font-extrabold uppercase text-slate-700">
-              TỔNG CHI PHÍ CỐ ĐỊNH:
-            </span>
-            <span className="text-base font-black text-slate-900">
-              {fmtSpace(financialSummary.totalFixedExpenses)} đ
-            </span>
-          </div>
-        </div>
+        <FixedExpensesPanel
+          monthDisplayLabel={monthDisplayLabel}
+          fixed={expenseSheet.fixed}
+          totalFixedExpenses={financialSummary.totalFixedExpenses}
+          totalShipSalary={totalShipSalary}
+          shipperSalaryGroups={shipperSalaryGroups}
+          recalculatingShip={recalculatingShip}
+          onFixedChange={handleFixedChange}
+          onRecalculateShip={() => void handleRecalculateMonthShippingFees()}
+          onSelectShipper={(key) => {
+            setEditingTripFees({});
+            setSelectedShipperKey(key);
+          }}
+        />
 
         {/* CỘT PHẢI (7 CỘT): B. DANH SÁCH PHIẾU CHI (LỌC LOẠI CHI + POPUP THÊM NHANH) */}
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden flex flex-col justify-between">
-          <div>
-            <div className="bg-[#0f172a] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ToolOutlined className="text-emerald-400" />
-                <span className="text-xs font-extrabold uppercase tracking-wider">
-                  B. DANH SÁCH PHIẾU CHI ({periodExpenseVouchers.length} PHIẾU)
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-black text-emerald-300">
-                  Tổng chi: {fmtSpace(financialSummary.totalVariableExpenses)} đ
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingExpenseVoucher(null);
-                    setExpenseModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 text-xs font-extrabold text-white shadow-xs transition cursor-pointer print:hidden"
-                >
-                  <PlusOutlined />
-                  <span>Thêm khoản chi</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Thanh lọc theo Loại chi + hiển thị Tổng tiền chi theo bộ lọc */}
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
-              <div className="w-full sm:w-64">
-                <SearchableFilterSelect
-                  value={expenseCategoryFilter}
-                  onChange={(val) => setExpenseCategoryFilter(val)}
-                  options={allExpenseCategories.map(
-                    (c): FilterSelectOption => ({ value: c, label: c }),
-                  )}
-                  placeholder="Tất cả loại chi"
-                  searchPlaceholder="Tìm nhanh loại chi..."
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="h-10 rounded-xl bg-white border border-slate-200 px-3.5 flex items-center gap-2 text-xs">
-                  <span className="font-bold text-slate-500">
-                    {expenseCategoryFilter
-                      ? `Tổng "${expenseCategoryFilter}":`
-                      : 'Tổng tiền chi:'}
-                  </span>
-                  <span className="text-sm font-black text-rose-700 tabular-nums">
-                    {fmtSpace(filteredExpenseTotal)} đ
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingExpenseVoucher(null);
-                    setExpenseModalOpen(true);
-                  }}
-                  className="h-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                >
-                  <PlusOutlined />
-                  <span>Thêm</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Bảng danh sách phiếu chi */}
-            <div className="overflow-x-auto max-h-[320px]">
-              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] sticky top-0 z-10">
-                  <tr>
-                    <th className="px-3 py-2.5 w-10 text-center">STT</th>
-                    <th className="px-3 py-2.5 w-24">Ngày Chi</th>
-                    <th className="px-3 py-2.5">Khoản Chi</th>
-                    <th className="px-3 py-2.5 w-36">Loại Chi</th>
-                    <th className="px-3 py-2.5 text-right w-32">Số Tiền</th>
-                    <th className="px-3 py-2.5 text-center w-20 print:hidden">Thao Tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {filteredExpenseVouchers.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={6}
-                        className="px-4 py-10 text-center text-slate-400 font-medium"
-                      >
-                        Chưa có phiếu chi nào{' '}
-                        {expenseCategoryFilter ? `thuộc loại "${expenseCategoryFilter}" ` : ''}
-                        trong {monthDisplayLabel}. Bấm nút &quot;+ Thêm&quot; hoặc nhắn Telegram AI Agent để tạo phiếu chi.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredExpenseVouchers.map((item, idx) => (
-                      <tr key={item.id} className="hover:bg-slate-50/80">
-                        <td className="px-3 py-2.5 text-center font-bold text-slate-400">
-                          {idx + 1}
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-600 whitespace-nowrap">
-                          {formatIsoToVn(item.expenseDate)}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="font-bold text-slate-900">{item.title}</div>
-                          <div className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-0.5">
-                            <span className="font-mono font-semibold text-slate-500">
-                              {item.code}
-                            </span>
-                            <span>•</span>
-                            <span>{item.paymentMethod === 'cash' ? 'Tiền mặt' : 'CK'}</span>
-                            {item.note ? (
-                              <>
-                                <span>•</span>
-                                <span className="truncate max-w-[200px]">{item.note}</span>
-                              </>
-                            ) : null}
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <span className="inline-block rounded-lg bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-800 whitespace-nowrap">
-                            {item.category}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-black text-slate-900 tabular-nums whitespace-nowrap">
-                          {fmtSpace(item.amount)} đ
-                        </td>
-                        <td className="px-3 py-2.5 text-center print:hidden">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingExpenseVoucher(item);
-                                setExpenseModalOpen(true);
-                              }}
-                              className="h-7 w-7 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition cursor-pointer"
-                              title="Sửa phiếu chi"
-                            >
-                              <EditOutlined />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteExpenseVoucher(item)}
-                              className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center transition cursor-pointer"
-                              title="Xoá phiếu chi"
-                            >
-                              <DeleteOutlined />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="bg-slate-100 border-t border-slate-200 px-5 py-3 flex items-center justify-between text-xs">
-            <span className="font-extrabold uppercase text-slate-700">
-              {expenseCategoryFilter
-                ? `TỔNG CHI "${expenseCategoryFilter.toUpperCase()}" (${filteredExpenseVouchers.length} KHOẢN):`
-                : `TỔNG DANH SÁCH CHI (${periodExpenseVouchers.length} KHOẢN):`}
-            </span>
-            <span className="text-base font-black text-emerald-800 tabular-nums">
-              {fmtSpace(filteredExpenseTotal)} đ
-            </span>
-          </div>
-        </div>
+        <ExpenseVouchersPanel
+          monthDisplayLabel={monthDisplayLabel}
+          periodExpenseVouchersCount={periodExpenseVouchers.length}
+          totalVariableExpenses={financialSummary.totalVariableExpenses}
+          expenseCategoryFilter={expenseCategoryFilter}
+          allExpenseCategories={allExpenseCategories}
+          filteredExpenseVouchers={filteredExpenseVouchers}
+          filteredExpenseTotal={filteredExpenseTotal}
+          onChangeCategoryFilter={setExpenseCategoryFilter}
+          onOpenCreate={() => {
+            setEditingExpenseVoucher(null);
+            setExpenseModalOpen(true);
+          }}
+          onOpenEdit={(item) => {
+            setEditingExpenseVoucher(item);
+            setExpenseModalOpen(true);
+          }}
+          onDelete={(item) => void handleDeleteExpenseVoucher(item)}
+        />
       </div>
 
-      {/* ===================================================================== */}
-      {/* KHỐI C: BẢNG TỔNG HỢP CÔNG NỢ KHÁCH HÀNG (DƯ NỢ GỐC - PHÁT SINH - THU) */}
-      {/* ===================================================================== */}
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-        <div className="bg-[#0f172a] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AccountBookOutlined className="text-rose-400 text-sm" />
-            <span className="text-xs font-extrabold uppercase tracking-wider">
-              C. BẢNG TỔNG HỢP CÔNG NỢ KHÁCH HÀNG TRONG {monthDisplayLabel}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="text-amber-300 font-bold">
-              Dư nợ gốc: <strong>{fmtSpace(financialSummary.totalBaseDebt)} đ</strong>
-            </span>
-            <span className="text-slate-500">|</span>
-            <span className="text-emerald-300 font-bold">
-              Đã thanh toán: <strong>{fmtSpace(financialSummary.totalPaidAmount)} đ</strong>
-            </span>
-            <span className="text-slate-500">|</span>
-            <span className="text-rose-300 font-extrabold">
-              Còn nợ: <strong>{fmtSpace(financialSummary.totalUnpaidDebt)} đ</strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => openCollectModal()}
-              className="ml-1 inline-flex items-center gap-1.5 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 text-xs font-extrabold text-white shadow-xs transition cursor-pointer print:hidden"
-            >
-              <PlusOutlined />
-              <span>Lập phiếu thu</span>
-            </button>
-          </div>
-        </div>
+      {/* KHỐI C: BẢNG TỔNG HỢP CÔNG NỢ KHÁCH HÀNG */}
+      <CustomerDebtSummaryTable
+        monthDisplayLabel={monthDisplayLabel}
+        customerDebts={financialSummary.customerDebts}
+        totalBaseDebt={financialSummary.totalBaseDebt}
+        totalRevenueAfterVat={financialSummary.totalRevenueAfterVat}
+        totalPaidAmount={financialSummary.totalPaidAmount}
+        totalUnpaidDebt={financialSummary.totalUnpaidDebt}
+        editingOpeningDebt={editingOpeningDebt}
+        savingOpeningDebtId={savingOpeningDebtId}
+        setEditingOpeningDebt={setEditingOpeningDebt}
+        onSaveOpeningDebt={(cid, cname, oldVal) =>
+          void handleSaveOpeningDebt(cid, cname, oldVal)
+        }
+        onOpenLocationDetail={openCustomerLocationDetail}
+        onOpenCollect={openCollectModal}
+      />
 
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-100 text-slate-800 font-extrabold uppercase text-[11px]">
-              <tr>
-                <th className="px-3 py-3 text-center w-10">STT</th>
-                <th className="px-3 py-3">Khách Hàng</th>
-                <th className="px-3 py-3">Điểm Giao Hàng</th>
-                <th
-                  className="px-3 py-3 text-right w-40 text-amber-800"
-                  title="Dư nợ gốc = Dư nợ cũ (sửa trực tiếp được) + Nợ tồn các tháng trước"
-                >
-                  Dư Nợ Gốc
-                </th>
-                <th className="px-3 py-3 text-right w-36">Tổng Tiền Tháng</th>
-                <th className="px-3 py-3 text-right w-36 text-emerald-700">Đã Thanh Toán</th>
-                <th className="px-3 py-3 text-right w-36 text-rose-700">Còn Nợ</th>
-                <th className="px-3 py-3 text-center w-44 print:hidden">Thao Tác</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {financialSummary.customerDebts.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={8}
-                    className="px-4 py-10 text-center text-slate-400 font-medium"
-                  >
-                    Chưa có công nợ hoặc phiếu xuất kho nào phát sinh trong {monthDisplayLabel}.
-                  </td>
-                </tr>
-              ) : (
-                financialSummary.customerDebts.map((cust, idx) => {
-                  const isPaidOff = cust.totalUnpaid <= 0;
-                  const custKey = cust.customerId ? String(cust.customerId) : '';
-                  const isEditingOld = custKey !== '' && editingOpeningDebt[custKey] !== undefined;
-                  return (
-                    <tr
-                      key={cust.customerName}
-                      className={`hover:bg-slate-50/80 transition ${
-                        !isPaidOff ? 'bg-rose-50/20' : 'bg-emerald-50/20'
-                      }`}
-                    >
-                      <td className="px-3 py-3 text-center font-bold text-slate-400">
-                        {idx + 1}
-                      </td>
-                      <td className="px-3 py-3">
-                        <button
-                          type="button"
-                          onClick={() => openCustomerLocationDetail(cust.customerName)}
-                          className="text-left group cursor-pointer"
-                          title="Bấm để xem chi tiết công nợ từng địa điểm theo khoảng thời gian"
-                        >
-                          <div className="font-extrabold text-slate-900 text-[13px] group-hover:text-blue-700 flex items-center gap-1.5">
-                            <span>{cust.customerName}</span>
-                            <EyeOutlined className="text-[11px] text-slate-400 group-hover:text-blue-600" />
-                          </div>
-                          <div className="text-[11px] text-slate-400 font-medium">
-                            {cust.orderCount} phiếu trong tháng
-                          </div>
-                        </button>
-                      </td>
-                      <td className="px-3 py-3 text-slate-600 font-medium max-w-[260px]">
-                        <button
-                          type="button"
-                          onClick={() => openCustomerLocationDetail(cust.customerName)}
-                          className="text-left hover:text-blue-700 transition cursor-pointer line-clamp-2"
-                          title="Bấm để xem chi tiết công nợ từng điểm"
-                        >
-                          {cust.locations.join(', ') || '—'}
-                        </button>
-                      </td>
-                      <td className="px-3 py-3 text-right">
-                        {cust.customerId ? (
-                          isEditingOld ? (
-                            <div className="inline-flex items-center gap-1">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                autoFocus
-                                value={
-                                  parseRawNumber(editingOpeningDebt[custKey]) > 0
-                                    ? fmtSpace(parseRawNumber(editingOpeningDebt[custKey]))
-                                    : editingOpeningDebt[custKey]
-                                }
-                                onChange={(e) =>
-                                  setEditingOpeningDebt((prev) => ({
-                                    ...prev,
-                                    [custKey]: e.target.value,
-                                  }))
-                                }
-                                onBlur={() =>
-                                  void handleSaveOpeningDebt(
-                                    cust.customerId!,
-                                    cust.customerName,
-                                    cust.openingDebt,
-                                  )
-                                }
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    void handleSaveOpeningDebt(
-                                      cust.customerId!,
-                                      cust.customerName,
-                                      cust.openingDebt,
-                                    );
-                                  } else if (e.key === 'Escape') {
-                                    setEditingOpeningDebt((prev) => {
-                                      const copy = { ...prev };
-                                      delete copy[custKey];
-                                      return copy;
-                                    });
-                                  }
-                                }}
-                                disabled={savingOpeningDebtId === cust.customerId}
-                                className="w-28 rounded-lg border border-amber-400 bg-white px-2 py-1 text-right text-xs font-black text-amber-900 focus:outline-none"
-                              />
-                            </div>
-                          ) : (
-                            <div className="flex flex-col items-end">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditingOpeningDebt((prev) => ({
-                                    ...prev,
-                                    [custKey]: String(Math.round(cust.openingDebt)),
-                                  }))
-                                }
-                                title="Bấm để sửa trực tiếp Dư nợ cũ ban đầu của khách hàng"
-                                className="inline-flex items-center gap-1 font-extrabold text-amber-800 hover:text-blue-700 hover:underline cursor-pointer tabular-nums"
-                              >
-                                <span>{fmtSpace(cust.baseDebt)} đ</span>
-                                <EditOutlined className="text-[10px] text-slate-400" />
-                              </button>
-                              {cust.priorCarryDebt !== 0 && (
-                                <span className="text-[10px] text-slate-400 font-medium">
-                                  Nợ cũ: {fmtSpace(cust.openingDebt)} • Tồn kỳ trước:{' '}
-                                  {fmtSpace(cust.priorCarryDebt)}
-                                </span>
-                              )}
-                            </div>
-                          )
-                        ) : (
-                          <span className="font-bold text-slate-600 tabular-nums">
-                            {fmtSpace(cust.baseDebt)} đ
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-right font-bold text-slate-900 tabular-nums">
-                        {fmtSpace(cust.totalBilled)} đ
-                      </td>
-                      <td className="px-3 py-3 text-right font-bold text-emerald-700 tabular-nums">
-                        {fmtSpace(cust.totalPaid)} đ
-                      </td>
-                      <td className="px-3 py-3 text-right">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-black tabular-nums ${
-                            isPaidOff
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                              : 'bg-rose-100 text-rose-800 border border-rose-200'
-                          }`}
-                        >
-                          {isPaidOff ? (
-                            <>
-                              <CheckCircleOutlined className="text-emerald-600" />
-                              <span>
-                                {cust.totalUnpaid < 0
-                                  ? `Dư ${fmtSpace(Math.abs(cust.totalUnpaid))} đ`
-                                  : 'Hết nợ (0 đ)'}
-                              </span>
-                            </>
-                          ) : (
-                            <span>{fmtSpace(cust.totalUnpaid)} đ</span>
-                          )}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 text-center print:hidden">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openCustomerLocationDetail(cust.customerName)}
-                            className="inline-flex items-center gap-1 h-8 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 px-2.5 text-[11px] font-bold text-slate-700 shadow-2xs transition cursor-pointer"
-                            title="Xem công nợ theo từng địa điểm"
-                          >
-                            <EyeOutlined />
-                            <span>Điểm</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openCollectModal({
-                                customerId: cust.customerId,
-                                suggestedAmount: Math.max(0, cust.totalUnpaid),
-                              })
-                            }
-                            className="inline-flex items-center gap-1 h-8 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 text-[11px] font-extrabold text-white shadow-2xs transition cursor-pointer"
-                            title="Lập phiếu thu nợ nhanh cho khách hàng này"
-                          >
-                            <DollarOutlined />
-                            <span>Thu nợ</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-            {financialSummary.customerDebts.length > 0 && (
-              <tfoot className="bg-slate-900 text-white font-extrabold text-xs">
-                <tr>
-                  <td colSpan={3} className="px-4 py-3 text-right uppercase">
-                    TỔNG CỘNG CÔNG NỢ {monthDisplayLabel}:
-                  </td>
-                  <td className="px-3 py-3 text-right text-sm font-black text-amber-300 tabular-nums">
-                    {fmtSpace(financialSummary.totalBaseDebt)} đ
-                  </td>
-                  <td className="px-3 py-3 text-right text-sm font-black tabular-nums">
-                    {fmtSpace(financialSummary.totalRevenueAfterVat)} đ
-                  </td>
-                  <td className="px-3 py-3 text-right text-sm font-black text-emerald-300 tabular-nums">
-                    {fmtSpace(financialSummary.totalPaidAmount)} đ
-                  </td>
-                  <td className="px-3 py-3 text-right text-sm font-black text-rose-300 tabular-nums">
-                    {fmtSpace(financialSummary.totalUnpaidDebt)} đ
-                  </td>
-                  <td className="print:hidden" />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* KHỐI D: DANH SÁCH PHIẾU THU CÔNG NỢ (LƯU TRONG MYSQL)                 */}
-      {/* ===================================================================== */}
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-        <div className="bg-[#0f172a] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <WalletOutlined className="text-emerald-400 text-sm" />
-            <span className="text-xs font-extrabold uppercase tracking-wider">
-              D. LỊCH SỬ PHIẾU THU CÔNG NỢ ({visibleDebtReceipts.length} PHIẾU)
-            </span>
-          </div>
-          <div className="inline-flex items-center rounded-xl bg-slate-800 p-0.5 border border-slate-700 print:hidden">
-            <button
-              type="button"
-              onClick={() => setReceiptShowAllMonths(false)}
-              className={`h-7 rounded-lg px-3 text-[11px] font-extrabold transition cursor-pointer ${
-                !receiptShowAllMonths
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              {monthDisplayLabel}
-            </button>
-            <button
-              type="button"
-              onClick={() => setReceiptShowAllMonths(true)}
-              className={`h-7 rounded-lg px-3 text-[11px] font-extrabold transition cursor-pointer ${
-                receiptShowAllMonths
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Tất cả tháng
-            </button>
-          </div>
-        </div>
-
-        {/* Thanh lọc khách hàng đồng bộ giao diện với các trang khác */}
-        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
-          <div className="w-full sm:w-80">
-            <SearchableFilterSelect
-              value={receiptFilterCustomerId}
-              onChange={(val) => setReceiptFilterCustomerId(val)}
-              options={masterCustomers
-                .filter((c) => c.active !== false)
-                .map(
-                  (c): FilterSelectOption => ({
-                    value: String(c.id),
-                    label: c.name,
-                  }),
-                )
-                .sort((a, b) => a.label.localeCompare(b.label, 'vi'))}
-              placeholder="Tất cả khách hàng"
-              searchPlaceholder="Tìm nhanh khách hàng..."
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              openCollectModal(
-                receiptFilterCustomerId
-                  ? { customerId: Number(receiptFilterCustomerId) }
-                  : undefined,
-              )
-            }
-            className="inline-flex items-center gap-1.5 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 text-xs font-extrabold text-white shadow-xs transition cursor-pointer"
-          >
-            <PlusOutlined />
-            <span>Tạo phiếu thu mới</span>
-          </button>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px]">
-              <tr>
-                <th className="px-3 py-2.5 w-32">Mã Phiếu</th>
-                <th className="px-3 py-2.5 w-28">Ngày Thu</th>
-                <th className="px-3 py-2.5">Khách Hàng</th>
-                <th className="px-3 py-2.5">Địa Điểm</th>
-                <th className="px-3 py-2.5 w-44">Kỳ Công Nợ</th>
-                <th className="px-3 py-2.5 text-right w-36 text-emerald-700">Số Tiền Thu</th>
-                <th className="px-3 py-2.5">Hình Thức / Ghi Chú</th>
-                <th className="px-3 py-2.5 text-center w-14 print:hidden">Xoá</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {visibleDebtReceipts.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={8}
-                    className="px-4 py-8 text-center text-slate-400 font-medium"
-                  >
-                    Chưa có phiếu thu nào {receiptShowAllMonths ? '' : `trong ${monthDisplayLabel}`}. Bấm nút &quot;Thu nợ&quot; ở bảng trên để tạo phiếu thu nhanh.
-                  </td>
-                </tr>
-              ) : (
-                visibleDebtReceipts.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50/80">
-                    <td className="px-3 py-2.5 font-mono font-extrabold text-slate-900">
-                      {r.code}
-                    </td>
-                    <td className="px-3 py-2.5 font-semibold text-slate-700">
-                      {formatIsoToVn(r.receiptDate)}
-                    </td>
-                    <td className="px-3 py-2.5 font-bold text-slate-900">
-                      {r.customerName}
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-600 font-medium">
-                      {r.locationName ? (
-                        <span className="inline-block rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-800">
-                          {r.locationName}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic">Tất cả điểm</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-600 font-medium">
-                      {r.periodFrom || r.periodTo
-                        ? `${formatIsoToVn(r.periodFrom)} → ${formatIsoToVn(r.periodTo)}`
-                        : '—'}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-black text-emerald-700 tabular-nums">
-                      +{fmtSpace(r.amount)} đ
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-600">
-                      <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 mr-1.5">
-                        {r.paymentMethod === 'cash' ? 'Tiền mặt' : 'CK'}
-                      </span>
-                      <span>{r.note || '—'}</span>
-                    </td>
-                    <td className="px-3 py-2.5 text-center print:hidden">
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteReceipt(r)}
-                        className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center transition cursor-pointer"
-                        title="Xoá phiếu thu này"
-                      >
-                        <DeleteOutlined />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {/* KHỐI D: LỊCH SỬ PHIẾU THU CÔNG NỢ */}
+      <DebtReceiptHistoryTable
+        monthDisplayLabel={monthDisplayLabel}
+        visibleDebtReceipts={visibleDebtReceipts}
+        receiptShowAllMonths={receiptShowAllMonths}
+        receiptFilterCustomerId={receiptFilterCustomerId}
+        masterCustomers={masterCustomers}
+        onChangeShowAllMonths={setReceiptShowAllMonths}
+        onChangeFilterCustomerId={setReceiptFilterCustomerId}
+        onOpenCollect={openCollectModal}
+        onDeleteReceipt={(r) => void handleDeleteReceipt(r)}
+      />
 
       {/* POPUP 1: CHI TIẾT CÔNG NỢ TỪNG ĐỊA ĐIỂM THEO BỘ LỌC THỜI GIAN */}
       <CustomerLocationDebtModal

@@ -219,3 +219,16 @@ export function parseRawNumber(input: string): number {
   return Number(digits) || 0;
 }
 
+// Chuyển đối tượng Date sang chuỗi YYYY-MM-DD theo giờ local
+export function toLocalIsoDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Chuyển chuỗi ngày ISO (YYYY-MM-DD...) sang hiển thị DD/MM/YYYY
+export function formatIsoToVn(iso?: string | null): string {
+  if (!iso) return '—';
+  const parts = iso.slice(0, 10).split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+

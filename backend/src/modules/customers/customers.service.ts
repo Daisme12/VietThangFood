@@ -40,12 +40,16 @@ export class CustomersService {
           where: query.includeHidden ? {} : { isHidden: false },
           orderBy: [{ isHidden: 'asc' }, { id: 'asc' }],
         },
+        customerProducts: {
+          select: { productId: true },
+        },
       },
       orderBy: [{ isHidden: 'asc' }, { id: 'desc' }],
     });
 
-    return customers.map((c) => ({
+    return customers.map(({ customerProducts, ...c }) => ({
       ...c,
+      allowedProductIds: customerProducts.map((cp) => cp.productId),
       createdAt: c.createdAt.toISOString(),
     }));
   }
@@ -98,6 +102,7 @@ export class CustomersService {
 
     return {
       ...created,
+      allowedProductIds: [] as number[],
       createdAt: created.createdAt.toISOString(),
     };
   }
@@ -500,6 +505,121 @@ export class CustomersService {
     }
 
     return updated;
+  }
+
+  /**
+   * Lấy danh sách ID sản phẩm khách hàng được cấu hình sử dụng (bảng customer_products).
+   */
+  async getCustomerProducts(customerId: number) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true, code: true, name: true },
+    });
+    if (!customer) {
+      throw new NotFoundException(`Không tìm thấy khách hàng ID #${customerId}.`);
+    }
+
+    const rows = await this.prisma.customerProduct.findMany({
+      where: { customerId },
+      select: { productId: true },
+      orderBy: { productId: 'asc' },
+    });
+
+    return {
+      customerId: customer.id,
+      customerCode: customer.code,
+      customerName: customer.name,
+      productIds: rows.map((r) => r.productId),
+    };
+  }
+
+  /**
+   * Lưu danh sách sản phẩm sử dụng của 1 khách hàng (thay thế nguyên bộ trong transaction).
+   * Mảng rỗng = không giới hạn (cho phép dùng tất cả sản phẩm).
+   */
+  async saveCustomerProducts(customerId: number, productIds: number[]) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true, name: true },
+    });
+    if (!customer) {
+      throw new NotFoundException(`Không tìm thấy khách hàng ID #${customerId}.`);
+    }
+
+    const normalizedIds = Array.from(
+      new Set(
+        (Array.isArray(productIds) ? productIds : [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    );
+
+    const validProducts =
+      normalizedIds.length > 0
+        ? await this.prisma.product.findMany({
+            where: { id: { in: normalizedIds } },
+            select: { id: true },
+          })
+        : [];
+    const validIds = validProducts.map((p) => p.id);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.customerProduct.deleteMany({
+        where: { customerId },
+      });
+      if (validIds.length > 0) {
+        await tx.customerProduct.createMany({
+          data: validIds.map((productId) => ({
+            customerId,
+            productId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    });
+
+    return {
+      customerId,
+      customerName: customer.name,
+      productIds: validIds.sort((a, b) => a - b),
+      count: validIds.length,
+    };
+  }
+
+  /**
+   * Gợi ý nhanh: lấy tất cả productId mà khách hàng đã từng đặt trong lịch sử đơn hàng.
+   */
+  async getCustomerPurchasedProductIds(customerId: number) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true, name: true },
+    });
+    if (!customer) {
+      throw new NotFoundException(`Không tìm thấy khách hàng ID #${customerId}.`);
+    }
+
+    const items = await this.prisma.orderItem.findMany({
+      where: {
+        order: {
+          customerId,
+          isHidden: false,
+          status: { not: 'cancelled' },
+        },
+        product: {
+          isHidden: false,
+        },
+      },
+      select: { productId: true },
+      distinct: ['productId'],
+    });
+
+    const productIds = items.map((it) => it.productId).sort((a, b) => a - b);
+    return {
+      customerId,
+      customerName: customer.name,
+      productIds,
+      count: productIds.length,
+    };
   }
 }
 

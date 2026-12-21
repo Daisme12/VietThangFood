@@ -29,6 +29,7 @@ export interface AgentActionSignal {
     | 'create_debt_receipt_draft'
     | 'create_expense_voucher_draft';
   orderText?: string;
+  isReturnExchange?: boolean;
   sourceDate?: string;
   debtReceipt?: {
     customerQuery?: string;
@@ -944,8 +945,24 @@ export class TelegramAgentService {
   ): AgentTurnResult | null {
     if (fnName === 'create_order_draft') {
       const txt = String(fnArgs.orderText || userText);
-      this.pushHistory(chatId, 'model', `[Đã gửi bản xem trước lên đơn AI]`);
-      return { action: { type: 'create_order_draft', orderText: txt } };
+      const returnRegex =
+        /(trả\s*hàng|tra\s*hang|đổi\s*trả|doi\s*tra|đổi\s*date|doi\s*date|hàng\s*trả|hang\s*tra|thu\s*hồi|thu\s*hoi|bù\s*date|bu\s*date)/i;
+      const isReturnExchange =
+        Boolean(fnArgs.isReturnExchange) || returnRegex.test(userText) || returnRegex.test(txt);
+      this.pushHistory(
+        chatId,
+        'model',
+        isReturnExchange
+          ? `[Đã gửi bản xem trước đơn giao kèm đổi trả AI]`
+          : `[Đã gửi bản xem trước lên đơn AI]`,
+      );
+      return {
+        action: {
+          type: 'create_order_draft',
+          orderText: txt,
+          isReturnExchange,
+        },
+      };
     }
     if (fnName === 'scan_pxk_photos') {
       this.pushHistory(chatId, 'model', `[Đã bắt đầu quét ảnh PGH tạo PXK]`);
@@ -1211,14 +1228,22 @@ export class TelegramAgentService {
 
     const systemInstruction = [
       `Bạn là Trợ lý AI Agent ERP của VietThangFood (nhà xưởng trà sữa & nước đóng chai tại Việt Nam). Hôm nay: ${todayIso} (giờ VN).`,
-      `QUY TẮC:`,
-      `- Trả lời ngắn gọn bằng tiếng Việt, định dạng VNĐ (VD: 1.500.000 đ). Chỉ dùng HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>.`,
-      `- Luôn gọi Tool để lấy số liệu thật từ MySQL, không bịa số.`,
-      `- Lên đơn / tạo PGH / báo hàng trả hoặc đổi date (VD: "Umart: 11 macchiato, 13 hồng ts đổi date") -> create_order_draft. Kiểm tra ảnh PGH tạo PXK -> scan_pxk_photos. Thu tiền / thu nợ (ảnh bill CK hoặc tin nhắn) -> create_debt_receipt_draft. Chi tiền / đặt cọc / mua đồ (ảnh bill CK hoặc tin nhắn như "Cọc 1.000.000 mua nồi...") -> create_expense_voucher_draft. Hỏi đã chi bao nhiêu -> query_expenses. Phân tích báo cáo tài chính / lãi lỗ tháng -> analyze_financial_report. Chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
+      `NHIỆM VỤ: Đọc hiểu tin nhắn tự nhiên của người dùng (kèm 1 đến 10 ảnh nếu có) và gọi ĐÚNG tool để thực hiện ngay.`,
+      `QUY TẮC ĐIỀU PHỐI:`,
+      `1. Trả lời ngắn gọn bằng tiếng Việt, định dạng VNĐ (VD: 1.500.000 đ). Chỉ dùng HTML đơn giản: <b>đậm</b>, <i>nghiêng</i>. Luôn gọi Tool để lấy số liệu thật từ MySQL, không bịa số.`,
+      `2. Phân biệt 5 hành động chính (ĐỀU hỗ trợ xử lý cùng lúc từ 1 đến 10 ảnh):`,
+      `   - Lên đơn / tạo PGH mới (text hoặc 1–10 ảnh bảng đơn/Zalo) -> create_order_draft (isReturnExchange=false).`,
+      `   - Báo đổi trả / trả hàng / đổi date / thu hồi (text HOẶC gửi 1–10 ảnh kèm chữ "trả hàng", "đổi trả", "đổi date", "hàng trả") -> create_order_draft với isReturnExchange=true.`,
+      `   - Kiểm tra / đối soát ảnh PGH đã giao xong để tạo PXK -> scan_pxk_photos.`,
+      `   - Thu tiền / thu nợ khách hàng (text hoặc 1–10 ảnh bill chuyển khoản) -> create_debt_receipt_draft.`,
+      `   - Chi tiền / mua đồ / cọc / thanh toán NCC (text 1–nhiều dòng hoặc 1–10 ảnh bill CK / hóa đơn) -> create_expense_voucher_draft.`,
+      `3. Các lệnh tra cứu & quản trị: Hỏi đơn hàng -> query_orders; doanh thu & công nợ -> query_revenue_and_debt; lương ship -> query_shipper_salary; bếp & tồn kho -> query_kitchen_and_stock; đã chi bao nhiêu -> query_expenses; phân tích BCTC / lãi lỗ tháng -> analyze_financial_report; chuyển PGH chưa có PXK sang mai -> preview_rollover_pgh.`,
       configuredCategories.length > 0
-        ? `- Danh sách loại chi mặc định (BẮT BUỘC chỉ chọn đúng 1 tên trong danh sách này khi tạo phiếu chi, TUYỆT ĐỐI KHÔNG tự bịa loại chi mới): ${configuredCategories.join(', ')}.`
-        : `- Chưa có loại chi mặc định nào được cấu hình: đặt category là "Chưa phân loại", KHÔNG tự bịa tên loại chi.`,
-      hasPendingPhotos ? `- Trong nhóm vừa có ${pendingPhotoCount} ảnh được gửi lên.` : '',
+        ? `4. Danh sách loại chi mặc định (BẮT BUỘC chỉ chọn đúng 1 tên trong danh sách này khi tạo phiếu chi, TUYỆT ĐỐI KHÔNG tự bịa loại chi mới): ${configuredCategories.join(', ')}.`
+        : `4. Chưa có loại chi mặc định nào được cấu hình: đặt category là "Chưa phân loại", KHÔNG tự bịa tên loại chi.`,
+      hasPendingPhotos
+        ? `5. HIỆN CÓ ${pendingPhotoCount} ẢNH vừa được gửi lên (xử lý tối đa 10 ảnh/lượt) — ưu tiên gọi tool xử lý ảnh tương ứng với yêu cầu của người dùng.`
+        : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -1357,19 +1382,34 @@ export class TelegramAgentService {
     imageBase64: string,
     mimeType: string,
     hintText?: string,
+    configuredCategories?: string[],
   ): Promise<{
     amount: number | null;
     receiptDate: string | null;
     transferNote: string | null;
     senderName: string | null;
+    recipientName: string | null;
+    suggestedCategory: string | null;
   }> {
     if (!this.geminiApiKey) {
-      return { amount: null, receiptDate: null, transferNote: null, senderName: null };
+      return {
+        amount: null,
+        receiptDate: null,
+        transferNote: null,
+        senderName: null,
+        recipientName: null,
+        suggestedCategory: null,
+      };
     }
 
+    const catRule =
+      configuredCategories && configuredCategories.length > 0
+        ? `"suggestedCategory": "CHỌN ĐÚNG 1 tên trong [${configuredCategories.join(', ')}] phù hợp nhất với hóa đơn/bill chi này, hoặc null"`
+        : `"suggestedCategory": null`;
+
     const prompt = [
-      `Đọc ảnh biên lai chuyển khoản / chứng từ thu tiền sau và trả về JSON thuần (không markdown):`,
-      `{"amount": số tiền VNĐ (number, chỉ lấy số nguyên dương, VD: 15000000), "receiptDate": "YYYY-MM-DD hoặc null", "transferNote": "nội dung chuyển khoản hoặc null", "senderName": "tên người chuyển / công ty hoặc null"}`,
+      `Đọc ảnh biên lai chuyển khoản / hóa đơn thu chi sau và trả về JSON thuần (không markdown):`,
+      `{"amount": số tiền VNĐ (number, chỉ lấy số nguyên dương, VD: 15000000), "receiptDate": "YYYY-MM-DD hoặc null", "transferNote": "nội dung chuyển khoản / tên khoản chi ngắn gọn hoặc null", "senderName": "tên người chuyển / công ty gửi hoặc null", "recipientName": "tên người nhận / nhà cung cấp hoặc null", ${catRule}}`,
       hintText ? `Tin nhắn đi kèm của người gửi: "${hintText}"` : '',
     ]
       .filter(Boolean)
@@ -1396,13 +1436,22 @@ export class TelegramAgentService {
         {
           temperature: 0.1,
           responseMimeType: 'application/json',
-          maxOutputTokens: 384,
+          maxOutputTokens: 420,
           mediaResolution: 'MEDIA_RESOLUTION_LOW',
         },
         30_000,
       );
 
-      if (!response.ok) return { amount: null, receiptDate: null, transferNote: null, senderName: null };
+      if (!response.ok) {
+        return {
+          amount: null,
+          receiptDate: null,
+          transferNote: null,
+          senderName: null,
+          recipientName: null,
+          suggestedCategory: null,
+        };
+      }
       const rawText = (json?.candidates?.[0]?.content?.parts ?? [])
         .map((p: any) => p?.text || '')
         .join('')
@@ -1421,10 +1470,20 @@ export class TelegramAgentService {
             : null,
         transferNote: typeof parsed?.transferNote === 'string' ? parsed.transferNote.trim() : null,
         senderName: typeof parsed?.senderName === 'string' ? parsed.senderName.trim() : null,
+        recipientName: typeof parsed?.recipientName === 'string' ? parsed.recipientName.trim() : null,
+        suggestedCategory:
+          typeof parsed?.suggestedCategory === 'string' ? parsed.suggestedCategory.trim() : null,
       };
     } catch (err: any) {
       this.logger.warn(`Không đọc được ảnh biên lai CK: ${err?.message || err}`);
-      return { amount: null, receiptDate: null, transferNote: null, senderName: null };
+      return {
+        amount: null,
+        receiptDate: null,
+        transferNote: null,
+        senderName: null,
+        recipientName: null,
+        suggestedCategory: null,
+      };
     }
   }
 }

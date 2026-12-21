@@ -1781,15 +1781,30 @@ export class OrdersService {
         let totalVat = ZERO_DEC;
         let clonedTotalQty = 0;
 
+        let hasQtyOverride = false;
+        const itemUpdates: Array<{ id: bigint; qtyOrdered: Prisma.Decimal }> = [];
+        const itemIdsToDelete: bigint[] = [];
+
         for (const it of pgh.items) {
           const overrideVal = orderOv?.[it.id.toString()];
+          const origQtyNum = Math.max(0, Number(it.qtyOrdered ?? 0));
           const finalQtyNum =
             overrideVal !== undefined
               ? Math.max(0, Number(overrideVal) || 0)
-              : Math.max(0, Number(it.qtyOrdered ?? 0));
-          if (finalQtyNum <= 0) continue;
+              : origQtyNum;
+          if (overrideVal !== undefined && finalQtyNum !== origQtyNum) {
+            hasQtyOverride = true;
+          }
+          if (finalQtyNum <= 0) {
+            itemIdsToDelete.push(it.id);
+            continue;
+          }
 
           const qtyDec = new Prisma.Decimal(finalQtyNum).toDecimalPlaces(3);
+          if (overrideVal !== undefined && finalQtyNum !== origQtyNum) {
+            itemUpdates.push({ id: it.id, qtyOrdered: qtyDec });
+          }
+
           const rawReturnedNum = Math.max(0, Number(it.qtyReturned ?? 0));
           const qtyRetDec = new Prisma.Decimal(rawReturnedNum).toDecimalPlaces(3);
           const billableDec = qtyDec.sub(qtyRetDec);
@@ -1820,38 +1835,39 @@ export class OrdersService {
         totalVat = totalVat.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
         const totalAmount = totalBeforeVat.add(totalVat);
 
-        const nextCode = await this.generateNextOrderCode(tx, targetIso);
-        await tx.order.create({
-          data: {
-            code: nextCode,
-            kind: 'pgh',
-            orderType: pgh.orderType,
-            customerId: pgh.customerId,
-            locationId: pgh.locationId,
-            shipperId: pgh.shipperId,
-            shipperName: pgh.shipperName,
-            orderDate: targetDateObj,
-            deliveryAt: targetDateObj,
-            status: OrderStatus.pending,
-            note: pgh.note ?? null,
-            totalBeforeVat,
-            totalVat,
-            totalAmount,
-            createdBy: userId,
-            items: {
-              create: clonedItems,
-            },
-          },
-        });
+        // Chuyển ngày trực tiếp trên chính PGH gốc để GIỮ NGUYÊN MÃ ĐƠN (không tạo bản ghi trùng mã)
+        if (hasQtyOverride) {
+          if (itemIdsToDelete.length > 0) {
+            await tx.orderItem.deleteMany({
+              where: { id: { in: itemIdsToDelete } },
+            });
+          }
+          for (const upd of itemUpdates) {
+            await tx.orderItem.update({
+              where: { id: upd.id },
+              data: { qtyOrdered: upd.qtyOrdered },
+            });
+          }
+        }
 
         await tx.order.update({
           where: { id: pgh.id },
-          data: { isHidden: true },
+          data: {
+            orderDate: targetDateObj,
+            deliveryAt: targetDateObj,
+            ...(hasQtyOverride
+              ? {
+                  totalBeforeVat,
+                  totalVat,
+                  totalAmount,
+                }
+              : {}),
+          },
         });
 
         movedOrders.push({
           oldCode: pgh.code,
-          newCode: nextCode,
+          newCode: pgh.code,
           locationName: pgh.location?.name ?? '',
           totalQty: clonedTotalQty,
         });

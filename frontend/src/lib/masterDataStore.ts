@@ -57,6 +57,7 @@ export interface MasterCustomer {
   representative?: string;
   openingDebt?: number;
   note: string;
+  allowedProductIds?: number[];
   active: boolean;
 }
 
@@ -310,6 +311,11 @@ async function syncFromBackend<T>(key: string, force = false): Promise<T[] | nul
           representative: c.representative ?? '',
           openingDebt: Number(c.openingDebt ?? 0),
           note: c.note ?? '',
+          allowedProductIds: Array.isArray(c.allowedProductIds)
+            ? c.allowedProductIds
+                .map((pid: any) => Number(pid))
+                .filter((n: number) => Number.isInteger(n) && n > 0)
+            : [],
           active: !c.isHidden,
         });
         (c.locations ?? []).forEach((loc: any) => {
@@ -794,4 +800,88 @@ export async function saveRegionPricesBatch(
     }
   }
   return true;
+}
+
+/**
+ * Tạo bộ tra cứu Khách hàng chuẩn hoá theo ID ưu tiên -> tên lowercase (dùng chung cho Báo cáo Doanh thu & Báo cáo Tháng)
+ */
+export function createCustomerResolver(masterCustomers: MasterCustomer[]) {
+  const custById = new Map<number, MasterCustomer>();
+  const custByName = new Map<string, MasterCustomer>();
+  masterCustomers.forEach((c) => {
+    const idNum = Number(c.id);
+    if (Number.isFinite(idNum) && idNum > 0) custById.set(idNum, c);
+    custByName.set(c.name.trim().toLowerCase(), c);
+  });
+
+  const resolveCustomerName = (
+    custId?: number | null,
+    custName?: string | null,
+  ): string => {
+    if (custId && custById.has(Number(custId))) {
+      return custById.get(Number(custId))!.name;
+    }
+    const clean = (custName || 'Khách lẻ').trim();
+    const matched = custByName.get(clean.toLowerCase());
+    return matched ? matched.name : clean;
+  };
+
+  return { custById, custByName, resolveCustomerName };
+}
+
+/**
+ * Lưu danh sách sản phẩm khách hàng được phép sử dụng (bảng customer_products)
+ * và đồng bộ tức thời vào store local.
+ */
+export async function saveCustomerAllowedProducts(
+  customerId: string,
+  productIds: number[],
+): Promise<number[]> {
+  const numId = Number(customerId);
+  if (!Number.isInteger(numId) || numId <= 0) {
+    throw new Error('ID khách hàng không hợp lệ.');
+  }
+
+  const normalized = Array.from(
+    new Set(
+      productIds
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0),
+    ),
+  ).sort((a, b) => a - b);
+
+  const res = await httpRequest<{ productIds?: number[] }>(`/customers/${numId}/products`, {
+    method: 'PUT',
+    body: JSON.stringify({ productIds: normalized }),
+  });
+
+  const savedIds = Array.isArray(res?.productIds) ? res.productIds : normalized;
+
+  const currentCustomers = readMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const updatedCustomers = currentCustomers.map((c) =>
+    c.id === String(customerId) ? { ...c, allowedProductIds: savedIds } : c,
+  );
+  writeList(MASTER_KEYS.customers, updatedCustomers);
+
+  return savedIds;
+}
+
+/**
+ * Lấy danh sách ID sản phẩm khách hàng đã từng mua trong lịch sử đơn hàng.
+ */
+export async function fetchCustomerPurchasedProductIds(
+  customerId: string,
+): Promise<{ productIds: number[]; count: number }> {
+  const numId = Number(customerId);
+  if (!Number.isInteger(numId) || numId <= 0) {
+    return { productIds: [], count: 0 };
+  }
+
+  const res = await httpRequest<{ productIds?: number[]; count?: number }>(
+    `/customers/${numId}/purchased-products`,
+  );
+  const productIds = Array.isArray(res?.productIds)
+    ? res.productIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
+    : [];
+  return { productIds, count: productIds.length };
 }

@@ -38,6 +38,12 @@ interface TelegramUpdate {
     text?: string;
     caption?: string;
     photo?: TelegramPhotoSize[];
+    document?: {
+      file_id: string;
+      file_name?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
     media_group_id?: string;
   };
   callback_query?: {
@@ -167,13 +173,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const minute = vnNow.getUTCMinutes();
       const todayIso = formatUtcIso(vnNow);
 
-      if (hour === 23 && minute === 31 && this.lastRolloverNotifyDate !== todayIso) {
+      // 21:55 tối hằng ngày (giờ VN): tự động chuyển các PGH hôm nay chưa có PXK sang ngày mai (giữ nguyên mã đơn)
+      // và gửi thông báo vào nhóm Telegram Agent trước khi Nhóm Ship nhận lịch ngày mai lúc 22:00
+      if (hour === 21 && minute === 55 && this.lastRolloverNotifyDate !== todayIso) {
         this.lastRolloverNotifyDate = todayIso;
         try {
-          await this.sendNightlyUnfulfilledPghSummary(todayIso);
+          await this.autoRolloverNightlyUnfulfilledPghs(todayIso);
         } catch (err: any) {
           this.logger.warn(
-            `Lỗi gửi tổng kết PGH chưa tạo PXK lúc 23:31: ${err?.message || err}`,
+            `Lỗi tự động chuyển PGH chưa tạo PXK lúc 21:55: ${err?.message || err}`,
           );
         }
       }
@@ -182,6 +190,58 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     this.rolloverTimer = setInterval(() => {
       void checkAndNotify();
     }, 30_000);
+  }
+
+  async autoRolloverNightlyUnfulfilledPghs(
+    sourceDateIso: string,
+    overrideChatId?: number,
+  ): Promise<void> {
+    const chatId = overrideChatId ?? (this.allowedChatId ? Number(this.allowedChatId) : 0);
+    if (!chatId || !this.ordersService) return;
+    if (this.rolloverInProgress.has(sourceDateIso)) return;
+
+    this.rolloverInProgress.add(sourceDateIso);
+    try {
+      const actorUserId = await this.getDefaultAdminUserId();
+      const res = await this.ordersService.rolloverUnfulfilledPghToNextDay(
+        actorUserId,
+        sourceDateIso,
+      );
+      const displayDate = sourceDateIso.split('-').reverse().join('/');
+      const tomorrowDisplay = res.targetDate.split('-').reverse().join('/');
+
+      if (res.movedCount === 0) {
+        await this.sendMessage(
+          chatId,
+          `✅ <b>TỔNG KẾT TỰ ĐỘNG 21:55 (${displayDate})</b>\nHôm nay đã tạo đủ PXK 100%, không có PGH tồn cần chuyển sang ngày mai!`,
+        );
+        return;
+      }
+
+      const lines: string[] = [
+        `🔄 <b>TỰ ĐỘNG CHUYỂN NGÀY 21:55 (${displayDate})</b>`,
+        `Đã tự động chuyển <b>${res.movedCount} PGH</b> chưa có PXK sang <b>ngày mai (${tomorrowDisplay})</b> (giữ nguyên mã đơn):`,
+        '',
+      ];
+
+      res.movedOrders.slice(0, 30).forEach((m, idx) => {
+        lines.push(
+          `${idx + 1}. <b>#${escapeHtml(m.oldCode)}</b> — ${escapeHtml(m.locationName)} (${Math.round(m.totalQty).toLocaleString('vi-VN')} chai)`,
+        );
+      });
+      if (res.movedOrders.length > 30) {
+        lines.push(`... và ${res.movedOrders.length - 30} phiếu khác.`);
+      }
+
+      lines.push(
+        '',
+        `📣 Lịch giao hàng <b>ngày mai (${tomorrowDisplay})</b> sẽ tự động gửi sang Nhóm Ship lúc <b>22:00</b>.`,
+      );
+
+      await this.sendMessage(chatId, lines.join('\n'));
+    } finally {
+      this.rolloverInProgress.delete(sourceDateIso);
+    }
   }
 
   async sendNightlyUnfulfilledPghSummary(
@@ -222,7 +282,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     lines.push(
       '',
-      `Bấm xác nhận để copy toàn bộ sang <b>ngày mai (${tomorrowDisplay})</b> và tự động ẩn phiếu ngày ${displayDate}:`,
+      `Bấm xác nhận để chuyển trực tiếp toàn bộ sang <b>ngày mai (${tomorrowDisplay})</b> (giữ nguyên mã đơn):`,
     );
 
     await this.sendMessage(chatId, lines.join('\n'), {
@@ -382,14 +442,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             if (upd.update_id > this.lastUpdateId) {
               this.lastUpdateId = upd.update_id;
             }
-            if (upd.message?.text || upd.message?.photo?.length) {
+            const docIsImage = Boolean(
+              upd.message?.document?.file_id &&
+                /^image\//i.test(upd.message.document.mime_type || ''),
+            );
+            if (upd.message && (upd.message.text || upd.message.photo?.length || docIsImage)) {
               const incomingText = upd.message.text || upd.message.caption || '';
               const photos = upd.message.photo;
-              // Lấy ảnh độ phân giải cao nhất Telegram gửi về (~1280px) để lưu Cloudinary sắc nét chữ viết tay
+              // Lấy ảnh độ phân giải cao nhất Telegram gửi về (~1280px) hoặc ảnh gốc không nén khi gửi dạng File (document)
               const bestPhotoFileId =
                 Array.isArray(photos) && photos.length > 0
                   ? photos[photos.length - 1].file_id
-                  : undefined;
+                  : docIsImage
+                    ? upd.message.document!.file_id
+                    : undefined;
               // Nếu tin nhắn thuộc Nhóm Ship (dùng chung bot) → chuyển hẳn sang TelegramShipService xử lý tách biệt
               if (
                 this.shipService &&
@@ -483,8 +549,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `🤖 <b>HƯỚNG DẪN CÚ PHÁP TRA CỨU VIETTHANGFOOD ERP</b>`,
       '',
       `<b>📌 Danh sách lệnh nhanh:</b>`,
-      `• <code>/order [tin nhắn hoặc gửi ảnh]</code> — AI tự tách đơn &amp; bấm Duyệt tạo PGH`,
-      `• <code>/pxk</code> — Quét ảnh phiếu giao hàng đối soát &amp; bấm Duyệt tạo PXK hàng loạt`,
+      `• <code>/order [tin nhắn hoặc 1–10 ảnh]</code> — AI tự tách đơn (hỗ trợ cả ảnh kèm chữ "trả hàng" để tạo đơn giao kèm đổi trả) &amp; bấm Duyệt tạo PGH`,
+      `• <code>/pxk</code> — Quét 1–10 ảnh phiếu giao hàng đối soát &amp; bấm Duyệt tạo PXK hàng loạt`,
       `• <code>/viettat [từ] = [tên món/điểm]</code> — Dạy từ viết tắt cho AI nhớ vĩnh viễn`,
       `• <code>/donhang</code> — Tổng đơn hàng &amp; danh sách địa điểm giao`,
       `• <code>/doanhthu</code> — Tổng doanh thu ngày &amp; lũy kế tháng`,
@@ -649,8 +715,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     this.pendingMediaGroups.delete(key);
 
     const { chatId, fileIds, caption } = entry;
+    const cappedFileIds = fileIds.slice(0, 10);
     if (/^\/pxk(?:@\w+)?(?:\s|$)/i.test(caption)) {
-      await this.workflowsService.handlePxkScanFromTelegram(this.transport, chatId, fileIds);
+      await this.workflowsService.handlePxkScanFromTelegram(
+        this.transport,
+        chatId,
+        cappedFileIds,
+      );
       return;
     }
     if (/^\/(?:order|datdon)(?:@\w+)?(?:\s|$)/i.test(caption)) {
@@ -659,7 +730,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         this.transport,
         chatId,
         bodyText,
-        fileIds[0],
+        cappedFileIds,
       );
       return;
     }
@@ -675,7 +746,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       } else {
         await this.sendMessage(
           chatId,
-          `📸 Đã nhận <b>${fileIds.length} ảnh</b> (tổng ${totalBuffered} ảnh đang chờ).\nNhắn <i>"kiểm tra mấy phiếu này tạo PXK"</i> hoặc gõ <code>/pxk</code> để AI quét đối soát nhé!`,
+          `📸 Đã nhận <b>${fileIds.length} ảnh</b> (tổng ${totalBuffered} ảnh đang chờ, xử lý tối đa 10 ảnh/lượt).\nNhắn tự nhiên yêu cầu: <i>"lên đơn"</i>, <i>"trả hàng"</i>, <i>"thu tiền"</i>, <i>"chi tiền"</i> hoặc <i>"check PXK"</i> nhé!`,
         );
       }
     }
@@ -770,14 +841,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
                 .slice(0, 25)
                 .map(
                   (m, i) =>
-                    `${i + 1}. #${escapeHtml(m.oldCode)} → <b>#${escapeHtml(m.newCode)}</b> — ${escapeHtml(m.locationName)} (${Math.round(m.totalQty).toLocaleString('vi-VN')} chai)`,
+                    `${i + 1}. <b>#${escapeHtml(m.oldCode)}</b> — ${escapeHtml(m.locationName)} (${Math.round(m.totalQty).toLocaleString('vi-VN')} chai)`,
                 );
               if (res.movedOrders.length > 25) {
                 movedLines.push(`... và ${res.movedOrders.length - 25} phiếu khác.`);
               }
               resultMsg = [
                 `✅ <b>ĐÃ CHUYỂN ${res.movedCount} PGH SANG NGÀY ${dispTarget}</b>`,
-                `• Đã tự động ẩn ${res.movedCount} phiếu gốc ngày ${dispSource}`,
+                `• Chuyển ngày trực tiếp từ ${dispSource} (giữ nguyên mã đơn gốc)`,
                 `• Người xác nhận: ${escapeHtml(actor)}`,
                 '',
                 ...movedLines,
@@ -946,19 +1017,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     );
 
     if (result.action?.type === 'create_order_draft') {
-      const photos = this.popRecentChatPhotos(chatId);
-      const latestPhoto = photos.length > 0 ? photos[photos.length - 1] : undefined;
+      const photos = this.popRecentChatPhotos(chatId).slice(-10);
       await this.workflowsService.handleAiOrderFromTelegram(
         this.transport,
         chatId,
         result.action.orderText || text,
-        latestPhoto,
+        photos,
+        { isReturnExchange: result.action.isReturnExchange },
       );
       return;
     }
 
     if (result.action?.type === 'scan_pxk_photos') {
-      const photos = this.popRecentChatPhotos(chatId);
+      const photos = this.popRecentChatPhotos(chatId).slice(-10);
       await this.workflowsService.handlePxkScanFromTelegram(this.transport, chatId, photos);
       return;
     }
@@ -970,27 +1041,25 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (result.action?.type === 'create_debt_receipt_draft') {
-      const photos = this.popRecentChatPhotos(chatId);
-      const latestPhoto = photos.length > 0 ? photos[photos.length - 1] : undefined;
+      const photos = this.popRecentChatPhotos(chatId).slice(-10);
       await this.workflowsService.handleDebtReceiptFromTelegram(
         this.transport,
         chatId,
         result.action.debtReceipt || {},
         text,
-        latestPhoto,
+        photos,
       );
       return;
     }
 
     if (result.action?.type === 'create_expense_voucher_draft') {
-      const photos = this.popRecentChatPhotos(chatId);
-      const latestPhoto = photos.length > 0 ? photos[photos.length - 1] : undefined;
+      const photos = this.popRecentChatPhotos(chatId).slice(-10);
       await this.workflowsService.handleExpenseVoucherFromTelegram(
         this.transport,
         chatId,
         result.action.expenseVouchers || [],
         text,
-        latestPhoto,
+        photos,
       );
       return;
     }
@@ -1033,7 +1102,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (this.isAgentChat(chatId)) {
         await this.sendMessage(
           chatId,
-          `📸 Đã lưu ảnh (<b>${count} ảnh</b> đang chờ). Gửi thêm hoặc nhắn <i>"check PXK"</i> / <i>"lên đơn giúp anh"</i> nhé!`,
+          `📸 Đã lưu ảnh (<b>${count} ảnh</b> đang chờ, tối đa 10 ảnh/lượt). Gửi thêm hoặc nhắn: <i>"lên đơn"</i>, <i>"trả hàng"</i>, <i>"thu tiền"</i>, <i>"chi tiền"</i>, hoặc <i>"check PXK"</i> nhé!`,
         );
       }
       return;
@@ -1058,11 +1127,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     if (/^\/(?:order|datdon)(?:@\w+)?(?:\s|$)/i.test(text)) {
       const bodyText = text.replace(/^\/(?:order|datdon)(?:@\w+)?\s*/i, '').trim();
+      const buffered = this.popRecentChatPhotos(chatId);
+      const fileIds = (photoFileId ? [...buffered, photoFileId] : buffered).slice(-10);
       await this.workflowsService.handleAiOrderFromTelegram(
         this.transport,
         chatId,
         bodyText,
-        photoFileId,
+        fileIds,
       );
       return;
     }
@@ -1074,17 +1145,29 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.sendMessage(
           chatId,
           [
-            `🤖 <b>TRỢ LÝ AI AGENT — VIETTHANGFOOD ERP</b>`,
-            `Anh cứ nhắn tự nhiên như nói chuyện với nhân viên, em tự tra cứu MySQL và xử lý giúp anh:`,
+            `🤖 <b>HƯỚNG DẪN SỬ DỤNG TRỢ LÝ AI AGENT — VIETTHANGFOOD ERP</b>`,
+            `Anh/chị cứ nhắn tự nhiên bằng tiếng Việt hoặc <b>gửi 1 đến 10 ảnh cùng lúc</b> (kèm lời nhắn hoặc gửi ảnh trước rồi nhắn lệnh sau), em sẽ đọc và xử lý ngay:`,
             '',
-            `• <b>Hỏi số liệu:</b> <i>"Hôm nay có mấy đơn, doanh thu bao nhiêu?", "Tháng này ai đang nợ nhiều nhất?", "Lương ship tháng này của anh Tuấn?"</i>`,
-            `• <b>Bếp &amp; Kho:</b> <i>"Ngày mai bếp cần nấu mấy mẻ?", "Có nguyên liệu nào sắp hết không?"</i>`,
-            `• <b>Lên đơn PGH:</b> Nhắn thẳng nội dung đơn hoặc gửi ảnh rồi bảo <i>"Lên đơn này giúp anh"</i>`,
-            `• <b>Quét ảnh tạo PXK:</b> Thả 1 loạt ảnh phiếu giao hàng rồi nhắn <i>"Kiểm tra mấy phiếu này tạo PXK"</i> (hoặc gõ <code>/pxk</code>)`,
-            `• <b>Thu nợ &amp; Lập phiếu thu:</b> Gửi ảnh biên lai CK kèm tin nhắn <i>"Thu tiền GenZ Tân Khai từ 01/11 đến 15/11"</i> → bấm <b>Duyệt</b>`,
-            `• <b>Tạo phiếu chi &amp; Tra cứu chi:</b> Nhắn <i>"Cọc 1.000.000 mua nồi cánh khuấy"</i> (hoặc gửi ảnh bill CK) → bấm <b>Duyệt</b>; hỏi <i>"Tháng này đã chi bao nhiêu?"</i>`,
-            `• <b>Phân tích Báo cáo Tài chính:</b> Gõ <code>/bctc</code> (hoặc <code>/bctc 11/2026</code>, <code>/bctc tháng trước</code>) hoặc hỏi <i>"Phân tích báo cáo tài chính tháng này"</i>`,
-            `• <b>Chuyển PGH cuối ngày:</b> <i>"Xem hôm nay còn PGH nào chưa giao chuyển sang mai"</i>`,
+            `<b>📦 1. LÊN ĐƠN HÀNG (PGH) — 1 đến 10 ảnh hoặc Tin nhắn</b>`,
+            `• Gửi 1–10 ảnh bảng đơn/Zalo kèm chữ <i>"lên đơn"</i> (hoặc dán tin nhắn đơn) → AI tự lọc theo <b>bộ sản phẩm khách hàng</b> + áp <b>giá khu vực</b> → bấm <b>✅ Duyệt &amp; Tạo PGH</b>.`,
+            '',
+            `<b>🔄 2. GIAO KÈM ĐỔI TRẢ / TRẢ HÀNG — Ảnh hoặc Tin nhắn</b>`,
+            `• Gửi 1–10 ảnh kèm chữ <i>"trả hàng"</i> / <i>"đổi trả"</i> / <i>"đổi date"</i> (hoặc nhắn <i>"Umart: 11 macchiato, 13 hồng ts đổi date"</i>) → AI tự hiểu là đơn giao kèm đổi trả (nếu ảnh chỉ có 1 cột SL sẽ tự tính đổi bù 1-1: SL trả = SL giao, tiền = 0đ).`,
+            '',
+            `<b>🧾 3. QUÉT ẢNH GIAO XONG TẠO PXK — 1 đến 10 ảnh</b>`,
+            `• Thả 1–10 ảnh PGH đã ký nhận rồi nhắn <i>"check PXK"</i> (hoặc gõ <code>/pxk</code>) → đối soát &amp; duyệt tạo PXK hàng loạt.`,
+            '',
+            `<b>💰 4. THU TIỀN &amp; CHI TIỀN — 1 đến 10 ảnh Bill CK hoặc Tin nhắn</b>`,
+            `• <b>Thu nợ:</b> Gửi 1–10 ảnh bill chuyển khoản kèm <i>"thu tiền"</i> (hoặc ghi thêm tên khách/kỳ nợ) → bấm <b>Duyệt &amp; Lưu Phiếu Thu</b>.`,
+            `• <b>Chi tiền:</b> Gửi 1–10 ảnh bill CK / hóa đơn kèm <i>"chi tiền"</i> (hoặc nhắn nhiều dòng: <i>"Cọc 1tr nồi / Mua chai 7tr2"</i>) → tự phân đúng Loại chi → bấm <b>Duyệt &amp; Lưu Phiếu Chi</b>.`,
+            '',
+            `<b>📊 5. TRA CỨU SỐ LIỆU &amp; QUẢN TRỊ</b>`,
+            `• <b>Đơn &amp; Doanh thu &amp; Công nợ:</b> <i>"Hôm nay mấy đơn?", "Doanh thu tháng này?", "Ai đang nợ nhiều nhất?"</i>`,
+            `• <b>Lương ship:</b> <i>"Lương ship tháng này"</i> (hiện chi tiết từng ngày &amp; tổng tiền theo từng anh ship).`,
+            `• <b>Bếp &amp; Kho:</b> <i>"Ngày mai nấu mấy mẻ?", "Nguyên liệu nào sắp hết?", "Tháng này đã chi bao nhiêu?"</i>`,
+            `• <b>Báo cáo Tài chính AI:</b> Gõ <code>/bctc</code> (hoặc <code>/bctc 11/2026</code>, <code>/bctc tháng trước</code>).`,
+            `• <b>Dạy từ viết tắt:</b> <code>/viettat ngô = Sữa Ngô 330ml</code>`,
+            `• <b>Tự động 21:55 hằng ngày:</b> Tự chuyển PGH hôm nay chưa có PXK sang ngày mai (giữ nguyên mã đơn) và gửi lịch sang Nhóm Ship lúc <b>22:00</b>.`,
           ].join('\n'),
         );
         return;

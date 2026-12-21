@@ -300,6 +300,7 @@ const SearchableLocationSelect: React.FC<SearchableLocationSelectProps> = ({
 interface SearchableProductSelectProps {
   value: string;
   products: MasterProduct[];
+  preferredProductIds?: Set<string>;
   highlightWarning?: boolean;
   disabled?: boolean;
   onChange: (nextId: string) => void;
@@ -308,6 +309,7 @@ interface SearchableProductSelectProps {
 const SearchableProductSelect: React.FC<SearchableProductSelectProps> = ({
   value,
   products,
+  preferredProductIds,
   highlightWarning,
   disabled,
   onChange,
@@ -316,13 +318,20 @@ const SearchableProductSelect: React.FC<SearchableProductSelectProps> = ({
 
   const filtered = useMemo(() => {
     const kw = normalizeSearch(search);
-    if (!kw) return products;
-    return products.filter(
-      (p) =>
-        normalizeSearch(p.name).includes(kw) ||
-        normalizeSearch(p.code).includes(kw),
-    );
-  }, [products, search]);
+    const list = !kw
+      ? products
+      : products.filter(
+          (p) =>
+            normalizeSearch(p.name).includes(kw) ||
+            normalizeSearch(p.code).includes(kw),
+        );
+    if (!preferredProductIds || preferredProductIds.size === 0) return list;
+    return [...list].sort((a, b) => {
+      const aPref = preferredProductIds.has(String(a.id)) ? 0 : 1;
+      const bPref = preferredProductIds.has(String(b.id)) ? 0 : 1;
+      return aPref - bPref;
+    });
+  }, [products, search, preferredProductIds]);
 
   return (
     <FormControl fullWidth size="small" disabled={disabled}>
@@ -374,19 +383,27 @@ const SearchableProductSelect: React.FC<SearchableProductSelectProps> = ({
             <span className="text-slate-400 text-xs italic">Không tìm thấy sản phẩm nào</span>
           </MenuItem>
         ) : (
-          filtered.map((p) => (
-            <MenuItem key={p.id} value={String(p.id)} sx={{ py: 0.9, px: 2 }}>
-              <div className="flex items-center justify-between gap-3 w-full">
-                <span className="font-bold text-slate-900 text-xs">
-                  {p.name}{' '}
-                  <span className="text-[11px] font-medium text-slate-400">({p.code})</span>
-                </span>
-                <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                  {p.unit || 'Chai'}
-                </span>
-              </div>
-            </MenuItem>
-          ))
+          filtered.map((p) => {
+            const isPreferred = Boolean(preferredProductIds?.has(String(p.id)));
+            return (
+              <MenuItem key={p.id} value={String(p.id)} sx={{ py: 0.9, px: 2 }}>
+                <div className="flex items-center justify-between gap-3 w-full">
+                  <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5 flex-wrap">
+                    {isPreferred && (
+                      <span className="rounded bg-emerald-100 text-emerald-700 px-1.5 py-0.5 text-[10px] font-extrabold">
+                        ★ SP khách
+                      </span>
+                    )}
+                    <span>{p.name}</span>
+                    <span className="text-[11px] font-medium text-slate-400">({p.code})</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                    {p.unit || 'Chai'}
+                  </span>
+                </div>
+              </MenuItem>
+            );
+          })
         )}
       </Select>
     </FormControl>
@@ -420,6 +437,22 @@ export const AiOrderImportPage: React.FC = () => {
     () => new Map(customersMaster.list.map((c) => [String(c.id), c.name])),
     [customersMaster.list],
   );
+  const activeCustomers = useMemo(
+    () =>
+      customersMaster.list
+        .filter((c) => c.active !== false)
+        .sort((a, b) => a.name.localeCompare(b.name, 'vi')),
+    [customersMaster.list],
+  );
+  const customerAllowedSetById = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    customersMaster.list.forEach((c) => {
+      if (c.allowedProductIds && c.allowedProductIds.length > 0) {
+        map.set(String(c.id), new Set(c.allowedProductIds.map((pid) => String(pid))));
+      }
+    });
+    return map;
+  }, [customersMaster.list]);
 
   const todayIso = useMemo(() => format(getSystemToday(), 'yyyy-MM-dd'), []);
   const tomorrowIso = useMemo(() => {
@@ -433,6 +466,7 @@ export const AiOrderImportPage: React.FC = () => {
 
   // Input state
   const [orderDate, setOrderDate] = useState<string>(todayIso);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [defaultLocationId, setDefaultLocationId] = useState<string>('');
   const [rawText, setRawText] = useState<string>('');
   const [imageBase64, setImageBase64] = useState<string>('');
@@ -647,6 +681,7 @@ export const AiOrderImportPage: React.FC = () => {
           text: rawText.trim() || undefined,
           imageBase64: imageBase64 || undefined,
           mimeType: imageBase64 ? imageMimeType : undefined,
+          customerId: selectedCustomerId ? Number(selectedCustomerId) : undefined,
           defaultLocationId: defaultLocationId ? Number(defaultLocationId) : undefined,
           orderDate,
         }),
@@ -1242,13 +1277,66 @@ export const AiOrderImportPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="md:col-span-7 space-y-1.5">
+                <div className="md:col-span-3 space-y-1.5">
                   <label className="block text-[11px] font-bold uppercase text-slate-600">
-                    Địa điểm mặc định (Bỏ trống nếu ảnh / tin nhắn có nhiều điểm)
+                    Khách hàng (khóa bộ SP cho AI)
+                  </label>
+                  <FormControl fullWidth size="small">
+                    <Select
+                      displayEmpty
+                      value={selectedCustomerId}
+                      onChange={(e) => {
+                        const nextCus = String(e.target.value);
+                        setSelectedCustomerId(nextCus);
+                        if (nextCus && defaultLocationId) {
+                          const curLoc = activeLocations.find(
+                            (l) => String(l.id) === String(defaultLocationId),
+                          );
+                          if (curLoc && String(curLoc.customerId) !== nextCus) {
+                            setDefaultLocationId('');
+                          }
+                        }
+                      }}
+                      sx={{ ...commonSelectSx, height: '40px', bgcolor: '#ffffff' }}
+                      MenuProps={SEARCHABLE_MENU_PROPS}
+                    >
+                      <MenuItem value="">
+                        <span className="text-slate-400 text-xs">-- Tất cả khách hàng --</span>
+                      </MenuItem>
+                      {activeCustomers.map((c) => {
+                        const allowedCount = c.allowedProductIds?.length ?? 0;
+                        return (
+                          <MenuItem key={c.id} value={String(c.id)} sx={{ py: 0.9, px: 2 }}>
+                            <div className="flex items-center justify-between gap-2 w-full">
+                              <span className="font-bold text-slate-900 text-xs truncate">
+                                {c.name}
+                              </span>
+                              {allowedCount > 0 && (
+                                <span className="rounded bg-emerald-100 text-emerald-700 px-1.5 py-0.5 text-[10px] font-extrabold shrink-0">
+                                  {allowedCount} SP
+                                </span>
+                              )}
+                            </div>
+                          </MenuItem>
+                        );
+                      })}
+                    </Select>
+                  </FormControl>
+                </div>
+
+                <div className="md:col-span-4 space-y-1.5">
+                  <label className="block text-[11px] font-bold uppercase text-slate-600">
+                    Địa điểm mặc định (Bỏ trống nếu nhiều điểm)
                   </label>
                   <SearchableLocationSelect
                     value={defaultLocationId}
-                    locations={activeLocations}
+                    locations={
+                      selectedCustomerId
+                        ? activeLocations.filter(
+                            (l) => String(l.customerId) === String(selectedCustomerId),
+                          )
+                        : activeLocations
+                    }
                     customersMap={customersMap}
                     placeholder="-- Để AI tự nhận diện từ tin nhắn / ảnh --"
                     onChange={setDefaultLocationId}
@@ -1630,6 +1718,11 @@ export const AiOrderImportPage: React.FC = () => {
                                   <SearchableProductSelect
                                     value={it.productId ? String(it.productId) : ''}
                                     products={activeProducts}
+                                    preferredProductIds={
+                                      ord.customerId
+                                        ? customerAllowedSetById.get(String(ord.customerId))
+                                        : undefined
+                                    }
                                     highlightWarning={isWarn}
                                     disabled={ord.skipped}
                                     onChange={(val) =>

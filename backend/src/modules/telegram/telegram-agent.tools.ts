@@ -75,13 +75,18 @@ export function buildAgentToolDeclarations() {
         {
           name: 'create_order_draft',
           description:
-            'Khi người dùng muốn lên đơn / tạo phiếu giao hàng mới HOẶC báo hàng trả / đổi date cho 1 địa điểm (VD: "Umart: 11 macchiato, 13 hồng ts đổi date") từ tin nhắn hoặc ảnh vừa gửi. Hệ thống sẽ tách đơn (kèm SL trả/đổi date) và hiện nút Xác nhận.',
+            'Khi người dùng muốn lên đơn / tạo phiếu giao hàng mới HOẶC báo giao kèm đổi trả / trả hàng / đổi date (từ tin nhắn hoặc 1 đến 10 ảnh vừa gửi, VD: gửi ảnh + ghi "trả hàng" hoặc "lên đơn"). Hệ thống sẽ tách đơn từ tất cả ảnh/tin nhắn (tự áp bộ SP khách hàng, giá khu vực, SL trả/đổi date) và hiện nút Xác nhận.',
           parameters: {
             type: 'OBJECT',
             properties: {
               orderText: {
                 type: 'STRING',
-                description: 'Nội dung đơn hàng người dùng yêu cầu lên đơn',
+                description: 'Nội dung đơn hàng hoặc ghi chú đi kèm người dùng yêu cầu',
+              },
+              isReturnExchange: {
+                type: 'BOOLEAN',
+                description:
+                  'True nếu người dùng ghi rõ trả hàng, đổi trả, đổi date, hàng trả, thu hồi hoặc bù date (đặc biệt khi gửi ảnh kèm chữ trả hàng/đổi trả).',
               },
             },
           },
@@ -89,7 +94,7 @@ export function buildAgentToolDeclarations() {
         {
           name: 'scan_pxk_photos',
           description:
-            'Khi người dùng yêu cầu kiểm tra / đối soát / đọc các ảnh Phiếu Giao Hàng vừa gửi trong nhóm để tạo PXK.',
+            'Khi người dùng yêu cầu kiểm tra / đối soát / đọc 1 đến 10 ảnh Phiếu Giao Hàng (đã giao xong có ký nhận) vừa gửi trong nhóm để tạo PXK.',
           parameters: {
             type: 'OBJECT',
             properties: {},
@@ -112,7 +117,7 @@ export function buildAgentToolDeclarations() {
         {
           name: 'create_debt_receipt_draft',
           description:
-            'Khi người dùng muốn lập phiếu thu nợ / ghi nhận khách hàng hoặc địa điểm thanh toán công nợ (từ tin nhắn hoặc ảnh chụp biên lai chuyển khoản vừa gửi). Hệ thống sẽ đọc ảnh (nếu có), đối chiếu khách hàng/địa điểm và hiện nút Duyệt.',
+            'Khi người dùng muốn lập 1 hoặc nhiều phiếu thu nợ / ghi nhận khách hàng hoặc địa điểm thanh toán công nợ (từ tin nhắn hoặc 1 đến 10 ảnh chụp biên lai chuyển khoản vừa gửi). Hệ thống sẽ đọc toàn bộ ảnh (nếu có), đối chiếu khách hàng/địa điểm và hiện nút Duyệt.',
           parameters: {
             type: 'OBJECT',
             properties: {
@@ -155,7 +160,7 @@ export function buildAgentToolDeclarations() {
         {
           name: 'create_expense_voucher_draft',
           description:
-            'Khi người dùng muốn tạo 1 hoặc NHIỀU PHIẾU CHI cùng lúc (VD: 1 tin nhắn có nhiều dòng: "Đã cọc 1 triệu nồi đun đường / Mua máy in 3 triệu 6 / Thanh toán chai nhựa 7 triệu 2", hoặc gửi ảnh bill CK kèm nội dung chi). Phải tách ĐẦY ĐỦ tất cả các khoản chi vào mảng items.',
+            'Khi người dùng muốn tạo 1 hoặc NHIỀU PHIẾU CHI cùng lúc từ tin nhắn nhiều dòng (VD: "Đã cọc 1 triệu nồi đun đường / Mua máy in 3 triệu 6") HOẶC từ 1 đến 10 ảnh bill chuyển khoản / hóa đơn mua đồ vừa gửi. Phải tách ĐẦY ĐỦ tất cả các khoản chi vào mảng items.',
           parameters: {
             type: 'OBJECT',
             properties: {

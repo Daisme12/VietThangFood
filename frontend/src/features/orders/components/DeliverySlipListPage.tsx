@@ -16,18 +16,13 @@ import {
   AppstoreOutlined,
   CheckCircleOutlined,
   FileDoneOutlined,
-  ExclamationCircleOutlined,
-  PrinterOutlined,
   FilePdfOutlined,
   PictureOutlined,
   CloudUploadOutlined,
-  DownloadOutlined,
-  LinkOutlined,
   LoadingOutlined,
   UserOutlined,
   EnvironmentOutlined,
   TeamOutlined,
-  ShoppingOutlined,
   PlusCircleOutlined,
   ThunderboltOutlined,
   TableOutlined,
@@ -35,6 +30,10 @@ import {
 import { DeliverySlipModal, DeliverySlipData } from "./DeliverySlipModal";
 import { KitchenReportModal } from "./KitchenReportModal";
 import { DeliveryBoardModal } from "./DeliveryBoardModal";
+import { SlipPhotoViewerModal } from "./list/SlipPhotoViewerModal";
+import { ClonePghModal } from "./list/ClonePghModal";
+import { OrderConfirmModals } from "./list/OrderConfirmModals";
+import { FloatingBulkActionBar } from "./list/FloatingBulkActionBar";
 import {
   getSystemToday,
   getTodayDateStr,
@@ -62,7 +61,6 @@ import {
 import {
   DateRangePicker,
   DateRangePickerValue,
-  SingleDatePicker,
 } from "../../../components/ui/DateRangePicker";
 import { useOperationalOptions } from "../../../components/ui/OperationalFilterBar";
 import {
@@ -918,7 +916,7 @@ export const DeliverySlipListPage: React.FC = () => {
       if (res.movedCount > 0) {
         showNotify(
           "success",
-          `Đã clone ${res.movedCount} PGH từ ${isoToDisplayDate(rolloverSourceIso)} sang ${isoToDisplayDate(rolloverTargetIso)} và ẩn phiếu gốc!`,
+          `Đã chuyển ngày ${res.movedCount} PGH từ ${isoToDisplayDate(rolloverSourceIso)} sang ${isoToDisplayDate(rolloverTargetIso)} (giữ nguyên mã đơn)!`,
         );
       } else {
         showNotify(
@@ -2057,136 +2055,23 @@ export const DeliverySlipListPage: React.FC = () => {
         </div>
       </div>
 
-      {/* POPUP 1: XÁC NHẬN XÓA ĐƠN HÀNG */}
-      {deletingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 text-center space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-rose-600 text-xl font-bold">
-              <ExclamationCircleOutlined />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Xác nhận xóa phiếu {deletingOrder.code}?
-              </h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Bạn có chắc chắn muốn xóa phiếu của khách hàng{" "}
-                <strong>{deletingOrder.customerName}</strong> (
-                {deletingOrder.locationName})? Thao tác này sẽ loại bỏ phiếu
-                khỏi danh sách.
-              </p>
-            </div>
-            <div className="pt-2 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setDeletingOrder(null)}
-                className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition cursor-pointer"
-              >
-                Xác nhận xóa
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* POPUP XÁC NHẬN XÓA (ẨN) HÀNG LOẠT CÁC PHIẾU ĐÃ TÍCH CHỌN */}
-      {isBulkDeleteConfirmOpen && selectedOrders.length > 0 && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
-          onClick={() => !isBulkDeleting && setIsBulkDeleteConfirmOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 text-center space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mx-auto w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center text-2xl">
-              <ExclamationCircleOutlined />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Xác nhận xóa {selectedOrders.length} phiếu đã chọn?
-              </h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Bạn có chắc chắn muốn xóa (ẩn) nhanh{" "}
-                <strong>{selectedOrders.length} phiếu</strong> đã tích chọn? Thao tác này giống nút xóa từng phiếu và sẽ loại bỏ các phiếu khỏi danh sách.
-              </p>
-            </div>
-            <div className="pt-2 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                disabled={isBulkDeleting}
-                onClick={() => setIsBulkDeleteConfirmOpen(false)}
-                className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-xl transition cursor-pointer"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                disabled={isBulkDeleting}
-                onClick={() => void handleConfirmBulkDelete()}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer"
-              >
-                {isBulkDeleting ? "Đang xóa..." : `Xác nhận xóa (${selectedOrders.length})`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* POPUP XÁC NHẬN TẠO THÊM PXK NẾU ĐÃ CÓ PXK */}
-      {confirmingPXK && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 text-center space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-600 text-xl font-bold">
-              <ExclamationCircleOutlined />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Phiếu đã có Phiếu xuất kho
-              </h3>
-              <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                Phiếu giao hàng <strong>{confirmingPXK.order.code}</strong> đã
-                có{" "}
-                <strong className="text-emerald-700">
-                  {confirmingPXK.existingCodes}
-                </strong>{" "}
-                được tạo trước đó.
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Bạn có chắc chắn muốn tạo thêm một Phiếu xuất kho nữa cho phiếu
-                này không?
-              </p>
-            </div>
-            <div className="pt-2 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setConfirmingPXK(null)}
-                className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = confirmingPXK.order;
-                  setConfirmingPXK(null);
-                  void executeCreatePXK(target);
-                }}
-                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
-              >
-                <FileDoneOutlined />
-                <span>Tạo thêm PXK</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* POPUP 1 + XÓA HÀNG LOẠT + XÁC NHẬN TẠO THÊM PXK */}
+      <OrderConfirmModals
+        deletingOrder={deletingOrder}
+        onCancelDelete={() => setDeletingOrder(null)}
+        onConfirmDelete={handleConfirmDelete}
+        isBulkDeleteConfirmOpen={isBulkDeleteConfirmOpen}
+        selectedOrdersCount={selectedOrders.length}
+        isBulkDeleting={isBulkDeleting}
+        onCancelBulkDelete={() => setIsBulkDeleteConfirmOpen(false)}
+        onConfirmBulkDelete={() => void handleConfirmBulkDelete()}
+        confirmingPXK={confirmingPXK}
+        onCancelConfirmPXK={() => setConfirmingPXK(null)}
+        onConfirmCreatePXK={(target) => {
+          setConfirmingPXK(null);
+          void executeCreatePXK(target);
+        }}
+      />
 
       {/* POPUP 3: XEM ĐƠN BẾP (LƯỢNG HÀNG TỔNG BẾP CẦN SẢN XUẤT - GIAO DIỆN BẢNG FULL + IN A4) */}
       <KitchenReportModal
@@ -2204,89 +2089,17 @@ export const DeliverySlipListPage: React.FC = () => {
         }
       />
 
-      {/* THANH THAO TÁC HÀNG LOẠT KHI TÍCH CHỌN ĐƠN HÀNG (FLOATING ACTION BAR - GÓC PHẢI 1 DÒNG NHỎ) */}
-      {selectedOrderIds.length > 0 && (
-        <div className="fixed bottom-5 right-6 z-40 bg-slate-900/95 backdrop-blur-md text-white px-3.5 py-2 rounded-xl shadow-2xl flex items-center gap-2.5 border border-slate-700/80 animate-in fade-in slide-in-from-bottom-3 duration-200 whitespace-nowrap flex-nowrap">
-          <div className="flex items-center gap-1.5 border-r border-slate-700/80 pr-2.5 text-xs">
-            <span className="text-slate-300">Đã chọn:</span>
-            <span className="font-bold text-amber-400 bg-amber-400/20 px-1.5 py-0.5 rounded text-xs">
-              {selectedOrderIds.length} đơn
-            </span>
-            <span className="text-slate-600">|</span>
-            <span className="text-slate-300">Tổng:</span>
-            <span className="font-bold text-emerald-400 text-xs">
-              {selectedOrdersTotalAmount.toLocaleString("vi-VN")} đ
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-nowrap">
-            {/* 1. XEM TỔNG ĐƠN ĐÃ CHỌN (ĐƠN BẾP) */}
-            <button
-              type="button"
-              onClick={handleOpenSelectedKitchenSummary}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border border-slate-600 shadow-2xs"
-              title="Xem tổng hợp sản phẩm của các đơn đã chọn"
-            >
-              <ShoppingOutlined className="text-amber-400 text-xs" />
-              <span>Xem tổng đơn</span>
-            </button>
-
-            {/* 2. TẠO PHIẾU XUẤT KHO */}
-            <button
-              type="button"
-              onClick={handleBulkCreatePXK}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="Tạo phiếu xuất kho cho các đơn giao hàng đã chọn"
-            >
-              <FileDoneOutlined className="text-xs" />
-              <span>Tạo PXK</span>
-            </button>
-
-            {/* 3. IN CÁC ĐƠN ĐÃ CHỌN */}
-            <button
-              type="button"
-              onClick={handlePrintSelectedOrders}
-              className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="In tất cả các phiếu giao hàng đã chọn"
-            >
-              <PrinterOutlined className="text-xs" />
-              <span>In đã chọn</span>
-            </button>
-
-            {/* 3B. XUẤT PDF CÁC ĐƠN ĐÃ CHỌN (A4 NGANG 2 BẢN/TỜ) */}
-            <button
-              type="button"
-              onClick={handleExportPdfSelectedOrders}
-              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="Xuất file PDF các phiếu giao hàng đã chọn (1 tờ A4 ngang = 2 bản A5)"
-            >
-              <FilePdfOutlined className="text-xs" />
-              <span>Xuất PDF</span>
-            </button>
-
-            {/* 4. XÓA (ẨN) NHANH CÁC ĐƠN ĐÃ CHỌN */}
-            <button
-              type="button"
-              onClick={() => setIsBulkDeleteConfirmOpen(true)}
-              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="Xóa (ẩn) nhanh tất cả các phiếu đã tích chọn"
-            >
-              <DeleteOutlined className="text-xs" />
-              <span>Xóa đã chọn</span>
-            </button>
-
-            {/* 5. NÚT ĐÓNG / BỎ CHỌN */}
-            <button
-              type="button"
-              onClick={() => setSelectedOrderIds([])}
-              className="w-6 h-6 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer text-xs font-bold"
-              title="Bỏ chọn tất cả"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      )}
+      {/* THANH THAO TÁC HÀNG LOẠT KHI TÍCH CHỌN ĐƠN HÀNG */}
+      <FloatingBulkActionBar
+        selectedCount={selectedOrderIds.length}
+        selectedTotalAmount={selectedOrdersTotalAmount}
+        onOpenKitchenSummary={handleOpenSelectedKitchenSummary}
+        onBulkCreatePXK={handleBulkCreatePXK}
+        onPrintSelected={handlePrintSelectedOrders}
+        onExportPdfSelected={handleExportPdfSelectedOrders}
+        onOpenBulkDelete={() => setIsBulkDeleteConfirmOpen(true)}
+        onClearSelection={() => setSelectedOrderIds([])}
+      />
 
       {/* POPUP 4: XEM & IN CHI TIẾT PHIẾU GIAO HÀNG (FULL MÀN HÌNH CHUẨN) */}
       <DeliverySlipModal
@@ -2304,370 +2117,39 @@ export const DeliverySlipListPage: React.FC = () => {
       />
 
       {/* POPUP 4B: XEM & TẢI ẢNH PHIẾU GỐC TỪ CLOUDINARY (LAZY LOAD KHI BẤM NÚT) */}
-      {viewingSlipImage && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-[2px] p-4"
-          onClick={() => setViewingSlipImage(null)}
-        >
-          <div
-            className="w-full max-w-4xl max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="bg-[#0b1329] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <PictureOutlined className="text-indigo-300 text-base" />
-                  <h3 className="text-sm font-black uppercase tracking-wide truncate">
-                    ẢNH PHIẾU GỐC — #{viewingSlipImage.code}
-                  </h3>
-                </div>
-                {viewingSlipImage.locationName && (
-                  <p className="text-xs text-slate-300 mt-0.5 truncate">
-                    {viewingSlipImage.locationName}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <a
-                  href={viewingSlipImage.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 transition"
-                  title="Mở link ảnh gốc ở tab mới"
-                >
-                  <LinkOutlined />
-                  <span>Mở link</span>
-                </a>
-                <button
-                  type="button"
-                  disabled={slipImageDownloading}
-                  onClick={() => void handleDownloadSlipImage()}
-                  className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  {slipImageDownloading ? <LoadingOutlined /> : <DownloadOutlined />}
-                  <span>Tải ảnh</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewingSlipImage(null)}
-                  className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-sm font-bold cursor-pointer"
-                  title="Đóng"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-auto bg-slate-100 p-4 flex items-center justify-center min-h-[320px] relative">
-              {slipImageLoading && !slipImageError && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-600">
-                  <LoadingOutlined className="text-2xl text-indigo-600" />
-                  <span className="text-xs font-semibold">Đang tải ảnh phiếu từ Cloudinary...</span>
-                </div>
-              )}
-              {slipImageError ? (
-                <div className="text-center space-y-2 py-10">
-                  <div className="text-sm font-bold text-rose-600">
-                    Không tải được ảnh phiếu từ đường dẫn đã lưu.
-                  </div>
-                  <a
-                    href={viewingSlipImage.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 underline"
-                  >
-                    <LinkOutlined />
-                    <span>Thử mở trực tiếp đường dẫn ảnh</span>
-                  </a>
-                </div>
-              ) : (
-                <img
-                  src={viewingSlipImage.url}
-                  alt={`Ảnh phiếu ${viewingSlipImage.code}`}
-                  onLoad={() => setSlipImageLoading(false)}
-                  onError={() => {
-                    setSlipImageLoading(false);
-                    setSlipImageError(true);
-                  }}
-                  className={`max-w-full max-h-[75vh] object-contain rounded-lg shadow-md bg-white transition-opacity duration-200 ${
-                    slipImageLoading ? 'opacity-0' : 'opacity-100'
-                  }`}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <SlipPhotoViewerModal
+        viewingSlipImage={viewingSlipImage}
+        loading={slipImageLoading}
+        error={slipImageError}
+        downloading={slipImageDownloading}
+        onLoadDone={() => setSlipImageLoading(false)}
+        onLoadError={() => {
+          setSlipImageLoading(false);
+          setSlipImageError(true);
+        }}
+        onDownload={() => void handleDownloadSlipImage()}
+        onClose={() => setViewingSlipImage(null)}
+      />
 
       {/* POPUP CLONE PGH CHƯA CÓ PXK SANG NGÀY KHÁC */}
-      {isRolloverModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-4"
-          onClick={() => !isRollingOver && setIsRolloverModalOpen(false)}
-        >
-          <div
-            className="w-[95vw] max-w-[1440px] max-h-[92vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="bg-[#0b1329] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <h3 className="text-sm sm:text-base font-black tracking-wide uppercase">
-                  CLONE PGH chưa có PXK sang ngày khác
-                </h3>
-                <p className="text-[11px] text-slate-300 mt-0.5">
-                  Chọn ngày chuyển (lấy PGH chưa có PXK) và ngày copy sang — tự động ẩn phiếu gốc
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isRollingOver}
-                onClick={() => setIsRolloverModalOpen(false)}
-                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm font-bold flex items-center justify-center cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto space-y-4 flex-1">
-              {/* Chọn ngày nguồn & ngày đích */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 bg-slate-50 rounded-xl border border-slate-200 p-3.5">
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-extrabold uppercase text-slate-700">
-                    Ngày chuyển (lấy PGH chưa có PXK)
-                  </label>
-                  <SingleDatePicker
-                    value={rolloverSourceIso}
-                    onChange={(iso) => setRolloverSourceIso(iso)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-extrabold uppercase text-slate-700">
-                    Ngày copy sang
-                  </label>
-                  <SingleDatePicker
-                    value={rolloverTargetIso}
-                    onChange={(iso) => setRolloverTargetIso(iso)}
-                  />
-                </div>
-              </div>
-
-              {rolloverSourceIso === rolloverTargetIso && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700">
-                  ⚠️ Ngày chuyển và ngày copy sang không được trùng nhau. Vui lòng chọn ngày khác!
-                </div>
-              )}
-
-              {rolloverUnfulfilledPghs.length === 0 ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center space-y-1.5">
-                  <div className="text-sm font-extrabold text-emerald-800">
-                    ✅ Không còn PGH chưa có PXK trong ngày {isoToDisplayDate(rolloverSourceIso)}!
-                  </div>
-                  <div className="text-xs text-emerald-700">
-                    Hãy chọn ngày chuyển khác nếu bạn muốn clone PGH của ngày khác.
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
-                    Tìm thấy <strong>{rolloverUnfulfilledPghs.length} PGH</strong> ngày{" "}
-                    <strong>{isoToDisplayDate(rolloverSourceIso)}</strong> chưa tạo PXK. Khi xác nhận, hệ thống sẽ{" "}
-                    <strong>copy toàn bộ sang ngày {isoToDisplayDate(rolloverTargetIso)}</strong> (giữ nguyên ghi chú cũ) và{" "}
-                    <strong>tự động ẩn {rolloverUnfulfilledPghs.length} phiếu gốc</strong>.
-                  </div>
-
-                  <div className="rounded-xl border border-slate-200 overflow-x-auto">
-                    <table className="min-w-full border-collapse text-xs">
-                      <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[11px] border-b border-slate-200 sticky top-0 z-10">
-                        <tr>
-                          <th className="px-2.5 py-2.5 text-center w-9">
-                            <input
-                              type="checkbox"
-                              checked={
-                                rolloverUnfulfilledPghs.length > 0 &&
-                                selectedRolloverPghs.length === rolloverUnfulfilledPghs.length
-                              }
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setRolloverExcludedIds({});
-                                } else {
-                                  const allEx: Record<string, boolean> = {};
-                                  rolloverUnfulfilledPghs.forEach((p) => {
-                                    allEx[p.id] = true;
-                                  });
-                                  setRolloverExcludedIds(allEx);
-                                }
-                              }}
-                              className="cursor-pointer accent-amber-500"
-                              title="Chọn / bỏ chọn tất cả"
-                            />
-                          </th>
-                          <th className="px-3 py-2.5 text-center w-10">STT</th>
-                          <th className="px-3 py-2.5 text-left whitespace-nowrap">Mã PGH</th>
-                          <th className="px-3 py-2.5 text-left min-w-[200px]">Địa điểm giao hàng</th>
-                          <th className="px-3 py-2.5 text-left min-w-[320px]">Chi tiết sản phẩm &amp; số lượng</th>
-                          <th className="px-3 py-2.5 text-right whitespace-nowrap">Tổng SL</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {rolloverUnfulfilledPghs.map((o, idx) => {
-                          const isChecked = !rolloverExcludedIds[o.id];
-                          const totalQty = (o.items || []).reduce(
-                            (s, it) =>
-                              s +
-                              Math.max(
-                                0,
-                                getRolloverItemQty(o.id, it.id, Number(it.quantity) || 0),
-                              ),
-                            0,
-                          );
-                          return (
-                            <tr
-                              key={o.id}
-                              className={`hover:bg-slate-50/80 align-top ${!isChecked ? "opacity-45 bg-slate-50" : ""}`}
-                            >
-                              <td className="px-2.5 py-2.5 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={(e) => {
-                                    setRolloverExcludedIds((prev) => ({
-                                      ...prev,
-                                      [o.id]: !e.target.checked,
-                                    }));
-                                  }}
-                                  className="cursor-pointer accent-amber-500"
-                                />
-                              </td>
-                              <td className="px-3 py-2.5 text-center text-slate-500 font-semibold">
-                                {idx + 1}
-                              </td>
-                              <td className="px-3 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                                {o.code}
-                              </td>
-                              <td className="px-3 py-2.5 font-semibold text-slate-800">
-                                <div>{o.locationName}</div>
-                                <div className="text-[11px] text-slate-400 font-normal">
-                                  {o.customerName}
-                                </div>
-                              </td>
-                              <td className="px-3 py-2.5">
-                                <div className="flex flex-wrap gap-1.5">
-                                  {(o.items || []).map((it, itemIdx) => {
-                                    const curQty = getRolloverItemQty(
-                                      o.id,
-                                      it.id,
-                                      Number(it.quantity) || 0,
-                                    );
-                                    const isEdited =
-                                      rolloverQtyOverrides[o.id]?.[it.id] !== undefined &&
-                                      rolloverQtyOverrides[o.id]?.[it.id] !==
-                                        (Number(it.quantity) || 0);
-                                    return (
-                                      <span
-                                        key={`${o.id}-${it.id || itemIdx}`}
-                                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] ${
-                                          curQty <= 0
-                                            ? "bg-rose-50/60 border-rose-200 text-rose-400 line-through"
-                                            : isEdited
-                                              ? "bg-amber-50 border-amber-300 text-slate-900"
-                                              : "bg-slate-50 border-slate-200 text-slate-700"
-                                        }`}
-                                      >
-                                        <span className="font-medium">{it.name}</span>
-                                        <span className="text-slate-400 font-bold">×</span>
-                                        <input
-                                          type="number"
-                                          min={0}
-                                          step="any"
-                                          value={curQty}
-                                          onFocus={(e) => e.currentTarget.select()}
-                                          onChange={(e) =>
-                                            handleChangeRolloverItemQty(
-                                              o.id,
-                                              it.id,
-                                              e.target.value,
-                                            )
-                                          }
-                                          title="Sửa nhanh số lượng trước khi clone (nhập 0 để bỏ món này)"
-                                          className="w-14 px-1.5 py-0.5 text-right text-xs font-black text-blue-700 bg-white border border-slate-300 rounded-md focus:border-blue-600 focus:outline-none"
-                                        />
-                                      </span>
-                                    );
-                                  })}
-                                </div>
-                              </td>
-                              <td className="px-3 py-2.5 text-right font-extrabold text-slate-900 whitespace-nowrap">
-                                {totalQty.toLocaleString("vi-VN")}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                      <tfoot className="bg-slate-900 text-white font-extrabold text-xs">
-                        <tr>
-                          <td colSpan={5} className="px-3 py-2.5 text-right uppercase">
-                            TỔNG CỘNG ({selectedRolloverPghs.length}/{rolloverUnfulfilledPghs.length} PGH ĐÃ CHỌN):
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-black text-amber-300 whitespace-nowrap">
-                            {selectedRolloverPghs
-                              .reduce(
-                                (sum, o) =>
-                                  sum +
-                                  (o.items || []).reduce(
-                                    (s, it) =>
-                                      s +
-                                      Math.max(
-                                        0,
-                                        getRolloverItemQty(
-                                          o.id,
-                                          it.id,
-                                          Number(it.quantity) || 0,
-                                        ),
-                                      ),
-                                    0,
-                                  ),
-                                0,
-                              )
-                              .toLocaleString("vi-VN")}
-                          </td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex items-center justify-end gap-2.5 shrink-0">
-              <button
-                type="button"
-                disabled={isRollingOver}
-                onClick={() => setIsRolloverModalOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
-              >
-                Đóng
-              </button>
-              {rolloverUnfulfilledPghs.length > 0 && (
-                <button
-                  type="button"
-                  disabled={
-                    isRollingOver ||
-                    rolloverSourceIso === rolloverTargetIso ||
-                    selectedRolloverPghs.length === 0
-                  }
-                  onClick={() => void handleConfirmRolloverToTomorrow()}
-                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 text-xs font-extrabold cursor-pointer shadow-xs"
-                >
-                  {isRollingOver
-                    ? "Đang clone phiếu..."
-                    : `Xác nhận CLONE (${selectedRolloverPghs.length} PGH)`}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <ClonePghModal
+        open={isRolloverModalOpen}
+        isRollingOver={isRollingOver}
+        sourceIso={rolloverSourceIso}
+        targetIso={rolloverTargetIso}
+        unfulfilledPghs={rolloverUnfulfilledPghs}
+        selectedPghs={selectedRolloverPghs}
+        excludedIds={rolloverExcludedIds}
+        qtyOverrides={rolloverQtyOverrides}
+        isoToDisplayDate={isoToDisplayDate}
+        getItemQty={getRolloverItemQty}
+        onChangeSourceIso={setRolloverSourceIso}
+        onChangeTargetIso={setRolloverTargetIso}
+        onChangeExcludedIds={setRolloverExcludedIds}
+        onChangeItemQty={handleChangeRolloverItemQty}
+        onConfirm={() => void handleConfirmRolloverToTomorrow()}
+        onClose={() => setIsRolloverModalOpen(false)}
+      />
 
       {/* INPUT ẨN DÙNG CHUNG ĐỂ UPLOAD ẢNH PHIẾU LÊN CLOUDINARY */}
       <input

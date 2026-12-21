@@ -93,12 +93,31 @@ interface PendingExpenseVoucherItem {
 }
 
 const fmtIsoDate = (iso: string) => iso.split('-').reverse().join('/');
+const MAX_PHOTOS_PER_BATCH = 10;
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runner = async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  };
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => runner());
+  await Promise.all(workers);
+  return results;
+}
 
 @Injectable()
 export class TelegramWorkflowsService {
   private readonly aiOrdersStore = new TtlDraftStore<ParsedAiOrderCard[]>(60 * 60 * 1000);
   private readonly pxkBatchStore = new TtlDraftStore<PendingPxkBatch>(30 * 60 * 1000);
-  private readonly debtReceiptStore = new TtlDraftStore<PendingDebtReceipt>(30 * 60 * 1000);
+  private readonly debtReceiptStore = new TtlDraftStore<PendingDebtReceipt[]>(30 * 60 * 1000);
   private readonly expenseVoucherStore = new TtlDraftStore<PendingExpenseVoucherItem[]>(
     30 * 60 * 1000,
   );
@@ -133,37 +152,126 @@ export class TelegramWorkflowsService {
   // 1. AI ORDER DRAFT & APPROVE (/order)
   // ===========================================================================
 
+  private normalizePhotoFileIds(photoFileIds?: string | string[]): {
+    ids: string[];
+    truncated: number;
+  } {
+    const raw = Array.isArray(photoFileIds)
+      ? photoFileIds.filter(Boolean)
+      : photoFileIds
+        ? [photoFileIds]
+        : [];
+    const deduped = Array.from(new Set(raw));
+    if (deduped.length > MAX_PHOTOS_PER_BATCH) {
+      return {
+        ids: deduped.slice(0, MAX_PHOTOS_PER_BATCH),
+        truncated: deduped.length - MAX_PHOTOS_PER_BATCH,
+      };
+    }
+    return { ids: deduped, truncated: 0 };
+  }
+
+  private async getConfiguredExpenseCategories(): Promise<string[]> {
+    return this.prisma.setting
+      .findUnique({
+        where: { settingKey: 'vietthang_custom_expense_categories_v1' },
+      })
+      .then((row) => {
+        if (!row?.settingValue) return [] as string[];
+        const parsed = JSON.parse(row.settingValue);
+        return Array.isArray(parsed)
+          ? parsed.map((c) => String(c || '').trim()).filter(Boolean)
+          : [];
+      })
+      .catch(() => [] as string[]);
+  }
+
+  private resolveExpenseCategory(
+    rawCategory: string | null | undefined,
+    configuredCategories: string[],
+  ): string {
+    const clean = (rawCategory || '').trim();
+    if (configuredCategories.length === 0) return clean || 'Chưa phân loại';
+    if (clean) {
+      const exact = configuredCategories.find((c) => c.toLowerCase() === clean.toLowerCase());
+      if (exact) return exact;
+      const targetNorm = normalizeVnText(clean);
+      const fuzzy = configuredCategories.find(
+        (c) =>
+          normalizeVnText(c) === targetNorm ||
+          normalizeVnText(c).includes(targetNorm) ||
+          targetNorm.includes(normalizeVnText(c)),
+      );
+      if (fuzzy) return fuzzy;
+    }
+    const otherCat = configuredCategories.find((c) => c.toLowerCase().includes('khác'));
+    return otherCat || configuredCategories[0];
+  }
+
   async handleAiOrderFromTelegram(
     transport: TelegramTransport,
     chatId: number,
     rawBodyText: string,
-    photoFileId?: string,
+    photoFileIds?: string | string[],
+    options?: { isReturnExchange?: boolean },
   ): Promise<void> {
     if (!this.orderAiParser || !this.ordersService) {
       await transport.sendMessage(chatId, '⚠️ Tính năng AI tách đơn chưa được khởi tạo.');
       return;
     }
 
-    await transport.sendMessage(chatId, '✨ Đang phân tích đơn hàng bằng AI...');
+    const { ids: fileIds, truncated } = this.normalizePhotoFileIds(photoFileIds);
+    const returnRegex =
+      /(trả\s*hàng|tra\s*hang|đổi\s*trả|doi\s*tra|đổi\s*date|doi\s*date|hàng\s*trả|hang\s*tra|thu\s*hồi|thu\s*hoi|bù\s*date|bu\s*date)/i;
+    const isReturnExchange =
+      Boolean(options?.isReturnExchange) || returnRegex.test(rawBodyText || '');
 
-    let imageBase64: string | undefined;
-    let mimeType: string | undefined;
-    if (photoFileId) {
-      const downloaded = await transport.downloadPhotoAsBase64(photoFileId);
-      if (downloaded) {
-        imageBase64 = downloaded.base64;
-        mimeType = downloaded.mimeType;
-      }
-    }
+    const modeTag = isReturnExchange ? ' (giao kèm đổi trả)' : '';
+    const truncTag =
+      truncated > 0 ? ` (tối đa ${MAX_PHOTOS_PER_BATCH} ảnh/lượt, bỏ qua ${truncated} ảnh dư)` : '';
+    await transport.sendMessage(
+      chatId,
+      fileIds.length > 1
+        ? `✨ Đang phân tích <b>${fileIds.length} ảnh</b> đơn hàng${modeTag} bằng AI...${truncTag}`
+        : `✨ Đang phân tích đơn hàng${modeTag} bằng AI...`,
+    );
 
     try {
-      const parsed = await this.orderAiParser.parseOrdersWithAi({
-        text: rawBodyText || undefined,
-        imageBase64,
-        mimeType,
-      });
+      const allOrders: ParsedAiOrderCard[] = [];
+      const failedImages: number[] = [];
 
-      if (!parsed.orders || parsed.orders.length === 0) {
+      if (fileIds.length === 0) {
+        const parsed = await this.orderAiParser.parseOrdersWithAi({
+          text: rawBodyText || undefined,
+          isReturnExchange,
+        });
+        allOrders.push(...(parsed.orders || []));
+      } else {
+        const batchResults = await runWithConcurrency(fileIds, 3, async (fid, idx) => {
+          const downloaded = await transport.downloadPhotoAsBase64(fid);
+          if (!downloaded) {
+            return { idx, orders: [] as ParsedAiOrderCard[], failed: true };
+          }
+          try {
+            const parsed = await this.orderAiParser!.parseOrdersWithAi({
+              text: rawBodyText || undefined,
+              imageBase64: downloaded.base64,
+              mimeType: downloaded.mimeType,
+              isReturnExchange,
+            });
+            return { idx, orders: parsed.orders || [], failed: false };
+          } catch {
+            return { idx, orders: [] as ParsedAiOrderCard[], failed: true };
+          }
+        });
+
+        for (const r of batchResults) {
+          if (r.failed) failedImages.push(r.idx + 1);
+          else allOrders.push(...r.orders);
+        }
+      }
+
+      if (allOrders.length === 0) {
         await transport.sendMessage(
           chatId,
           '⚠️ AI không tìm thấy dòng sản phẩm hợp lệ nào trong tin nhắn/ảnh vừa gửi. Vui lòng thử gửi rõ hơn!',
@@ -171,15 +279,16 @@ export class TelegramWorkflowsService {
         return;
       }
 
-      const draftId = this.aiOrdersStore.create('ai', parsed.orders);
+      const draftId = this.aiOrdersStore.create('ai', allOrders);
 
-      const lines: string[] = [
-        `✨ <b>XEM TRƯỚC ĐƠN AI (${parsed.orders.length} PHIẾU)</b>`,
-        '',
-      ];
+      const headerTitle = isReturnExchange
+        ? `🔄 <b>XEM TRƯỚC ĐƠN GIAO KÈM ĐỔI TRẢ (${allOrders.length} PHIẾU${fileIds.length > 1 ? ` TỪ ${fileIds.length} ẢNH` : ''})</b>`
+        : `✨ <b>XEM TRƯỚC ĐƠN AI (${allOrders.length} PHIẾU${fileIds.length > 1 ? ` TỪ ${fileIds.length} ẢNH` : ''})</b>`;
+
+      const lines: string[] = [headerTitle, ''];
 
       let validOrderCount = 0;
-      parsed.orders.forEach((ord, idx) => {
+      allOrders.forEach((ord, idx) => {
         const dateDisp = fmtIsoDate(ord.orderDate);
         const locTitle = ord.locationName
           ? `<b>${escapeHtml(ord.locationName)}</b>`
@@ -196,7 +305,7 @@ export class TelegramWorkflowsService {
 
         let validItems = 0;
         ord.items.forEach((it) => {
-          const retTag = it.returnedQty > 0 ? ` • 🔄 Trả/đổi date: <b>${it.returnedQty}</b>` : '';
+          const retTag = it.returnedQty > 0 ? ` • 🔄 Trả/đổi: <b>${it.returnedQty}</b>` : '';
           if (it.productId && it.productName) {
             validItems++;
             const warnTag = it.confidence === 'needs_review' ? ' ⚠️' : '';
@@ -205,7 +314,7 @@ export class TelegramWorkflowsService {
             );
           } else {
             lines.push(
-              `   - ⚠️ <i>${escapeHtml(it.rawText)} × ${it.qty}${it.returnedQty > 0 ? ` (Trả/đổi date: ${it.returnedQty})` : ''} (chưa khớp danh mục)</i>`,
+              `   - ⚠️ <i>${escapeHtml(it.rawText)} × ${it.qty}${it.returnedQty > 0 ? ` (Trả/đổi: ${it.returnedQty})` : ''} (chưa khớp danh mục)</i>`,
             );
           }
         });
@@ -220,6 +329,13 @@ export class TelegramWorkflowsService {
           validOrderCount++;
         }
       });
+
+      if (failedImages.length > 0) {
+        lines.push(
+          `⚠️ <i>Không đọc được ảnh số: ${failedImages.join(', ')} (ảnh mờ hoặc lỗi kết nối AI).</i>`,
+          '',
+        );
+      }
 
       const keyboard = {
         inline_keyboard: [
@@ -782,7 +898,7 @@ export class TelegramWorkflowsService {
       noteText?: string;
     },
     rawText: string,
-    photoFileId?: string,
+    photoFileIds?: string | string[],
   ): Promise<void> {
     if (!this.debtReceiptsService) {
       await transport.sendMessage(
@@ -792,37 +908,7 @@ export class TelegramWorkflowsService {
       return;
     }
 
-    let amount = Number(params.amount ?? 0);
-    let receiptDate = params.receiptDate || '';
-    let transferNote = '';
-    let senderName = '';
-
-    if (photoFileId && this.telegramAgent) {
-      await transport.sendMessage(
-        chatId,
-        '🔎 Đang đọc ảnh biên lai chuyển khoản & đối chiếu công nợ...',
-      );
-      const downloaded = await transport.downloadPhotoAsBase64(photoFileId);
-      if (downloaded) {
-        const vision = await this.telegramAgent.parseTransferReceiptImage(
-          downloaded.base64,
-          downloaded.mimeType,
-          rawText,
-        );
-        if ((!amount || amount <= 0) && vision.amount && vision.amount > 0) {
-          amount = vision.amount;
-        }
-        if (!receiptDate && vision.receiptDate) {
-          receiptDate = vision.receiptDate;
-        }
-        if (vision.transferNote) transferNote = vision.transferNote;
-        if (vision.senderName) senderName = vision.senderName;
-      }
-    }
-
-    if (!receiptDate || !/^\d{4}-\d{2}-\d{2}$/.test(receiptDate)) {
-      receiptDate = getVnTodayIso();
-    }
+    const { ids: fileIds, truncated } = this.normalizePhotoFileIds(photoFileIds);
 
     const customers = await this.prisma.customer.findMany({
       where: { isHidden: false },
@@ -834,89 +920,70 @@ export class TelegramWorkflowsService {
       },
     });
 
-    const locQueryNorm = normalizeVnText(params.locationQuery || '');
-    const custQueryNorm = normalizeVnText(params.customerQuery || '');
-    const combinedNorm = normalizeVnText(
-      [params.customerQuery, params.locationQuery, transferNote, senderName, rawText]
-        .filter(Boolean)
-        .join(' '),
-    );
+    const matchCustomerAndLocation = (
+      custQuery: string,
+      locQuery: string,
+      extraText: string,
+    ) => {
+      const locQueryNorm = normalizeVnText(locQuery);
+      const custQueryNorm = normalizeVnText(custQuery);
+      const combinedNorm = normalizeVnText([custQuery, locQuery, extraText].filter(Boolean).join(' '));
 
-    let matchedCustomer: (typeof customers)[number] | null = null;
-    let matchedLocation: { id: number; name: string } | null = null;
+      let matchedCustomer: (typeof customers)[number] | null = null;
+      let matchedLocation: { id: number; name: string } | null = null;
 
-    if (locQueryNorm) {
-      for (const c of customers) {
-        for (const loc of c.locations) {
-          const ln = normalizeVnText(loc.name);
-          if (ln.includes(locQueryNorm) || locQueryNorm.includes(ln)) {
-            matchedCustomer = c;
-            matchedLocation = { id: loc.id, name: loc.name };
-            break;
+      if (locQueryNorm) {
+        for (const c of customers) {
+          for (const loc of c.locations) {
+            const ln = normalizeVnText(loc.name);
+            if (ln.includes(locQueryNorm) || locQueryNorm.includes(ln)) {
+              matchedCustomer = c;
+              matchedLocation = { id: loc.id, name: loc.name };
+              break;
+            }
           }
+          if (matchedCustomer) break;
         }
-        if (matchedCustomer) break;
       }
-    }
 
-    if (!matchedCustomer && custQueryNorm) {
-      matchedCustomer =
-        customers.find((c) => {
-          const cn = normalizeVnText(c.name);
-          return cn.includes(custQueryNorm) || custQueryNorm.includes(cn);
-        }) ?? null;
-    }
+      if (!matchedCustomer && custQueryNorm) {
+        matchedCustomer =
+          customers.find((c) => {
+            const cn = normalizeVnText(c.name);
+            return cn.includes(custQueryNorm) || custQueryNorm.includes(cn);
+          }) ?? null;
+      }
 
-    if (!matchedCustomer) {
-      for (const c of customers) {
-        for (const loc of c.locations) {
-          const ln = normalizeVnText(loc.name);
-          if (ln.length >= 4 && combinedNorm.includes(ln)) {
-            matchedCustomer = c;
-            matchedLocation = { id: loc.id, name: loc.name };
-            break;
+      if (!matchedCustomer) {
+        for (const c of customers) {
+          for (const loc of c.locations) {
+            const ln = normalizeVnText(loc.name);
+            if (ln.length >= 4 && combinedNorm.includes(ln)) {
+              matchedCustomer = c;
+              matchedLocation = { id: loc.id, name: loc.name };
+              break;
+            }
           }
+          if (matchedCustomer) break;
         }
-        if (matchedCustomer) break;
       }
-    }
-    if (!matchedCustomer) {
-      matchedCustomer =
-        customers.find((c) => {
-          const cn = normalizeVnText(c.name);
-          return cn.length >= 3 && combinedNorm.includes(cn);
-        }) ?? null;
-    }
+      if (!matchedCustomer) {
+        matchedCustomer =
+          customers.find((c) => {
+            const cn = normalizeVnText(c.name);
+            return cn.length >= 3 && combinedNorm.includes(cn);
+          }) ?? null;
+      }
+      if (matchedCustomer && !matchedLocation && locQueryNorm) {
+        const loc = matchedCustomer.locations.find((l) => {
+          const ln = normalizeVnText(l.name);
+          return ln.includes(locQueryNorm) || locQueryNorm.includes(ln);
+        });
+        if (loc) matchedLocation = { id: loc.id, name: loc.name };
+      }
 
-    if (!matchedCustomer) {
-      await transport.sendMessage(
-        chatId,
-        `⚠️ Em chưa nhận diện được tên <b>Khách hàng</b> hoặc <b>Địa điểm</b> trong hệ thống.\nAnh nhắn rõ tên khách hàng hoặc điểm giao (VD: <i>"Thu tiền GenZ Cinema Tân Khai từ 01/11 đến 15/11"</i>) nhé!`,
-      );
-      return;
-    }
-
-    if (!matchedLocation && locQueryNorm) {
-      const loc = matchedCustomer.locations.find((l) => {
-        const ln = normalizeVnText(l.name);
-        return ln.includes(locQueryNorm) || locQueryNorm.includes(ln);
-      });
-      if (loc) matchedLocation = { id: loc.id, name: loc.name };
-    }
-
-    if (!amount || amount <= 0) {
-      await transport.sendMessage(
-        chatId,
-        `⚠️ Em đã nhận diện khách <b>${escapeHtml(matchedCustomer.name)}</b>${matchedLocation ? ` (${escapeHtml(matchedLocation.name)})` : ''}, nhưng chưa đọc được <b>số tiền thu</b>.\nAnh gửi kèm ảnh biên lai chuyển khoản rõ số tiền hoặc nhắn thêm số tiền giúp em nhé!`,
-      );
-      return;
-    }
-
-    const currentDebt = await this.reportsService.computeSingleCustomerDebt(
-      matchedCustomer.id,
-      Number(matchedCustomer.openingDebt ?? 0),
-    );
-    const afterDebt = currentDebt - amount;
+      return { matchedCustomer, matchedLocation };
+    };
 
     const periodFrom =
       params.periodFrom && /^\d{4}-\d{2}-\d{2}$/.test(params.periodFrom)
@@ -926,53 +993,229 @@ export class TelegramWorkflowsService {
       params.periodTo && /^\d{4}-\d{2}-\d{2}$/.test(params.periodTo)
         ? params.periodTo
         : null;
-    const finalNote =
-      [params.noteText, transferNote]
-        .filter((s) => Boolean(s && s.trim()))
-        .join(' | ')
-        .slice(0, 480) || null;
+    const todayIso = getVnTodayIso();
 
-    const draftId = this.debtReceiptStore.create('pt', {
-      customerId: matchedCustomer.id,
-      customerName: matchedCustomer.name,
-      locationId: matchedLocation?.id ?? null,
-      locationName: matchedLocation?.name ?? null,
-      receiptDate,
-      periodFrom,
-      periodTo,
-      amount: Math.round(amount),
-      paymentMethod: params.paymentMethod === 'cash' ? 'cash' : 'transfer',
-      note: finalNote,
-    });
+    // Đọc 0, 1 hoặc nhiều ảnh biên lai chuyển khoản (tối đa 10 ảnh/lượt)
+    const visionEntries: Array<{
+      index: number;
+      amount: number | null;
+      receiptDate: string | null;
+      transferNote: string | null;
+      senderName: string | null;
+    }> = [];
 
-    const lines: string[] = [
-      `💰 <b>XÁC NHẬN LẬP PHIẾU THU CÔNG NỢ</b>`,
-      `• Khách hàng: <b>${escapeHtml(matchedCustomer.name)}</b>`,
-      `• Địa điểm: <b>${escapeHtml(matchedLocation?.name || 'Tất cả điểm (Thu chung KH)')}</b>`,
-      `• Số tiền thu: <b>${formatVnd(amount)}</b>`,
-      `• Ngày thu: <b>${fmtIsoDate(receiptDate)}</b> (${params.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
-    ];
-    if (periodFrom || periodTo) {
-      lines.push(
-        `• Kỳ công nợ: <b>${periodFrom ? fmtIsoDate(periodFrom) : '...'} → ${periodTo ? fmtIsoDate(periodTo) : '...'}</b>`,
+    if (fileIds.length > 0 && this.telegramAgent) {
+      const truncTag =
+        truncated > 0
+          ? ` (tối đa ${MAX_PHOTOS_PER_BATCH} ảnh/lượt, bỏ qua ${truncated} ảnh dư)`
+          : '';
+      await transport.sendMessage(
+        chatId,
+        fileIds.length > 1
+          ? `🔎 Đang đọc <b>${fileIds.length} ảnh</b> biên lai chuyển khoản &amp; đối chiếu công nợ...${truncTag}`
+          : '🔎 Đang đọc ảnh biên lai chuyển khoản & đối chiếu công nợ...',
       );
+
+      const parsedPhotos = await runWithConcurrency(fileIds, 3, async (fid, idx) => {
+        const downloaded = await transport.downloadPhotoAsBase64(fid);
+        if (!downloaded) {
+          return {
+            index: idx + 1,
+            amount: null,
+            receiptDate: null,
+            transferNote: null,
+            senderName: null,
+          };
+        }
+        const v = await this.telegramAgent!.parseTransferReceiptImage(
+          downloaded.base64,
+          downloaded.mimeType,
+          rawText,
+        );
+        return {
+          index: idx + 1,
+          amount: v.amount,
+          receiptDate: v.receiptDate,
+          transferNote: v.transferNote,
+          senderName: v.senderName,
+        };
+      });
+      visionEntries.push(...parsedPhotos);
     }
-    if (finalNote) {
-      lines.push(`• Ghi chú: <i>${escapeHtml(finalNote)}</i>`);
+
+    const drafts: PendingDebtReceipt[] = [];
+    const skippedNotes: string[] = [];
+
+    if (visionEntries.length <= 1) {
+      const v = visionEntries[0];
+      let amount = Number(params.amount ?? 0);
+      if ((!amount || amount <= 0) && v?.amount && v.amount > 0) {
+        amount = v.amount;
+      }
+      const receiptDate =
+        params.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(params.receiptDate)
+          ? params.receiptDate
+          : v?.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(v.receiptDate)
+            ? v.receiptDate
+            : todayIso;
+
+      const { matchedCustomer, matchedLocation } = matchCustomerAndLocation(
+        params.customerQuery || '',
+        params.locationQuery || '',
+        [v?.transferNote, v?.senderName, rawText].filter(Boolean).join(' '),
+      );
+
+      if (!matchedCustomer) {
+        await transport.sendMessage(
+          chatId,
+          `⚠️ Em chưa nhận diện được tên <b>Khách hàng</b> hoặc <b>Địa điểm</b> trong hệ thống.\nAnh nhắn rõ tên khách hàng hoặc điểm giao (VD: <i>"Thu tiền GenZ Cinema Tân Khai từ 01/11 đến 15/11"</i>) nhé!`,
+        );
+        return;
+      }
+      if (!amount || amount <= 0) {
+        await transport.sendMessage(
+          chatId,
+          `⚠️ Em đã nhận diện khách <b>${escapeHtml(matchedCustomer.name)}</b>${matchedLocation ? ` (${escapeHtml(matchedLocation.name)})` : ''}, nhưng chưa đọc được <b>số tiền thu</b>.\nAnh gửi kèm ảnh biên lai chuyển khoản rõ số tiền hoặc nhắn thêm số tiền giúp em nhé!`,
+        );
+        return;
+      }
+
+      const finalNote =
+        [params.noteText, v?.transferNote]
+          .filter((s) => Boolean(s && s.trim()))
+          .join(' | ')
+          .slice(0, 480) || null;
+
+      drafts.push({
+        customerId: matchedCustomer.id,
+        customerName: matchedCustomer.name,
+        locationId: matchedLocation?.id ?? null,
+        locationName: matchedLocation?.name ?? null,
+        receiptDate,
+        periodFrom,
+        periodTo,
+        amount: Math.round(amount),
+        paymentMethod: params.paymentMethod === 'cash' ? 'cash' : 'transfer',
+        note: finalNote,
+      });
+    } else {
+      for (const v of visionEntries) {
+        if (!v.amount || v.amount <= 0) {
+          skippedNotes.push(`Ảnh #${v.index}: chưa đọc được số tiền`);
+          continue;
+        }
+        const { matchedCustomer, matchedLocation } = matchCustomerAndLocation(
+          params.customerQuery || '',
+          params.locationQuery || '',
+          [v.transferNote, v.senderName, rawText].filter(Boolean).join(' '),
+        );
+        if (!matchedCustomer) {
+          skippedNotes.push(
+            `Ảnh #${v.index} (${formatVnd(v.amount)}): chưa khớp tên khách hàng (${escapeHtml(v.senderName || v.transferNote || 'không rõ')})`,
+          );
+          continue;
+        }
+        const receiptDate =
+          v.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(v.receiptDate)
+            ? v.receiptDate
+            : params.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(params.receiptDate)
+              ? params.receiptDate
+              : todayIso;
+        const finalNote =
+          [v.transferNote, params.noteText && params.noteText !== rawText ? params.noteText : null]
+            .filter((s) => Boolean(s && s.trim()))
+            .join(' | ')
+            .slice(0, 480) || null;
+
+        drafts.push({
+          customerId: matchedCustomer.id,
+          customerName: matchedCustomer.name,
+          locationId: matchedLocation?.id ?? null,
+          locationName: matchedLocation?.name ?? null,
+          receiptDate,
+          periodFrom,
+          periodTo,
+          amount: Math.round(v.amount),
+          paymentMethod: params.paymentMethod === 'cash' ? 'cash' : 'transfer',
+          note: finalNote,
+        });
+      }
     }
-    lines.push(
-      '',
-      `📊 Công nợ hiện tại: <b>${formatVnd(currentDebt)}</b>`,
-      `↳ Sau khi duyệt: <b>${afterDebt <= 0 ? '0 đ (✅ Đã hết nợ!)' : formatVnd(afterDebt)}</b>`,
-      '',
-      `👇 Bấm duyệt để lưu Phiếu thu vào Báo cáo tháng:`,
-    );
+
+    if (drafts.length === 0) {
+      const reasonText =
+        skippedNotes.length > 0 ? `\n\n<b>Chi tiết:</b>\n• ${skippedNotes.join('\n• ')}` : '';
+      await transport.sendMessage(
+        chatId,
+        `⚠️ Em chưa khớp được phiếu thu hợp lệ nào từ ${fileIds.length} ảnh vừa gửi.${reasonText}\n\nAnh thử ghi kèm tên khách hàng giúp em nhé!`,
+      );
+      return;
+    }
+
+    const draftId = this.debtReceiptStore.create('pt', drafts);
+    const lines: string[] = [];
+
+    if (drafts.length === 1) {
+      const d = drafts[0];
+      const matchedCus = customers.find((c) => c.id === d.customerId);
+      const currentDebt = await this.reportsService.computeSingleCustomerDebt(
+        d.customerId,
+        Number(matchedCus?.openingDebt ?? 0),
+      );
+      const afterDebt = currentDebt - d.amount;
+
+      lines.push(
+        `💰 <b>XÁC NHẬN LẬP PHIẾU THU CÔNG NỢ</b>`,
+        `• Khách hàng: <b>${escapeHtml(d.customerName)}</b>`,
+        `• Địa điểm: <b>${escapeHtml(d.locationName || 'Tất cả điểm (Thu chung KH)')}</b>`,
+        `• Số tiền thu: <b>${formatVnd(d.amount)}</b>`,
+        `• Ngày thu: <b>${fmtIsoDate(d.receiptDate)}</b> (${d.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
+      );
+      if (d.periodFrom || d.periodTo) {
+        lines.push(
+          `• Kỳ công nợ: <b>${d.periodFrom ? fmtIsoDate(d.periodFrom) : '...'} → ${d.periodTo ? fmtIsoDate(d.periodTo) : '...'}</b>`,
+        );
+      }
+      if (d.note) {
+        lines.push(`• Ghi chú: <i>${escapeHtml(d.note)}</i>`);
+      }
+      lines.push(
+        '',
+        `📊 Công nợ hiện tại: <b>${formatVnd(currentDebt)}</b>`,
+        `↳ Sau khi duyệt: <b>${afterDebt <= 0 ? '0 đ (✅ Đã hết nợ!)' : formatVnd(afterDebt)}</b>`,
+      );
+    } else {
+      const totalBatch = drafts.reduce((s, d) => s + d.amount, 0);
+      lines.push(
+        `💰 <b>XÁC NHẬN LẬP ${drafts.length} PHIẾU THU CÔNG NỢ (TỪ ${fileIds.length} ẢNH)</b>`,
+        '',
+      );
+      drafts.forEach((d, idx) => {
+        lines.push(
+          `${idx + 1}. <b>${escapeHtml(d.customerName)}</b>${d.locationName ? ` (${escapeHtml(d.locationName)})` : ''} — <b>${formatVnd(d.amount)}</b>`,
+          `   ↳ Ngày: ${fmtIsoDate(d.receiptDate)}${d.note ? ` • <i>${escapeHtml(d.note.slice(0, 90))}</i>` : ''}`,
+        );
+      });
+      lines.push('', `🧾 Tổng thu đợt này: <b>${formatVnd(totalBatch)}</b>`);
+    }
+
+    if (skippedNotes.length > 0) {
+      lines.push('', `⚠️ <b>Ảnh chưa khớp (${skippedNotes.length}):</b>`);
+      skippedNotes.forEach((n) => lines.push(`• ${n}`));
+    }
+
+    lines.push('', `👇 Bấm duyệt để lưu vào Báo cáo tháng:`);
+
+    const confirmLabel =
+      drafts.length > 1
+        ? `✅ Duyệt & Lưu ${drafts.length} Phiếu Thu`
+        : '✅ Duyệt & Lưu Phiếu Thu';
 
     await transport.sendMessage(chatId, lines.join('\n'), {
       inline_keyboard: [
         [
           {
-            text: `✅ Duyệt & Lưu Phiếu Thu`,
+            text: confirmLabel,
             callback_data: `debtreceipt:confirm:${draftId}`,
           },
           { text: '❌ Hủy', callback_data: `debtreceipt:cancel:${draftId}` },
@@ -997,8 +1240,8 @@ export class TelegramWorkflowsService {
     if (!this.debtReceiptsService) {
       return '⚠️ Hệ thống phiếu thu chưa sẵn sàng.';
     }
-    const draft = this.debtReceiptStore.get(draftId);
-    if (!draft) {
+    const drafts = this.debtReceiptStore.get(draftId);
+    if (!drafts || drafts.length === 0) {
       return '⚠️ Phiếu thu nháp này đã hết hạn hoặc đã được xử lý trước đó.';
     }
     this.debtReceiptStore.delete(draftId);
@@ -1006,33 +1249,64 @@ export class TelegramWorkflowsService {
 
     try {
       const userId = await this.getDefaultAdminUserId();
-      const created = await this.debtReceiptsService.createReceipt(
-        {
-          customerId: draft.customerId,
-          locationId: draft.locationId,
-          receiptDate: draft.receiptDate,
-          periodFrom: draft.periodFrom,
-          periodTo: draft.periodTo,
-          amount: draft.amount,
-          paymentMethod: draft.paymentMethod,
-          note: draft.note,
-        },
-        userId,
-      );
+      const createdList: Array<{
+        code: string;
+        customerName: string;
+        locationName: string | null;
+        amount: number;
+        paymentMethod: string;
+        receiptDate: string;
+        periodFrom: string | null;
+        periodTo: string | null;
+      }> = [];
 
-      return [
-        `✅ <b>ĐÃ LƯU PHIẾU THU #${escapeHtml(created.code)}</b>`,
-        `• Khách hàng: <b>${escapeHtml(created.customerName)}</b>`,
-        `• Địa điểm: <b>${escapeHtml(created.locationName || 'Tất cả điểm')}</b>`,
-        `• Số tiền: <b>${formatVnd(created.amount)}</b> (${created.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
-        `• Ngày thu: <b>${fmtIsoDate(created.receiptDate)}</b>`,
-        created.periodFrom || created.periodTo
-          ? `• Kỳ công nợ: <b>${created.periodFrom ? fmtIsoDate(created.periodFrom) : '...'} → ${created.periodTo ? fmtIsoDate(created.periodTo) : '...'}</b>`
-          : '',
+      for (const draft of drafts) {
+        const created = await this.debtReceiptsService.createReceipt(
+          {
+            customerId: draft.customerId,
+            locationId: draft.locationId,
+            receiptDate: draft.receiptDate,
+            periodFrom: draft.periodFrom,
+            periodTo: draft.periodTo,
+            amount: draft.amount,
+            paymentMethod: draft.paymentMethod,
+            note: draft.note,
+          },
+          userId,
+        );
+        createdList.push(created);
+      }
+
+      if (createdList.length === 1) {
+        const created = createdList[0];
+        return [
+          `✅ <b>ĐÃ LƯU PHIẾU THU #${escapeHtml(created.code)}</b>`,
+          `• Khách hàng: <b>${escapeHtml(created.customerName)}</b>`,
+          `• Địa điểm: <b>${escapeHtml(created.locationName || 'Tất cả điểm')}</b>`,
+          `• Số tiền: <b>${formatVnd(created.amount)}</b> (${created.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`,
+          `• Ngày thu: <b>${fmtIsoDate(created.receiptDate)}</b>`,
+          created.periodFrom || created.periodTo
+            ? `• Kỳ công nợ: <b>${created.periodFrom ? fmtIsoDate(created.periodFrom) : '...'} → ${created.periodTo ? fmtIsoDate(created.periodTo) : '...'}</b>`
+            : '',
+          `• Người duyệt: <b>${escapeHtml(actor)}</b>`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+      }
+
+      const totalSaved = createdList.reduce((s, c) => s + Number(c.amount ?? 0), 0);
+      const lines = [
+        `✅ <b>ĐÃ LƯU ${createdList.length} PHIẾU THU CÔNG NỢ</b>`,
         `• Người duyệt: <b>${escapeHtml(actor)}</b>`,
-      ]
-        .filter(Boolean)
-        .join('\n');
+        '',
+        ...createdList.map(
+          (c, i) =>
+            `${i + 1}. <b>#${escapeHtml(c.code)}</b> — ${escapeHtml(c.customerName)}${c.locationName ? ` (${escapeHtml(c.locationName)})` : ''}: <b>${formatVnd(c.amount)}</b>`,
+        ),
+        '',
+        `🧾 Tổng đã lưu: <b>${formatVnd(totalSaved)}</b>`,
+      ];
+      return lines.join('\n');
     } catch (err: any) {
       return `⚠️ Lỗi khi lưu phiếu thu: ${escapeHtml(err?.message || 'Unknown error')}`;
     } finally {
@@ -1056,79 +1330,150 @@ export class TelegramWorkflowsService {
       note?: string;
     }>,
     rawText: string,
-    photoFileId?: string,
+    photoFileIds?: string | string[],
   ): Promise<void> {
     if (!this.expenseVouchersService) {
       await transport.sendMessage(chatId, '⚠️ Tính năng lập phiếu chi chưa được khởi tạo.');
       return;
     }
 
-    const inputItems = rawItems.length > 0 ? [...rawItems] : [{ title: rawText }];
-    let visionAmount: number | null = null;
-    let visionDate: string | null = null;
-    let visionNote: string | null = null;
+    const { ids: fileIds, truncated } = this.normalizePhotoFileIds(photoFileIds);
+    const configuredCategories = await this.getConfiguredExpenseCategories();
+    const todayIso = getVnTodayIso();
+    const normalizedItems: PendingExpenseVoucherItem[] = [];
+    const failedImages: number[] = [];
 
-    if (photoFileId && this.telegramAgent) {
+    if (fileIds.length > 1 && this.telegramAgent) {
+      const truncTag =
+        truncated > 0
+          ? ` (tối đa ${MAX_PHOTOS_PER_BATCH} ảnh/lượt, bỏ qua ${truncated} ảnh dư)`
+          : '';
       await transport.sendMessage(
         chatId,
-        '🔎 Đang đọc ảnh biên lai chuyển khoản để tạo phiếu chi...',
+        `🔎 Đang đọc <b>${fileIds.length} ảnh</b> biên lai / hóa đơn để lập phiếu chi...${truncTag}`,
       );
-      const downloaded = await transport.downloadPhotoAsBase64(photoFileId);
-      if (downloaded) {
-        const vision = await this.telegramAgent.parseTransferReceiptImage(
+
+      const visionList = await runWithConcurrency(fileIds, 3, async (fid, idx) => {
+        const downloaded = await transport.downloadPhotoAsBase64(fid);
+        if (!downloaded) return { idx: idx + 1, vision: null };
+        const vision = await this.telegramAgent!.parseTransferReceiptImage(
           downloaded.base64,
           downloaded.mimeType,
           rawText,
+          configuredCategories,
         );
-        visionAmount = vision.amount;
-        visionDate = vision.receiptDate;
-        visionNote = vision.transferNote;
-      }
-    }
-
-    const todayIso = getVnTodayIso();
-    const normalizedItems: PendingExpenseVoucherItem[] = [];
-
-    for (let i = 0; i < inputItems.length; i++) {
-      const p = inputItems[i];
-      let amount = Number(p.amount ?? 0);
-      if ((!amount || amount <= 0) && i === 0 && visionAmount && visionAmount > 0) {
-        amount = visionAmount;
-      }
-      if (!amount || amount <= 0) continue;
-
-      const expenseDate =
-        p.expenseDate && /^\d{4}-\d{2}-\d{2}$/.test(p.expenseDate)
-          ? p.expenseDate
-          : visionDate && /^\d{4}-\d{2}-\d{2}$/.test(visionDate)
-            ? visionDate
-            : todayIso;
-
-      const title = (p.title || '').trim() || rawText.trim();
-      if (!title) continue;
-
-      const category = (p.category || '').trim() || 'Khác';
-      const paymentMethod = p.paymentMethod === 'cash' ? 'cash' : 'transfer';
-      const note =
-        [p.note, i === 0 ? visionNote : null]
-          .filter((s) => Boolean(s && s.trim()))
-          .join(' | ')
-          .slice(0, 480) || null;
-
-      normalizedItems.push({
-        title,
-        category,
-        amount: Math.round(amount),
-        expenseDate,
-        paymentMethod,
-        note,
+        return { idx: idx + 1, vision };
       });
+
+      const defaultCategoryFromArgs = rawItems[0]?.category;
+      const defaultMethod: 'transfer' | 'cash' =
+        rawItems[0]?.paymentMethod === 'cash' ? 'cash' : 'transfer';
+
+      for (const entry of visionList) {
+        const v = entry.vision;
+        if (!v || !v.amount || v.amount <= 0) {
+          failedImages.push(entry.idx);
+          continue;
+        }
+        const expenseDate =
+          v.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(v.receiptDate)
+            ? v.receiptDate
+            : todayIso;
+        const title =
+          (v.transferNote || '').trim() ||
+          (v.recipientName ? `Chuyển khoản ${v.recipientName.trim()}` : '') ||
+          rawText.trim() ||
+          `Khoản chi (Ảnh #${entry.idx})`;
+        const category = this.resolveExpenseCategory(
+          v.suggestedCategory || defaultCategoryFromArgs,
+          configuredCategories,
+        );
+        const note =
+          [v.recipientName ? `Người nhận: ${v.recipientName}` : null, rawText.trim() || null]
+            .filter(Boolean)
+            .join(' | ')
+            .slice(0, 480) || null;
+
+        normalizedItems.push({
+          title,
+          category,
+          amount: Math.round(v.amount),
+          expenseDate,
+          paymentMethod: defaultMethod,
+          note,
+        });
+      }
+    } else {
+      const inputItems = rawItems.length > 0 ? [...rawItems] : [{ title: rawText }];
+      let visionAmount: number | null = null;
+      let visionDate: string | null = null;
+      let visionNote: string | null = null;
+      let visionCategory: string | null = null;
+
+      if (fileIds.length === 1 && this.telegramAgent) {
+        await transport.sendMessage(
+          chatId,
+          '🔎 Đang đọc ảnh biên lai chuyển khoản để tạo phiếu chi...',
+        );
+        const downloaded = await transport.downloadPhotoAsBase64(fileIds[0]);
+        if (downloaded) {
+          const vision = await this.telegramAgent.parseTransferReceiptImage(
+            downloaded.base64,
+            downloaded.mimeType,
+            rawText,
+            configuredCategories,
+          );
+          visionAmount = vision.amount;
+          visionDate = vision.receiptDate;
+          visionNote = vision.transferNote;
+          visionCategory = vision.suggestedCategory;
+        }
+      }
+
+      for (let i = 0; i < inputItems.length; i++) {
+        const p = inputItems[i];
+        let amount = Number(p.amount ?? 0);
+        if ((!amount || amount <= 0) && i === 0 && visionAmount && visionAmount > 0) {
+          amount = visionAmount;
+        }
+        if (!amount || amount <= 0) continue;
+
+        const expenseDate =
+          p.expenseDate && /^\d{4}-\d{2}-\d{2}$/.test(p.expenseDate)
+            ? p.expenseDate
+            : visionDate && /^\d{4}-\d{2}-\d{2}$/.test(visionDate)
+              ? visionDate
+              : todayIso;
+
+        const title = (p.title || '').trim() || visionNote || rawText.trim();
+        if (!title) continue;
+
+        const category = this.resolveExpenseCategory(
+          p.category || (i === 0 ? visionCategory : null),
+          configuredCategories,
+        );
+        const paymentMethod = p.paymentMethod === 'cash' ? 'cash' : 'transfer';
+        const note =
+          [p.note, i === 0 ? visionNote : null]
+            .filter((s) => Boolean(s && s.trim()))
+            .join(' | ')
+            .slice(0, 480) || null;
+
+        normalizedItems.push({
+          title,
+          category,
+          amount: Math.round(amount),
+          expenseDate,
+          paymentMethod,
+          note,
+        });
+      }
     }
 
     if (normalizedItems.length === 0) {
       await transport.sendMessage(
         chatId,
-        '⚠️ Em chưa đọc được khoản chi và số tiền hợp lệ.\nAnh nhắn rõ tên khoản chi + số tiền (VD: <i>"Cọc 1 triệu nồi đun đường"</i>) hoặc gửi kèm ảnh biên lai CK nhé!',
+        '⚠️ Em chưa đọc được khoản chi và số tiền hợp lệ.\nAnh nhắn rõ tên khoản chi + số tiền (VD: <i>"Cọc 1 triệu nồi đun đường"</i>) hoặc gửi kèm 1–10 ảnh biên lai CK rõ số tiền nhé!',
       );
       return;
     }
@@ -1173,6 +1518,13 @@ export class TelegramWorkflowsService {
         );
       });
       lines.push('', `🧾 Tổng đợt này: <b>${formatVnd(batchTotal)}</b>`);
+    }
+
+    if (failedImages.length > 0) {
+      lines.push(
+        '',
+        `⚠️ <i>Không đọc được số tiền ở ảnh số: ${failedImages.join(', ')}.</i>`,
+      );
     }
 
     lines.push(

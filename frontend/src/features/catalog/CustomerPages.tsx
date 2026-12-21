@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { ContactsOutlined, EnvironmentOutlined, TeamOutlined } from '@ant-design/icons';
+import {
+  ContactsOutlined,
+  EnvironmentOutlined,
+  ShoppingOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
 import { MasterDataListPage } from './MasterDataListPage';
 import { SalesPeopleManagerModal } from './SalesPeopleManagerModal';
+import { CustomerProductsModal } from './CustomerProductsModal';
 import { formatCurrencyVnd } from '../../lib/formatters';
 import {
   MASTER_KEYS,
@@ -21,8 +27,10 @@ import {
 export const CustomerListPage: React.FC = () => {
   const cus = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
   const locs = useMasterList<MasterLocation>(MASTER_KEYS.locations);
+  const [productModalCustomer, setProductModalCustomer] = useState<MasterCustomer | null>(null);
 
   return (
+    <>
     <MasterDataListPage<MasterCustomer>
       title="KHÁCH HÀNG"
       icon={<ContactsOutlined />}
@@ -66,6 +74,31 @@ export const CustomerListPage: React.FC = () => {
             </span>
           ),
         },
+        {
+          header: 'SP sử dụng',
+          align: 'center',
+          render: (r) => {
+            const count = r.allowedProductIds?.length ?? 0;
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setProductModalCustomer(r);
+                }}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                  count > 0
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+                title="Cài đặt danh sách sản phẩm khách hàng này sử dụng"
+              >
+                <ShoppingOutlined />
+                {count > 0 ? `${count} SP` : 'Tất cả SP'}
+              </button>
+            );
+          },
+        },
       ]}
       fields={[
         { key: 'code', label: 'Mã khách hàng', type: 'text', required: true },
@@ -97,6 +130,7 @@ export const CustomerListPage: React.FC = () => {
         openingDebt: Number(v.openingDebt) || 0,
         address: v.address.trim(),
         note: v.note.trim(),
+        allowedProductIds: old?.allowedProductIds ?? [],
         active: old?.active ?? true,
       })}
       onSave={cus.upsert}
@@ -105,6 +139,12 @@ export const CustomerListPage: React.FC = () => {
         return null;
       }}
     />
+    <CustomerProductsModal
+      open={Boolean(productModalCustomer)}
+      customer={productModalCustomer}
+      onClose={() => setProductModalCustomer(null)}
+    />
+    </>
   );
 };
 

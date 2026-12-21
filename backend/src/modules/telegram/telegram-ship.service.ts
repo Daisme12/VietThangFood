@@ -161,8 +161,8 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Tự động gửi lịch tổng đơn hàng & danh sách điểm giao NGÀY MAI vào Nhóm Ship lúc 23:31 giờ VN
-   * (cùng khung giờ tổng kết cuối ngày với Bot ERP chính).
+   * Tự động gửi lịch tổng đơn hàng & danh sách điểm giao NGÀY MAI vào Nhóm Ship lúc 22:00 giờ VN
+   * (ngay sau khi Bot ERP tự động chuyển các PGH chưa có PXK của hôm nay sang ngày mai lúc 21:55).
    */
   private startNightlyTomorrowOrdersScheduler(): void {
     const shipChatId = this.getShipChatId();
@@ -175,13 +175,13 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
       const minute = vnNow.getUTCMinutes();
       const todayIso = formatUtcIso(vnNow);
 
-      if (hour === 23 && minute === 31 && this.lastNightlyScheduleDate !== todayIso) {
+      if (hour === 22 && minute === 0 && this.lastNightlyScheduleDate !== todayIso) {
         this.lastNightlyScheduleDate = todayIso;
         try {
           await this.sendNightlyTomorrowOrdersSchedule();
         } catch (err: any) {
           this.logger.warn(
-            `Lỗi gửi lịch giao hàng ngày mai cho Nhóm Ship lúc 23:31: ${err?.message || err}`,
+            `Lỗi gửi lịch giao hàng ngày mai cho Nhóm Ship lúc 22:00: ${err?.message || err}`,
           );
         }
       }
@@ -197,7 +197,7 @@ export class TelegramShipService implements OnModuleInit, OnModuleDestroy {
     if (!chatId || !this.activeBotToken) return;
     const target = parseTargetDate('ngày mai');
     const report = await this.reportsService.buildShipOrdersScheduleReport(target);
-    const header = `🌙 <b>THÔNG BÁO TỰ ĐỘNG 23:31 — LỊCH GIAO NGÀY MAI</b>\n\n`;
+    const header = `🌙 <b>THÔNG BÁO TỰ ĐỘNG 22:00 — LỊCH GIAO NGÀY MAI</b>\n\n`;
     await this.sendMessage(chatId, `${header}${report}`, this.buildShipOrdersKeyboard());
   }
 

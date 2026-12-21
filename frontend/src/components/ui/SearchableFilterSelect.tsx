@@ -6,6 +6,7 @@ import {
   MASTER_KEYS,
   MasterCustomer,
   MasterLocation,
+  MasterRegion,
   MasterShipper,
   useMasterList,
 } from '../../lib/masterDataStore';
@@ -32,17 +33,26 @@ export function normalizeVnSearch(str: string): string {
 }
 
 /**
- * Hook dùng chung: Lấy TOÀN BỘ danh mục Khách hàng / Địa điểm / Ship đang hoạt động từ Master Store
- * (khi đã chọn Khách hàng → tự thu gọn Địa điểm theo Khách hàng đó; nếu để trống → hiện tất cả địa điểm).
+ * Hook dùng chung: Lấy TOÀN BỘ danh mục Khách hàng / Khu vực / Địa điểm / Ship / Người phụ trách đang hoạt động từ Master Store
+ * (khi đã chọn Khách hàng hoặc Khu vực → tự thu gọn Địa điểm tương ứng; nếu để trống → hiện tất cả địa điểm).
  */
-export function useMasterFilterOptions(selectedCustomer?: string): {
+export function useMasterFilterOptions(
+  selectedCustomer?: string,
+  selectedRegionId?: string,
+): {
   customers: FilterSelectOption[];
+  regions: FilterSelectOption[];
   locations: FilterSelectOption[];
   shippers: FilterSelectOption[];
   salesPeople: FilterSelectOption[];
   locationSalesPersonMap: Map<string, string>;
+  regionNameById: Map<string, string>;
+  locationRegionByName: Map<string, string>;
+  locationRegionById: Map<string, string>;
+  customerRegions: Map<string, Set<string>>;
 } {
   const { list: masterCustomers } = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
+  const { list: masterRegions } = useMasterList<MasterRegion>(MASTER_KEYS.regions);
   const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const { list: masterShippers } = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
   const { list: configuredSalesPeople } = useSalesPeople();
@@ -53,6 +63,7 @@ export function useMasterFilterOptions(selectedCustomer?: string): {
 
     const activeCustomers = masterCustomers.filter((c) => c.active !== false);
     const custIdToName = new Map(activeCustomers.map((c) => [String(c.id), c.name]));
+    const allCustIdToName = new Map(masterCustomers.map((c) => [String(c.id), c.name]));
 
     const customers: FilterSelectOption[] = activeCustomers
       .map((c) => ({
@@ -62,7 +73,39 @@ export function useMasterFilterOptions(selectedCustomer?: string): {
       }))
       .sort(sortByVi);
 
+    const regions: FilterSelectOption[] = masterRegions
+      .filter((r) => r.active !== false)
+      .map((r) => ({
+        value: String(r.id),
+        label: r.name,
+        subLabel: r.code || undefined,
+      }))
+      .sort(sortByVi);
+
+    const regionNameById = new Map<string, string>();
+    masterRegions.forEach((r) => regionNameById.set(String(r.id), r.name));
+
+    const locationRegionByName = new Map<string, string>();
+    const locationRegionById = new Map<string, string>();
+    const customerRegions = new Map<string, Set<string>>();
+
+    for (const loc of masterLocations) {
+      const rId = loc.regionId ? String(loc.regionId) : '';
+      if (!rId) continue;
+      locationRegionById.set(String(loc.id), rId);
+      if (loc.name) {
+        locationRegionByName.set(loc.name.trim().toLowerCase(), rId);
+      }
+      const cName = (allCustIdToName.get(String(loc.customerId)) || '').trim().toLowerCase();
+      if (cName) {
+        const set = customerRegions.get(cName) || new Set<string>();
+        set.add(rId);
+        customerRegions.set(cName, set);
+      }
+    }
+
     const targetCust = (selectedCustomer || '').trim().toLowerCase();
+    const targetRegion = (selectedRegionId || '').trim();
     const matchedCustObj = targetCust
       ? activeCustomers.find(
           (c) =>
@@ -74,6 +117,9 @@ export function useMasterFilterOptions(selectedCustomer?: string): {
     const locations: FilterSelectOption[] = masterLocations
       .filter((l) => {
         if (l.active === false) return false;
+        if (targetRegion && String(l.regionId || '') !== targetRegion) {
+          return false;
+        }
         if (!targetCust) return true;
         if (matchedCustObj && String(l.customerId) === String(matchedCustObj.id)) {
           return true;
@@ -126,13 +172,26 @@ export function useMasterFilterOptions(selectedCustomer?: string): {
       },
     ];
 
-    return { customers, locations, shippers, salesPeople, locationSalesPersonMap };
+    return {
+      customers,
+      regions,
+      locations,
+      shippers,
+      salesPeople,
+      locationSalesPersonMap,
+      regionNameById,
+      locationRegionByName,
+      locationRegionById,
+      customerRegions,
+    };
   }, [
     masterCustomers,
+    masterRegions,
     masterLocations,
     masterShippers,
     configuredSalesPeople,
     selectedCustomer,
+    selectedRegionId,
   ]);
 }
 

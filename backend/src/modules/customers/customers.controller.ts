@@ -6,6 +6,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { CustomersService } from './customers.service';
@@ -37,6 +38,24 @@ export class CustomersController {
     @Body() dto: UpdateCustomerDto,
   ) {
     return this.customersService.updateCustomer(id, dto);
+  }
+
+  @Get(':id/products')
+  async getCustomerProducts(@Param('id', ParseIntPipe) id: number) {
+    return this.customersService.getCustomerProducts(id);
+  }
+
+  @Put(':id/products')
+  async saveCustomerProducts(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { productIds?: number[] },
+  ) {
+    return this.customersService.saveCustomerProducts(id, body?.productIds ?? []);
+  }
+
+  @Get(':id/purchased-products')
+  async getCustomerPurchasedProductIds(@Param('id', ParseIntPipe) id: number) {
+    return this.customersService.getCustomerPurchasedProductIds(id);
   }
 
   @Post(':customerId/locations')

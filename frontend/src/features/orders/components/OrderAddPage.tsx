@@ -329,6 +329,7 @@ export const OrderAddPage: React.FC = () => {
   ]);
   const [productSearch, setProductSearch] = useState('');
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('Tất cả');
+  const [showAllProducts, setShowAllProducts] = useState<boolean>(false);
 
   // Danh sách sản phẩm đã chọn (rỗng khi tạo mới, chỉ nạp nếu từ Sửa đơn hoặc Sao chép đơn)
   const [selectedList, setSelectedList] = useState<SelectedProductItem[]>(() => {
@@ -371,6 +372,30 @@ export const OrderAddPage: React.FC = () => {
     () => (selectedLocationObj?.regionId ? String(selectedLocationObj.regionId) : ''),
     [selectedLocationObj],
   );
+
+  // Bộ sản phẩm cấu hình riêng theo khách hàng (từ bảng customer_products)
+  const selectedCustomerObj = useMemo(() => {
+    const targetCustomerId = customer || selectedLocationObj?.customerId || '';
+    if (!targetCustomerId) return null;
+    return (
+      masterCustomers.find(
+        (c) =>
+          c.id === targetCustomerId ||
+          c.name.toLowerCase() === targetCustomerId.toLowerCase(),
+      ) ?? null
+    );
+  }, [customer, selectedLocationObj, masterCustomers]);
+
+  const customerAllowedIdSet = useMemo(() => {
+    const ids = selectedCustomerObj?.allowedProductIds ?? [];
+    return new Set<string>(ids.map((id) => String(id)));
+  }, [selectedCustomerObj]);
+
+  const hasCustomerProductList = customerAllowedIdSet.size > 0;
+
+  React.useEffect(() => {
+    setShowAllProducts(false);
+  }, [selectedCustomerObj?.id]);
 
   const regionPriceByProductId = useMemo(() => {
     const map = new Map<string, number>();
@@ -434,11 +459,14 @@ export const OrderAddPage: React.FC = () => {
     [selectedList]
   );
 
-  // Lọc danh sách sản phẩm theo tìm kiếm và nhóm trà sữa (kèm áp giá theo khu vực khi tạo đơn mới)
+  // Lọc danh sách sản phẩm theo khách hàng, tìm kiếm và nhóm trà sữa (kèm áp giá theo khu vực khi tạo đơn mới)
   const filteredProducts = useMemo(() => {
     const q = productSearch.toLowerCase().trim();
     return masterProducts
       .filter((p) => {
+        if (hasCustomerProductList && !showAllProducts && !customerAllowedIdSet.has(String(p.id))) {
+          return false;
+        }
         const matchCat =
           selectedCategoryTab === 'Tất cả' || p.category === selectedCategoryTab;
         if (!matchCat) return false;
@@ -460,11 +488,45 @@ export const OrderAddPage: React.FC = () => {
       });
   }, [
     masterProducts,
+    hasCustomerProductList,
+    showAllProducts,
+    customerAllowedIdSet,
     productSearch,
     selectedCategoryTab,
     isEditMode,
     regionPriceByProductId,
   ]);
+
+  const handleAddAllCustomerProducts = () => {
+    if (!hasCustomerProductList) return;
+    const toAdd = masterProducts.filter(
+      (p) => customerAllowedIdSet.has(String(p.id)) && !selectedIdSet.has(p.id),
+    );
+    if (toAdd.length === 0) {
+      showNotify('info', 'Tất cả sản phẩm trong bộ của khách hàng đã có trong đơn.');
+      return;
+    }
+    setSelectedList((prev) => [
+      ...prev,
+      ...toAdd.map((product) => {
+        const effectivePrice =
+          !isEditMode && regionPriceByProductId.has(String(product.id))
+            ? regionPriceByProductId.get(String(product.id))!
+            : product.price;
+        return {
+          id: product.id,
+          name: product.name,
+          sku: product.sku,
+          category: product.category,
+          unit: product.unit,
+          quantity: 1,
+          price: effectivePrice,
+          vatRate: isVatDisabledForLocation ? 0 : product.vatRate,
+        };
+      }),
+    ]);
+    showNotify('success', `Đã thêm ${toAdd.length} sản phẩm trong bộ của ${selectedCustomerObj?.name}.`);
+  };
 
   // Toggle tick chọn sản phẩm
   const handleToggleProduct = (product: ProductMaster) => {
@@ -940,6 +1002,39 @@ export const OrderAddPage: React.FC = () => {
             </div>
 
             <div className="p-4 space-y-3 bg-white">
+              {hasCustomerProductList && selectedCustomerObj && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs">
+                  <div className="flex items-center gap-2 text-emerald-900">
+                    <span className="inline-flex h-5 items-center rounded-md bg-emerald-600 px-1.5 text-[10px] font-extrabold text-white">
+                      BỘ SP KHÁCH
+                    </span>
+                    <span>
+                      Đang lọc theo <strong>{customerAllowedIdSet.size} sản phẩm</strong> của{' '}
+                      <strong className="uppercase">{selectedCustomerObj.name}</strong>
+                      {selectedLocationRegionId ? ' (đã áp giá theo khu vực)' : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleAddAllCustomerProducts}
+                      className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      + Thêm hết bộ SP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllProducts((prev) => !prev)}
+                      className="rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100/60 text-emerald-800 px-2.5 py-1 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      {showAllProducts
+                        ? `Chỉ hiện ${customerAllowedIdSet.size} SP của khách`
+                        : `Hiện tất cả (${masterProducts.length} SP)`}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Ô TÌM KIẾM SẢN PHẨM */}
               <div className="relative">
                 <SearchOutlined className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none" />

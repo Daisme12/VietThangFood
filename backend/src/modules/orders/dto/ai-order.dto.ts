@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -31,9 +32,19 @@ export class ParseAiOrderDto {
   defaultLocationId?: number;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsPositive()
+  customerId?: number;
+
+  @IsOptional()
   @IsString()
   @MaxLength(20)
   orderDate?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isReturnExchange?: boolean;
 }
 
 export class AiAliasEntryDto {

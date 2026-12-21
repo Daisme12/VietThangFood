@@ -135,6 +135,7 @@ model Product {
   dailyKitchenPlans      DailyKitchenPlan[]
   productionReceiptItems ProductionReceiptItem[]
   regionPrices           ProductRegionPrice[]
+  customerProducts       CustomerProduct[]
 
   @@index([categoryId], map: "idx_products_category_id")
   @@index([isHidden], map: "idx_products_hidden")
@@ -214,12 +215,27 @@ model Customer {
   note           String?            @db.Text
   isHidden  Boolean            @default(false) @map("is_hidden")
   createdAt DateTime           @default(now()) @map("created_at") @db.DateTime(0)
-  locations    CustomerLocation[]
-  orders       Order[]
-  debtReceipts DebtReceipt[]
+  locations        CustomerLocation[]
+  orders           Order[]
+  debtReceipts     DebtReceipt[]
+  customerProducts CustomerProduct[]
 
   @@index([isHidden], map: "idx_customers_hidden")
   @@map("customers")
+}
+
+model CustomerProduct {
+  id         Int      @id @default(autoincrement())
+  customerId Int      @map("customer_id")
+  productId  Int      @map("product_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, productId], map: "uq_customer_products_cust_prod")
+  @@index([customerId], map: "idx_customer_products_customer_id")
+  @@index([productId], map: "idx_customer_products_product_id")
+  @@map("customer_products")
 }
 
 model CustomerLocation {
