@@ -268,7 +268,7 @@ export async function exportDebtWorkbook({
   const usedSheetNames = new Set<string>(['tổng thanh toán']);
 
   // =========================================================================
-  // SHEET 1: TỔNG THANH TOÁN (BẢNG TRÁI: NGÀY | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | ẢNH GIAO HÀNG | BẢNG PHẢI: ĐỊA ĐIỂM | TỔNG TIỀN)
+  // SHEET 1: TỔNG THANH TOÁN (NGÀY | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | ẢNH GIAO HÀNG)
   // =========================================================================
   const wsSummary = wb.addWorksheet('Tổng Thanh Toán');
   wsSummary.columns = [
@@ -278,10 +278,6 @@ export async function exportDebtWorkbook({
     { key: 'qtyDelivered', width: 14 },
     { key: 'qtyReturned', width: 14 },
     { key: 'slipImage', width: 18 },
-    { key: 'gap1', width: 4 },
-    { key: 'gap2', width: 4 },
-    { key: 'sumLoc', width: 32 },
-    { key: 'sumTotal', width: 20 },
   ];
 
   // Header Row 1 (Bảng bên trái A1:F1)
@@ -301,14 +297,12 @@ export async function exportDebtWorkbook({
     cell.border = THIN_BORDER;
   }
 
-  let grandTotalAll = 0;
   let grandDeliveredAll = 0;
   let grandReturnedAll = 0;
 
   locationGroups.forEach((locGroup) => {
     const startRowIdx = wsSummary.rowCount + 1;
     locGroup.days.forEach((day) => {
-      grandTotalAll += day.dayTotal;
       grandDeliveredAll += day.dayDeliveredQty;
       grandReturnedAll += day.dayReturnedQty;
 
@@ -478,61 +472,6 @@ export async function exportDebtWorkbook({
       cell.numFmt = NUM_FMT_MONEY;
     }
   }
-
-  // Bảng tổng hợp các địa điểm bên cạnh (Cột I & J, bắt đầu từ dòng 2)
-  const sideHeaderRowIdx = 2;
-  const sideHeaderG = wsSummary.getCell(sideHeaderRowIdx, 9);
-  const sideHeaderH = wsSummary.getCell(sideHeaderRowIdx, 10);
-  sideHeaderG.value = 'Địa điểm';
-  sideHeaderH.value = 'Tổng Tiền';
-  [sideHeaderG, sideHeaderH].forEach((cell) => {
-    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
-    cell.alignment = { vertical: 'middle', horizontal: 'center' };
-    cell.border = THIN_BORDER;
-  });
-
-  locationGroups.forEach((locGroup, idx) => {
-    const rIdx = sideHeaderRowIdx + 1 + idx;
-    const cellG = wsSummary.getCell(rIdx, 9);
-    const cellH = wsSummary.getCell(rIdx, 10);
-    cellG.value = locGroup.locationName;
-    cellG.font = { name: 'Calibri', size: 11 };
-    cellG.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-    cellG.border = THIN_BORDER;
-
-    cellH.value = Number(locGroup.locationTotal);
-    cellH.font = { name: 'Calibri', size: 11 };
-    cellH.alignment = { vertical: 'middle', horizontal: 'right' };
-    cellH.numFmt = NUM_FMT_MONEY;
-    cellH.border = THIN_BORDER;
-  });
-
-  const sideTotalRowIdx = sideHeaderRowIdx + 1 + locationGroups.length;
-  const sideTotalG = wsSummary.getCell(sideTotalRowIdx, 9);
-  const sideTotalH = wsSummary.getCell(sideTotalRowIdx, 10);
-  sideTotalG.value = 'TỔNG';
-  sideTotalH.value = Number(grandTotalAll);
-  [sideTotalG, sideTotalH].forEach((cell, i) => {
-    cell.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FFFFFF00' },
-    };
-    cell.font = {
-      name: 'Calibri',
-      size: 12,
-      bold: true,
-      color: { argb: 'FFFF0000' },
-    };
-    cell.alignment = {
-      vertical: 'middle',
-      horizontal: i === 1 ? 'right' : 'left',
-    };
-    cell.border = THIN_BORDER;
-    if (i === 1) {
-      cell.numFmt = NUM_FMT_MONEY;
-    }
-  });
 
   // =========================================================================
   // SHEET 2+: CHI TIẾT TỪNG ĐỊA ĐIỂM THEO NGÀY
