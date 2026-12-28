@@ -791,11 +791,13 @@ export async function exportDebtReconciliationWorkbook({
     lineBeforeVat: number;
     lineVat: number;
     vatRate: number;
+    slipImageUrl: string;
   }
 
   const lines: ReconLine[] = [];
   sortedOrders.forEach((ord) => {
     const locLabel = (ord.locationName || ord.customerName || 'Điểm giao').trim();
+    const slipImageUrl = (ord.slipImageUrl || '').trim();
     (ord.items || []).forEach((it) => {
       const qtyDel = Number(it.quantity) || 0;
       const qtyRet = Number(it.returnedQty) || 0;
@@ -820,6 +822,7 @@ export async function exportDebtReconciliationWorkbook({
         lineBeforeVat,
         lineVat,
         vatRate,
+        slipImageUrl,
       });
     });
   });
@@ -849,12 +852,13 @@ export async function exportDebtReconciliationWorkbook({
     { width: 11 }, // F: Số lượng
     { width: 14 }, // G: Đơn giá
     { width: 17 }, // H: Thành tiền
+    { width: 15 }, // I: Ảnh giao hàng (cột ngoài bảng chính)
   ];
 
-  // Row 1: Dải nhấn màu xanh đậm trên cùng
-  const accentRow = ws.addRow(['', '', '', '', '', '', '', '']);
+  // Row 1: Dải nhấn màu xanh đậm trên cùng (A1:I1)
+  const accentRow = ws.addRow(['', '', '', '', '', '', '', '', '']);
   accentRow.height = 6;
-  for (let c = 1; c <= 8; c++) {
+  for (let c = 1; c <= 9; c++) {
     accentRow.getCell(c).fill = {
       type: 'pattern',
       pattern: 'solid',
@@ -880,7 +884,7 @@ export async function exportDebtReconciliationWorkbook({
     console.warn('[debtExcelExport] Không thể tải logo để chèn vào Excel:', err);
   }
 
-  // Row 2–5: Thông tin hệ thống công ty (Cột B..D, nhường Cột A cho Logo) & Quốc hiệu (Cột E..H)
+  // Row 2–5: Thông tin hệ thống công ty (Cột B..D, nhường Cột A cho Logo) & Quốc hiệu (Cột E..I)
   const r2 = ws.addRow([
     null,
     {
@@ -895,10 +899,11 @@ export async function exportDebtReconciliationWorkbook({
     null,
     null,
     null,
+    null,
   ]);
   r2.height = 18;
   ws.mergeCells(r2.number, 2, r2.number, 4);
-  ws.mergeCells(r2.number, 5, r2.number, 8);
+  ws.mergeCells(r2.number, 5, r2.number, 9);
   r2.getCell(2).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
   r2.getCell(5).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
   r2.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
@@ -912,10 +917,11 @@ export async function exportDebtReconciliationWorkbook({
     null,
     null,
     null,
+    null,
   ]);
   r3.height = 18;
   ws.mergeCells(r3.number, 2, r3.number, 4);
-  ws.mergeCells(r3.number, 5, r3.number, 8);
+  ws.mergeCells(r3.number, 5, r3.number, 9);
   r3.getCell(2).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF334155' } };
   r3.getCell(2).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
   r3.getCell(5).font = { name: 'Calibri', size: 9.5, bold: true, underline: true, color: { argb: 'FF0F172A' } };
@@ -930,16 +936,17 @@ export async function exportDebtReconciliationWorkbook({
     null,
     null,
     null,
+    null,
   ]);
   r4.height = 18;
   ws.mergeCells(r4.number, 2, r4.number, 4);
-  ws.mergeCells(r4.number, 5, r4.number, 8);
+  ws.mergeCells(r4.number, 5, r4.number, 9);
   r4.getCell(2).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF334155' } };
   r4.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
   r4.getCell(5).font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF475569' } };
   r4.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
 
-  const r5 = ws.addRow([null, `Đại diện: ${companyInfo.representative || ''}`, null, null, null, null, null, null]);
+  const r5 = ws.addRow([null, `Đại diện: ${companyInfo.representative || ''}`, null, null, null, null, null, null, null]);
   r5.height = 17;
   ws.mergeCells(r5.number, 2, r5.number, 4);
   r5.getCell(2).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF334155' } };
@@ -950,13 +957,13 @@ export async function exportDebtReconciliationWorkbook({
   // Row 6–7: Tiêu đề BIÊN BẢN ĐỐI CHIẾU CÔNG NỢ
   const titleRow = ws.addRow(['BIÊN BẢN ĐỐI CHIẾU CÔNG NỢ']);
   titleRow.height = 26;
-  ws.mergeCells(titleRow.number, 1, titleRow.number, 8);
+  ws.mergeCells(titleRow.number, 1, titleRow.number, 9);
   titleRow.getCell(1).font = { name: 'Calibri', size: 15, bold: true, color: { argb: TEAL_DARK } };
   titleRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
 
   const periodRow = ws.addRow([`Kỳ đối chiếu: Từ ngày ${fromDisplay} đến hết ngày ${toDisplay}`]);
   periodRow.height = 19;
-  ws.mergeCells(periodRow.number, 1, periodRow.number, 8);
+  ws.mergeCells(periodRow.number, 1, periodRow.number, 9);
   periodRow.getCell(1).font = { name: 'Calibri', size: 10, italic: true, color: { argb: TEAL_DARK } };
   periodRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
 
@@ -967,17 +974,17 @@ export async function exportDebtReconciliationWorkbook({
     `Căn cứ vào biên bản giao nhận hàng hóa thực tế giữa hai bên. Hôm nay, ngày ${todayDisplay}, đại diện hai bên gồm có:`,
   ]);
   introRow.height = 18;
-  ws.mergeCells(introRow.number, 1, introRow.number, 8);
+  ws.mergeCells(introRow.number, 1, introRow.number, 9);
   introRow.getCell(1).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E293B' } };
 
   ws.addRow([]).height = 6;
 
-  // Header 2 Bên (Bên A & Bên B)
-  const partyHeaderRow = ws.addRow(['1. BÊN BÁN (BÊN A)', '', '', '', '2. BÊN MUA (BÊN B)', '', '', '']);
+  // Header 2 Bên (Bên A: A..D & Bên B: E..I)
+  const partyHeaderRow = ws.addRow(['1. BÊN BÁN (BÊN A)', '', '', '', '2. BÊN MUA (BÊN B)', '', '', '', '']);
   partyHeaderRow.height = 22;
   ws.mergeCells(partyHeaderRow.number, 1, partyHeaderRow.number, 4);
-  ws.mergeCells(partyHeaderRow.number, 5, partyHeaderRow.number, 8);
-  for (let c = 1; c <= 8; c++) {
+  ws.mergeCells(partyHeaderRow.number, 5, partyHeaderRow.number, 9);
+  for (let c = 1; c <= 9; c++) {
     const cell = partyHeaderRow.getCell(c);
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TEAL_DARK } };
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -994,11 +1001,11 @@ export async function exportDebtReconciliationWorkbook({
   ];
 
   partyRowsData.forEach(([lA, vA, lB, vB], idx) => {
-    const pr = ws.addRow([lA, vA, '', '', lB, vB, '', '']);
+    const pr = ws.addRow([lA, vA, '', '', lB, vB, '', '', '']);
     pr.height = 19;
     ws.mergeCells(pr.number, 2, pr.number, 4);
-    ws.mergeCells(pr.number, 6, pr.number, 8);
-    for (let c = 1; c <= 8; c++) {
+    ws.mergeCells(pr.number, 6, pr.number, 9);
+    for (let c = 1; c <= 9; c++) {
       const cell = pr.getCell(c);
       cell.border = BORDER_SLATE;
       cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
@@ -1016,10 +1023,10 @@ export async function exportDebtReconciliationWorkbook({
   // Section 3 Title
   const sec3Row = ws.addRow(['3. BẢNG KÊ CHI TIẾT HÀNG HÓA GIAO NHẬN TRONG KỲ']);
   sec3Row.height = 20;
-  ws.mergeCells(sec3Row.number, 1, sec3Row.number, 8);
+  ws.mergeCells(sec3Row.number, 1, sec3Row.number, 9);
   sec3Row.getCell(1).font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: TEAL_DARK } };
 
-  // Table Header
+  // Table Header (cột 1..8 là bảng chính, cột 9 là cột Ảnh giao hàng ở ngoài)
   const tblHeaderRow = ws.addRow([
     'STT',
     'Ngày giao',
@@ -1029,9 +1036,10 @@ export async function exportDebtReconciliationWorkbook({
     'Số lượng',
     'Đơn giá',
     'Thành tiền',
+    'Ảnh giao hàng',
   ]);
   tblHeaderRow.height = 24;
-  for (let c = 1; c <= 8; c++) {
+  for (let c = 1; c <= 9; c++) {
     const cell = tblHeaderRow.getCell(c);
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TEAL_DARK } };
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -1042,12 +1050,18 @@ export async function exportDebtReconciliationWorkbook({
   let totalQty = 0;
   let totalBeforeVat = 0;
   let totalVat = 0;
+  const vatByRate = new Map<number, number>();
 
   const dataStartRow = ws.rowCount + 1;
   lines.forEach((line, idx) => {
     totalQty += line.qty;
     totalBeforeVat += line.lineBeforeVat;
     totalVat += line.lineVat;
+    if (line.vatRate > 0) {
+      vatByRate.set(line.vatRate, (vatByRate.get(line.vatRate) || 0) + line.lineVat);
+    }
+
+    const isFirstOfOrder = idx === 0 || lines[idx - 1].orderKey !== line.orderKey;
 
     const r = ws.addRow([
       idx + 1,
@@ -1058,6 +1072,7 @@ export async function exportDebtReconciliationWorkbook({
       Number(line.qty),
       Number(line.unitPrice),
       Number(line.lineBeforeVat),
+      '',
     ]);
     r.height = 20;
 
@@ -1079,9 +1094,28 @@ export async function exportDebtReconciliationWorkbook({
         cell.numFmt = NUM_FMT_MONEY;
       }
     }
+
+    const imgCell = r.getCell(9);
+    imgCell.border = BORDER_SLATE;
+    imgCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    if (isFirstOfOrder && line.slipImageUrl) {
+      imgCell.value = {
+        text: 'Xem ảnh',
+        hyperlink: line.slipImageUrl,
+        tooltip: line.slipImageUrl,
+      };
+      imgCell.font = {
+        name: 'Calibri',
+        size: 9.5,
+        color: { argb: 'FF1D4ED8' },
+        underline: true,
+      };
+    } else {
+      imgCell.font = { name: 'Calibri', size: 9.5 };
+    }
   });
 
-  // Merge cột Khách hàng / Điểm giao (Col 3) và cột Ngày giao (Col 2 trong cùng Điểm giao)
+  // Merge cột Khách hàng / Điểm giao (Col 3), cột Ngày giao (Col 2) và cột Ảnh giao hàng (Col 9)
   if (lines.length > 0) {
     let i = 0;
     while (i < lines.length) {
@@ -1093,7 +1127,7 @@ export async function exportDebtReconciliationWorkbook({
         ws.mergeCells(dataStartRow + i, 3, dataStartRow + j - 1, 3);
       }
 
-      // Trong nhóm Điểm giao [i..j-1], merge Ngày giao (Col 2) theo TỪNG PHIẾU (không gộp 2 phiếu khác nhau cùng ngày)
+      // Trong nhóm Điểm giao [i..j-1], merge Ngày giao (Col 2) & Ảnh giao hàng (Col 9) theo TỪNG PHIẾU
       let dStart = i;
       while (dStart < j) {
         let dEnd = dStart + 1;
@@ -1102,6 +1136,14 @@ export async function exportDebtReconciliationWorkbook({
         }
         if (dEnd - 1 > dStart) {
           ws.mergeCells(dataStartRow + dStart, 2, dataStartRow + dEnd - 1, 2);
+          ws.mergeCells(dataStartRow + dStart, 9, dataStartRow + dEnd - 1, 9);
+          for (let r = dataStartRow + dStart; r <= dataStartRow + dEnd - 1; r++) {
+            ws.getCell(r, 9).border = BORDER_SLATE;
+          }
+          ws.getCell(dataStartRow + dStart, 9).alignment = {
+            vertical: 'middle',
+            horizontal: 'center',
+          };
         }
         dStart = dEnd;
       }
@@ -1121,7 +1163,7 @@ export async function exportDebtReconciliationWorkbook({
       const bodyRowCount = Math.max(1, tableEndRow - dataStartRow + 1);
       const rowHeightPx = 26.7; // 20pt ≈ 26.7px
       const tableHeightPx = bodyRowCount * rowHeightPx;
-      const colWidths = [10, 13, 22, 28, 10, 11, 14, 17];
+      const colWidths = [10, 13, 22, 28, 10, 11, 14, 17, 15];
       const pxPerChar = 7.2;
       const totalTableWidthPx = colWidths.reduce((s, w) => s + w * pxPerChar, 0);
 
@@ -1160,8 +1202,7 @@ export async function exportDebtReconciliationWorkbook({
   }
 
   const grandTotal = totalBeforeVat + totalVat;
-  const avgVatRate =
-    totalBeforeVat > 0 ? Math.round((totalVat / totalBeforeVat) * 100) : 0;
+  const vatEntries = Array.from(vatByRate.entries()).sort(([a], [b]) => a - b);
 
   // Dòng cộng 1: Cộng tiền hàng (chưa bao gồm thuế GTGT)
   const subRow = ws.addRow([
@@ -1173,10 +1214,11 @@ export async function exportDebtReconciliationWorkbook({
     Number(totalQty),
     '',
     Number(totalBeforeVat),
+    '',
   ]);
   subRow.height = 22;
   ws.mergeCells(subRow.number, 1, subRow.number, 5);
-  for (let c = 1; c <= 8; c++) {
+  for (let c = 1; c <= 9; c++) {
     const cell = subRow.getCell(c);
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TEAL_LIGHT } };
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: TEAL_DARK } };
@@ -1192,32 +1234,41 @@ export async function exportDebtReconciliationWorkbook({
     }
   }
 
-  // Dòng cộng 2: Thuế giá trị gia tăng (VAT)
-  const vatRow = ws.addRow([
-    'Thuế giá trị gia tăng (VAT):',
-    '',
-    '',
-    '',
-    '',
-    '',
-    `${avgVatRate}%`,
-    Number(totalVat),
-  ]);
-  vatRow.height = 21;
-  ws.mergeCells(vatRow.number, 1, vatRow.number, 6);
-  for (let c = 1; c <= 8; c++) {
-    const cell = vatRow.getCell(c);
-    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
-    cell.border = BORDER_SLATE;
-    if (c === 1 || c === 8) {
-      cell.alignment = { vertical: 'middle', horizontal: 'right' };
-    } else if (c === 7) {
-      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  // Dòng cộng 2: Tách riêng từng mức thuế giá trị gia tăng (VAT 8%, VAT 10%...)
+  const vatRowsToRender: Array<[number, number]> =
+    vatEntries.length > 0 ? vatEntries : [[0, 0]];
+  vatRowsToRender.forEach(([rate, vatAmt]) => {
+    const label =
+      rate > 0
+        ? `Thuế giá trị gia tăng (VAT ${rate}%):`
+        : 'Thuế giá trị gia tăng (VAT):';
+    const vatRow = ws.addRow([
+      label,
+      '',
+      '',
+      '',
+      '',
+      '',
+      `${rate}%`,
+      Number(vatAmt),
+      '',
+    ]);
+    vatRow.height = 21;
+    ws.mergeCells(vatRow.number, 1, vatRow.number, 6);
+    for (let c = 1; c <= 9; c++) {
+      const cell = vatRow.getCell(c);
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+      cell.border = BORDER_SLATE;
+      if (c === 1 || c === 8) {
+        cell.alignment = { vertical: 'middle', horizontal: 'right' };
+      } else if (c === 7) {
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      }
+      if (c === 8) {
+        cell.numFmt = NUM_FMT_MONEY;
+      }
     }
-    if (c === 8) {
-      cell.numFmt = NUM_FMT_MONEY;
-    }
-  }
+  });
 
   // Dòng cộng 3: TỔNG CỘNG TIỀN THANH TOÁN (ĐÃ BAO GỒM VAT)
   const grandRow = ws.addRow([
@@ -1229,10 +1280,11 @@ export async function exportDebtReconciliationWorkbook({
     '',
     '',
     Number(grandTotal),
+    '',
   ]);
   grandRow.height = 24;
   ws.mergeCells(grandRow.number, 1, grandRow.number, 7);
-  for (let c = 1; c <= 8; c++) {
+  for (let c = 1; c <= 9; c++) {
     const cell = grandRow.getCell(c);
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ROSE_LIGHT } };
     cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: RED_DARK } };
@@ -1251,7 +1303,7 @@ export async function exportDebtReconciliationWorkbook({
     `Số tiền viết bằng chữ: ${convertNumberToVietnameseWords(grandTotal)}`,
   ]);
   wordsRow.height = 20;
-  ws.mergeCells(wordsRow.number, 1, wordsRow.number, 8);
+  ws.mergeCells(wordsRow.number, 1, wordsRow.number, 9);
   wordsRow.getCell(1).font = { name: 'Calibri', size: 9.5, italic: true, bold: true, color: { argb: 'FF1E293B' } };
   wordsRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
 
@@ -1260,33 +1312,33 @@ export async function exportDebtReconciliationWorkbook({
   // Section 4: Xác nhận và kết luận đối chiếu
   const sec4Row = ws.addRow(['4. XÁC NHẬN VÀ KẾT LUẬN ĐỐI CHIẾU']);
   sec4Row.height = 20;
-  ws.mergeCells(sec4Row.number, 1, sec4Row.number, 8);
+  ws.mergeCells(sec4Row.number, 1, sec4Row.number, 9);
   sec4Row.getCell(1).font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: TEAL_DARK } };
 
   const confirmTextRow = ws.addRow([
     `Tính đến hết ngày ${toDisplay}, ${buyerName} (Bên B) xác nhận còn nợ ${companyInfo.companyName.toUpperCase()} (Bên A) tổng số tiền như bảng kê trên. Biên bản được lập thành 02 bản có giá trị pháp lý như nhau, mỗi bên giữ 01 bản làm cơ sở thanh toán.`,
   ]);
   confirmTextRow.height = 30;
-  ws.mergeCells(confirmTextRow.number, 1, confirmTextRow.number, 8);
+  ws.mergeCells(confirmTextRow.number, 1, confirmTextRow.number, 9);
   confirmTextRow.getCell(1).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E293B' } };
   confirmTextRow.getCell(1).alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
 
   ws.addRow([]).height = 8;
 
-  // Chữ ký 2 bên
-  const sigHeaderRow = ws.addRow(['ĐẠI DIỆN BÊN BÁN (BÊN A)', '', '', '', 'ĐẠI DIỆN BÊN MUA (BÊN B)', '', '', '']);
+  // Chữ ký 2 bên (A..D & E..I)
+  const sigHeaderRow = ws.addRow(['ĐẠI DIỆN BÊN BÁN (BÊN A)', '', '', '', 'ĐẠI DIỆN BÊN MUA (BÊN B)', '', '', '', '']);
   sigHeaderRow.height = 19;
   ws.mergeCells(sigHeaderRow.number, 1, sigHeaderRow.number, 4);
-  ws.mergeCells(sigHeaderRow.number, 5, sigHeaderRow.number, 8);
+  ws.mergeCells(sigHeaderRow.number, 5, sigHeaderRow.number, 9);
   sigHeaderRow.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
   sigHeaderRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
   sigHeaderRow.getCell(5).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
   sigHeaderRow.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
 
-  const sigSubRow = ws.addRow(['(Ký, ghi rõ họ tên và đóng dấu)', '', '', '', '(Ký, ghi rõ họ tên và đóng dấu)', '', '', '']);
+  const sigSubRow = ws.addRow(['(Ký, ghi rõ họ tên và đóng dấu)', '', '', '', '(Ký, ghi rõ họ tên và đóng dấu)', '', '', '', '']);
   sigSubRow.height = 17;
   ws.mergeCells(sigSubRow.number, 1, sigSubRow.number, 4);
-  ws.mergeCells(sigSubRow.number, 5, sigSubRow.number, 8);
+  ws.mergeCells(sigSubRow.number, 5, sigSubRow.number, 9);
   sigSubRow.getCell(1).font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF64748B' } };
   sigSubRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
   sigSubRow.getCell(5).font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF64748B' } };
