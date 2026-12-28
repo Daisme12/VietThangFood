@@ -9,114 +9,202 @@ import {
   showcasePublicRoutes,
 } from '../showcase/showcaseRoutes';
 
+const CHUNK_RELOAD_KEY = 'vietthang_chunk_reload_at';
+
+function tryReloadForStaleChunk(): boolean {
+  try {
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+    if (Date.now() - last < 15_000) return false;
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+  } catch {
+    // ignore storage errors
+  }
+  window.location.reload();
+  return true;
+}
+
+/**
+ * Bọc React.lazy cho named export:
+ * - Khi tab cũ gọi file chunk hash đã bị thay sau đợt deploy mới, Vite `vite:preloadError`
+ *   có thể resolve `undefined` trước khi trình duyệt kịp reload.
+ * - Tránh lỗi `Cannot read properties of undefined (reading '...')` bằng cách reload sạch
+ *   và giữ Suspense chờ trang tải lại.
+ */
+function lazyNamed<T extends Record<string, any>, K extends keyof T>(
+  importer: () => Promise<T | undefined>,
+  exportName: K,
+) {
+  return lazy(async () => {
+    try {
+      const mod = await importer();
+      if (mod && mod[exportName]) {
+        return { default: mod[exportName] };
+      }
+      if (tryReloadForStaleChunk()) {
+        return new Promise<{ default: T[K] }>(() => {});
+      }
+      throw new Error(
+        `Không thể tải module "${String(exportName)}" do phiên bản mới vừa được cập nhật. Vui lòng tải lại trang (F5).`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (
+        /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk/i.test(
+          msg,
+        ) &&
+        tryReloadForStaleChunk()
+      ) {
+        return new Promise<{ default: T[K] }>(() => {});
+      }
+      throw err;
+    }
+  });
+}
+
 // Lazy-load toàn bộ các trang chức năng để giảm ~70% dung lượng tải ban đầu
-const DeliverySlipListPage = lazy(() =>
-  import('../features/orders/components/DeliverySlipListPage').then((m) => ({ default: m.DeliverySlipListPage })),
+const DeliverySlipListPage = lazyNamed(
+  () => import('../features/orders/components/DeliverySlipListPage'),
+  'DeliverySlipListPage',
 );
-const OrderAddPage = lazy(() =>
-  import('../features/orders/components/OrderAddPage').then((m) => ({ default: m.OrderAddPage })),
+const OrderAddPage = lazyNamed(
+  () => import('../features/orders/components/OrderAddPage'),
+  'OrderAddPage',
 );
-const AiOrderImportPage = lazy(() =>
-  import('../features/orders/components/AiOrderImportModal').then((m) => ({ default: m.AiOrderImportPage })),
+const AiOrderImportPage = lazyNamed(
+  () => import('../features/orders/components/AiOrderImportModal'),
+  'AiOrderImportPage',
 );
-const PxkSlipScanPage = lazy(() =>
-  import('../features/orders/components/PxkSlipScanPage').then((m) => ({ default: m.PxkSlipScanPage })),
+const PxkSlipScanPage = lazyNamed(
+  () => import('../features/orders/components/PxkSlipScanPage'),
+  'PxkSlipScanPage',
 );
-const InventoryModuleView = lazy(() =>
-  import('../features/inventory/components/InventoryModuleView').then((m) => ({ default: m.InventoryModuleView })),
+const InventoryModuleView = lazyNamed(
+  () => import('../features/inventory/components/InventoryModuleView'),
+  'InventoryModuleView',
 );
-const PurchaseReceiptPage = lazy(() =>
-  import('../features/inventory/components/PurchaseReceiptPage').then((m) => ({ default: m.PurchaseReceiptPage })),
+const PurchaseReceiptPage = lazyNamed(
+  () => import('../features/inventory/components/PurchaseReceiptPage'),
+  'PurchaseReceiptPage',
 );
-const PurchaseReceiptAddPage = lazy(() =>
-  import('../features/inventory/components/PurchaseReceiptAddPage').then((m) => ({ default: m.PurchaseReceiptAddPage })),
+const PurchaseReceiptAddPage = lazyNamed(
+  () => import('../features/inventory/components/PurchaseReceiptAddPage'),
+  'PurchaseReceiptAddPage',
 );
-const ProductionReceiptPage = lazy(() =>
-  import('../features/inventory/components/ProductionReceiptPage').then((m) => ({ default: m.ProductionReceiptPage })),
+const ProductionReceiptPage = lazyNamed(
+  () => import('../features/inventory/components/ProductionReceiptPage'),
+  'ProductionReceiptPage',
 );
-const DailyStocktakePage = lazy(() =>
-  import('../features/inventory/components/DailyStocktakePage').then((m) => ({ default: m.DailyStocktakePage })),
+const DailyStocktakePage = lazyNamed(
+  () => import('../features/inventory/components/DailyStocktakePage'),
+  'DailyStocktakePage',
 );
-const InventoryReportPage = lazy(() =>
-  import('../features/inventory/components/InventoryReportPage').then((m) => ({ default: m.InventoryReportPage })),
+const InventoryReportPage = lazyNamed(
+  () => import('../features/inventory/components/InventoryReportPage'),
+  'InventoryReportPage',
 );
-const InventoryOverview = lazy(() =>
-  import('../features/inventory/components/InventoryOverview').then((m) => ({ default: m.InventoryOverview })),
+const InventoryOverview = lazyNamed(
+  () => import('../features/inventory/components/InventoryOverview'),
+  'InventoryOverview',
 );
-const ReportsModuleView = lazy(() =>
-  import('../features/reports/components/ReportsModuleView').then((m) => ({ default: m.ReportsModuleView })),
+const ReportsModuleView = lazyNamed(
+  () => import('../features/reports/components/ReportsModuleView'),
+  'ReportsModuleView',
 );
-const RevenueReportPage = lazy(() =>
-  import('../features/reports/components/RevenueReportPage').then((m) => ({ default: m.RevenueReportPage })),
+const RevenueReportPage = lazyNamed(
+  () => import('../features/reports/components/RevenueReportPage'),
+  'RevenueReportPage',
 );
-const CustomerDebtReportPage = lazy(() =>
-  import('../features/reports/components/CustomerDebtReportPage').then((m) => ({ default: m.CustomerDebtReportPage })),
+const CustomerDebtReportPage = lazyNamed(
+  () => import('../features/reports/components/CustomerDebtReportPage'),
+  'CustomerDebtReportPage',
 );
-const MonthlyFinancialReportPage = lazy(() =>
-  import('../features/reports/components/MonthlyFinancialReportPage').then((m) => ({ default: m.MonthlyFinancialReportPage })),
+const MonthlyFinancialReportPage = lazyNamed(
+  () => import('../features/reports/components/MonthlyFinancialReportPage'),
+  'MonthlyFinancialReportPage',
 );
-const CompanyConfigPage = lazy(() =>
-  import('../features/settings/components/CompanyConfigPage').then((m) => ({ default: m.CompanyConfigPage })),
+const CompanyConfigPage = lazyNamed(
+  () => import('../features/settings/components/CompanyConfigPage'),
+  'CompanyConfigPage',
 );
-const VatConfigPage = lazy(() =>
-  import('../features/settings/components/VatConfigPage').then((m) => ({ default: m.VatConfigPage })),
+const VatConfigPage = lazyNamed(
+  () => import('../features/settings/components/VatConfigPage'),
+  'VatConfigPage',
 );
-const KitchenProductionPage = lazy(() =>
-  import('../features/kitchen/KitchenProductionPage').then((m) => ({ default: m.KitchenProductionPage })),
+const KitchenProductionPage = lazyNamed(
+  () => import('../features/kitchen/KitchenProductionPage'),
+  'KitchenProductionPage',
 );
-const KitchenBatchConversionPage = lazy(() =>
-  import('../features/kitchen/KitchenBatchConversionPage').then((m) => ({ default: m.KitchenBatchConversionPage })),
+const KitchenBatchConversionPage = lazyNamed(
+  () => import('../features/kitchen/KitchenBatchConversionPage'),
+  'KitchenBatchConversionPage',
 );
-const CatalogModuleView = lazy(() =>
-  import('../features/catalog/CatalogModuleView').then((m) => ({ default: m.CatalogModuleView })),
+const CatalogModuleView = lazyNamed(
+  () => import('../features/catalog/CatalogModuleView'),
+  'CatalogModuleView',
 );
-const ProductListPage = lazy(() =>
-  import('../features/catalog/ProductListPage').then((m) => ({ default: m.ProductListPage })),
+const ProductListPage = lazyNamed(
+  () => import('../features/catalog/ProductListPage'),
+  'ProductListPage',
 );
-const CategoryListPage = lazy(() =>
-  import('../features/catalog/CategoryListPage').then((m) => ({ default: m.CategoryListPage })),
+const CategoryListPage = lazyNamed(
+  () => import('../features/catalog/CategoryListPage'),
+  'CategoryListPage',
 );
-const SupplierListPage = lazy(() =>
-  import('../features/catalog/SupplierListPage').then((m) => ({ default: m.SupplierListPage })),
+const SupplierListPage = lazyNamed(
+  () => import('../features/catalog/SupplierListPage'),
+  'SupplierListPage',
 );
-const CustomersModuleView = lazy(() =>
-  import('../features/catalog/moduleViews').then((m) => ({ default: m.CustomersModuleView })),
+const CustomersModuleView = lazyNamed(
+  () => import('../features/catalog/moduleViews'),
+  'CustomersModuleView',
 );
-const MaterialsModuleView = lazy(() =>
-  import('../features/catalog/moduleViews').then((m) => ({ default: m.MaterialsModuleView })),
+const MaterialsModuleView = lazyNamed(
+  () => import('../features/catalog/moduleViews'),
+  'MaterialsModuleView',
 );
-const ProductionModuleView = lazy(() =>
-  import('../features/catalog/moduleViews').then((m) => ({ default: m.ProductionModuleView })),
+const ProductionModuleView = lazyNamed(
+  () => import('../features/catalog/moduleViews'),
+  'ProductionModuleView',
 );
-const CustomerListPage = lazy(() =>
-  import('../features/catalog/CustomerPages').then((m) => ({ default: m.CustomerListPage })),
+const CustomerListPage = lazyNamed(
+  () => import('../features/catalog/CustomerPages'),
+  'CustomerListPage',
 );
-const LocationListPage = lazy(() =>
-  import('../features/catalog/CustomerPages').then((m) => ({ default: m.LocationListPage })),
+const LocationListPage = lazyNamed(
+  () => import('../features/catalog/CustomerPages'),
+  'LocationListPage',
 );
-const RegionListPage = lazy(() =>
-  import('../features/catalog/RegionListPage').then((m) => ({ default: m.RegionListPage })),
+const RegionListPage = lazyNamed(
+  () => import('../features/catalog/RegionListPage'),
+  'RegionListPage',
 );
-const RegionPriceListPage = lazy(() =>
-  import('../features/catalog/RegionPriceListPage').then((m) => ({ default: m.RegionPriceListPage })),
+const RegionPriceListPage = lazyNamed(
+  () => import('../features/catalog/RegionPriceListPage'),
+  'RegionPriceListPage',
 );
-const ShipperListPage = lazy(() =>
-  import('../features/catalog/ShipperListPage').then((m) => ({ default: m.ShipperListPage })),
+const ShipperListPage = lazyNamed(
+  () => import('../features/catalog/ShipperListPage'),
+  'ShipperListPage',
 );
-const MaterialListPage = lazy(() =>
-  import('../features/catalog/MaterialBomPages').then((m) => ({ default: m.MaterialListPage })),
+const MaterialListPage = lazyNamed(
+  () => import('../features/catalog/MaterialBomPages'),
+  'MaterialListPage',
 );
-const BomListPage = lazy(() =>
-  import('../features/catalog/MaterialBomPages').then((m) => ({ default: m.BomListPage })),
+const BomListPage = lazyNamed(
+  () => import('../features/catalog/MaterialBomPages'),
+  'BomListPage',
 );
-const UserListPage = lazy(() =>
-  import('../features/catalog/UserListPage').then((m) => ({ default: m.UserListPage })),
+const UserListPage = lazyNamed(
+  () => import('../features/catalog/UserListPage'),
+  'UserListPage',
 );
-const ProductionRecordPage = lazy(() =>
-  import('../features/catalog/ProductionRecordPage').then((m) => ({ default: m.ProductionRecordPage })),
+const ProductionRecordPage = lazyNamed(
+  () => import('../features/catalog/ProductionRecordPage'),
+  'ProductionRecordPage',
 );
-const UserGuidePage = lazy(() =>
-  import('../features/guide/UserGuidePage').then((m) => ({ default: m.UserGuidePage })),
+const UserGuidePage = lazyNamed(
+  () => import('../features/guide/UserGuidePage'),
+  'UserGuidePage',
 );
 
 const PageLoader: React.FC = () => (

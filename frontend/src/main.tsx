@@ -21,8 +21,9 @@ const isChunkLoadError = (msg: string) =>
     msg,
   );
 
-window.addEventListener('vite:preloadError', (event) => {
-  event.preventDefault();
+window.addEventListener('vite:preloadError', () => {
+  // Không gọi event.preventDefault() vì Vite sẽ resolve dynamic import thành `undefined`
+  // thay vì reject, dễ gây lỗi `Cannot read properties of undefined` trước khi kịp reload.
   reloadOnceOnStaleChunk();
 });
 

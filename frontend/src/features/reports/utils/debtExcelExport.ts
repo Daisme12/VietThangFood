@@ -150,6 +150,8 @@ export async function exportDebtWorkbook({
     qtyReturned: number;
     unitPrice: number;
     vatRate: number;
+    amountBeforeVat: number;
+    vatAmount: number;
     totalAfterVat: number;
   }
 
@@ -157,6 +159,8 @@ export async function exportDebtWorkbook({
     dateStr: string;
     orderCode: string;
     timestamp: number;
+    dayBeforeVat: number;
+    dayVat: number;
     dayTotal: number;
     dayDeliveredQty: number;
     dayReturnedQty: number;
@@ -167,6 +171,8 @@ export async function exportDebtWorkbook({
   interface LocationExportGroup {
     locationName: string;
     days: LocationDayGroup[];
+    locationBeforeVat: number;
+    locationVat: number;
     locationTotal: number;
     locationDeliveredQty: number;
     locationReturnedQty: number;
@@ -194,6 +200,8 @@ export async function exportDebtWorkbook({
         .map((ord) => {
           const dateStr = ord.dateStr;
           const ts = parseOrderDate(dateStr)?.getTime() || 0;
+          let dayBeforeVat = 0;
+          let dayVat = 0;
           let dayTotal = 0;
           let dayDeliveredQty = 0;
           let dayReturnedQty = 0;
@@ -201,6 +209,8 @@ export async function exportDebtWorkbook({
 
           if (!ord.items || ord.items.length === 0) {
             const t = calcOrderTotals(ord);
+            dayBeforeVat += t.beforeVat;
+            dayVat += t.vat;
             dayTotal += t.afterVat;
           } else {
             ord.items.forEach((it) => {
@@ -214,6 +224,8 @@ export async function exportDebtWorkbook({
               const lineBefore = netQty * price;
               const lineVat = Math.round((lineBefore * vatRate) / 100);
               const lineAfter = lineBefore + lineVat;
+              dayBeforeVat += lineBefore;
+              dayVat += lineVat;
               dayTotal += lineAfter;
 
               products.push({
@@ -223,6 +235,8 @@ export async function exportDebtWorkbook({
                 qtyReturned: qtyRet,
                 unitPrice: price,
                 vatRate,
+                amountBeforeVat: lineBefore,
+                vatAmount: lineVat,
                 totalAfterVat: lineAfter,
               });
             });
@@ -235,6 +249,8 @@ export async function exportDebtWorkbook({
             dateStr,
             orderCode: (ord.code || '').trim(),
             timestamp: ts,
+            dayBeforeVat,
+            dayVat,
             dayTotal,
             dayDeliveredQty,
             dayReturnedQty,
@@ -243,12 +259,16 @@ export async function exportDebtWorkbook({
           };
         });
 
+      const locationBeforeVat = days.reduce((s, d) => s + d.dayBeforeVat, 0);
+      const locationVat = days.reduce((s, d) => s + d.dayVat, 0);
       const locationTotal = days.reduce((s, d) => s + d.dayTotal, 0);
       const locationDeliveredQty = days.reduce((s, d) => s + d.dayDeliveredQty, 0);
       const locationReturnedQty = days.reduce((s, d) => s + d.dayReturnedQty, 0);
       return {
         locationName: locName,
         days,
+        locationBeforeVat,
+        locationVat,
         locationTotal,
         locationDeliveredQty,
         locationReturnedQty,
@@ -263,7 +283,8 @@ export async function exportDebtWorkbook({
   const usedSheetNames = new Set<string>(['tổng thanh toán']);
 
   // =========================================================================
-  // SHEET 1: TỔNG THANH TOÁN (NGÀY | SỐ ĐƠN HÀNG | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | ẢNH GIAO HÀNG)
+  // SHEET 1: TỔNG THANH TOÁN
+  // NGÀY | SỐ ĐƠN HÀNG | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | GIÁ | THÀNH TIỀN | THUẾ | TỔNG | ẢNH GIAO HÀNG
   // =========================================================================
   const wsSummary = wb.addWorksheet('Tổng Thanh Toán');
   wsSummary.columns = [
@@ -273,10 +294,14 @@ export async function exportDebtWorkbook({
     { key: 'productName', width: 32 },
     { key: 'qtyDelivered', width: 14 },
     { key: 'qtyReturned', width: 14 },
+    { key: 'unitPrice', width: 14 },
+    { key: 'amountBeforeVat', width: 16 },
+    { key: 'vatAmount', width: 14 },
+    { key: 'totalAfterVat', width: 16 },
     { key: 'slipImage', width: 18 },
   ];
 
-  // Header Row 1 (A1:G1)
+  // Header Row 1 (A1:K1)
   const headerRow = wsSummary.addRow([
     'NGÀY',
     'SỐ ĐƠN HÀNG',
@@ -284,10 +309,14 @@ export async function exportDebtWorkbook({
     'TÊN SẢN PHẨM',
     'SỐ LƯỢNG',
     'TRẢ HÀNG',
+    'GIÁ',
+    'THÀNH TIỀN',
+    'THUẾ',
+    'TỔNG',
     'ẢNH GIAO HÀNG',
   ]);
   headerRow.height = 24;
-  for (let col = 1; col <= 7; col++) {
+  for (let col = 1; col <= 11; col++) {
     const cell = headerRow.getCell(col);
     cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
@@ -296,12 +325,18 @@ export async function exportDebtWorkbook({
 
   let grandDeliveredAll = 0;
   let grandReturnedAll = 0;
+  let grandBeforeVatAll = 0;
+  let grandVatAll = 0;
+  let grandTotalAll = 0;
 
   locationGroups.forEach((locGroup) => {
     const startRowIdx = wsSummary.rowCount + 1;
     locGroup.days.forEach((day) => {
       grandDeliveredAll += day.dayDeliveredQty;
       grandReturnedAll += day.dayReturnedQty;
+      grandBeforeVatAll += day.dayBeforeVat;
+      grandVatAll += day.dayVat;
+      grandTotalAll += day.dayTotal;
 
       const dayProducts =
         day.products.length > 0
@@ -314,6 +349,8 @@ export async function exportDebtWorkbook({
                 qtyReturned: day.dayReturnedQty,
                 unitPrice: 0,
                 vatRate: 0,
+                amountBeforeVat: day.dayBeforeVat,
+                vatAmount: day.dayVat,
                 totalAfterVat: day.dayTotal,
               },
             ];
@@ -327,6 +364,10 @@ export async function exportDebtWorkbook({
           prod.name,
           Number(prod.qtyDelivered),
           Number(prod.qtyReturned),
+          Number(prod.unitPrice),
+          Number(prod.amountBeforeVat),
+          Number(prod.vatAmount),
+          Number(prod.totalAfterVat),
           '',
         ]);
         row.height = 20;
@@ -361,7 +402,19 @@ export async function exportDebtWorkbook({
         row.getCell(6).numFmt = NUM_FMT_MONEY;
         row.getCell(6).border = THIN_BORDER;
 
-        const imgCell = row.getCell(7);
+        for (let moneyCol = 7; moneyCol <= 10; moneyCol++) {
+          const mc = row.getCell(moneyCol);
+          mc.font = {
+            name: 'Calibri',
+            size: 11,
+            bold: moneyCol === 10,
+          };
+          mc.alignment = { vertical: 'middle', horizontal: 'right' };
+          mc.numFmt = NUM_FMT_MONEY;
+          mc.border = THIN_BORDER;
+        }
+
+        const imgCell = row.getCell(11);
         imgCell.border = THIN_BORDER;
         imgCell.alignment = { vertical: 'middle', horizontal: 'center' };
         if (pIdx === 0 && day.slipImageUrls.length > 0) {
@@ -389,15 +442,15 @@ export async function exportDebtWorkbook({
       if (dayEndRow > dayStartRow) {
         wsSummary.mergeCells(dayStartRow, 1, dayEndRow, 1);
         wsSummary.mergeCells(dayStartRow, 2, dayEndRow, 2);
-        wsSummary.mergeCells(dayStartRow, 7, dayEndRow, 7);
+        wsSummary.mergeCells(dayStartRow, 11, dayEndRow, 11);
         for (let r = dayStartRow; r <= dayEndRow; r++) {
           wsSummary.getCell(r, 1).border = THIN_BORDER;
           wsSummary.getCell(r, 2).border = THIN_BORDER;
-          wsSummary.getCell(r, 7).border = THIN_BORDER;
+          wsSummary.getCell(r, 11).border = THIN_BORDER;
         }
         wsSummary.getCell(dayStartRow, 1).alignment = { vertical: 'middle', horizontal: 'left' };
         wsSummary.getCell(dayStartRow, 2).alignment = { vertical: 'middle', horizontal: 'center' };
-        wsSummary.getCell(dayStartRow, 7).alignment = { vertical: 'middle', horizontal: 'center' };
+        wsSummary.getCell(dayStartRow, 11).alignment = { vertical: 'middle', horizontal: 'center' };
       }
     });
 
@@ -414,7 +467,7 @@ export async function exportDebtWorkbook({
       };
     }
 
-    // Dòng Tổng số lượng & trả của từng địa điểm ngay dưới địa điểm đó
+    // Dòng Tổng số lượng, trả hàng & tiền của từng địa điểm ngay dưới địa điểm đó
     const locSubRow = wsSummary.addRow([
       '',
       '',
@@ -423,10 +476,14 @@ export async function exportDebtWorkbook({
       Number(locGroup.locationDeliveredQty),
       Number(locGroup.locationReturnedQty),
       '',
+      Number(locGroup.locationBeforeVat),
+      Number(locGroup.locationVat),
+      Number(locGroup.locationTotal),
+      '',
     ]);
     locSubRow.height = 21;
     wsSummary.mergeCells(locSubRow.number, 1, locSubRow.number, 4);
-    for (let col = 1; col <= 7; col++) {
+    for (let col = 1; col <= 11; col++) {
       const c = locSubRow.getCell(col);
       c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
       c.fill = {
@@ -435,7 +492,7 @@ export async function exportDebtWorkbook({
         fgColor: { argb: 'FFF5F5F5' },
       };
       c.border = THIN_BORDER;
-      if (col === 5 || col === 6) {
+      if (col === 5 || col === 6 || col === 8 || col === 9 || col === 10) {
         c.alignment = { vertical: 'middle', horizontal: 'right' };
         c.numFmt = NUM_FMT_MONEY;
       } else {
@@ -454,10 +511,14 @@ export async function exportDebtWorkbook({
     Number(grandDeliveredAll),
     Number(grandReturnedAll),
     '',
+    Number(grandBeforeVatAll),
+    Number(grandVatAll),
+    Number(grandTotalAll),
+    '',
   ]);
   summaryTotalRow.height = 26;
   wsSummary.mergeCells(summaryTotalRow.number, 1, summaryTotalRow.number, 4);
-  for (let col = 1; col <= 7; col++) {
+  for (let col = 1; col <= 11; col++) {
     const cell = summaryTotalRow.getCell(col);
     cell.fill = {
       type: 'pattern',
@@ -472,10 +533,10 @@ export async function exportDebtWorkbook({
     };
     cell.alignment = {
       vertical: 'middle',
-      horizontal: col === 5 || col === 6 ? 'right' : 'left',
+      horizontal: col === 5 || col === 6 || col === 8 || col === 9 || col === 10 ? 'right' : 'left',
     };
     cell.border = THIN_BORDER;
-    if (col === 5 || col === 6) {
+    if (col === 5 || col === 6 || col === 8 || col === 9 || col === 10) {
       cell.numFmt = NUM_FMT_MONEY;
     }
   }
