@@ -284,13 +284,13 @@ export async function exportDebtWorkbook({
 
   // =========================================================================
   // SHEET 1: TỔNG THANH TOÁN
-  // NGÀY | SỐ ĐƠN HÀNG | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | GIÁ | THÀNH TIỀN | THUẾ | TỔNG | ẢNH GIAO HÀNG
+  // ĐỊA ĐIỂM | NGÀY | SỐ ĐƠN HÀNG | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | GIÁ | THÀNH TIỀN | THUẾ | TỔNG | ẢNH GIAO HÀNG
   // =========================================================================
   const wsSummary = wb.addWorksheet('Tổng Thanh Toán');
   wsSummary.columns = [
+    { key: 'location', width: 30 },
     { key: 'date', width: 15 },
     { key: 'orderCode', width: 15 },
-    { key: 'location', width: 30 },
     { key: 'productName', width: 32 },
     { key: 'qtyDelivered', width: 14 },
     { key: 'qtyReturned', width: 14 },
@@ -303,9 +303,9 @@ export async function exportDebtWorkbook({
 
   // Header Row 1 (A1:K1)
   const headerRow = wsSummary.addRow([
+    'ĐỊA ĐIỂM',
     'NGÀY',
     'SỐ ĐƠN HÀNG',
-    'ĐỊA ĐIỂM',
     'TÊN SẢN PHẨM',
     'SỐ LƯỢNG',
     'TRẢ HÀNG',
@@ -358,9 +358,9 @@ export async function exportDebtWorkbook({
       const dayStartRow = wsSummary.rowCount + 1;
       dayProducts.forEach((prod, pIdx) => {
         const row = wsSummary.addRow([
+          locGroup.locationName,
           pIdx === 0 ? day.dateStr : '',
           pIdx === 0 ? day.orderCode : '',
-          locGroup.locationName,
           prod.name,
           Number(prod.qtyDelivered),
           Number(prod.qtyReturned),
@@ -373,15 +373,15 @@ export async function exportDebtWorkbook({
         row.height = 20;
 
         row.getCell(1).font = { name: 'Calibri', size: 11 };
-        row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
+        row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
         row.getCell(1).border = THIN_BORDER;
 
-        row.getCell(2).font = { name: 'Calibri', size: 11, bold: true };
-        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' };
+        row.getCell(2).font = { name: 'Calibri', size: 11 };
+        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
         row.getCell(2).border = THIN_BORDER;
 
-        row.getCell(3).font = { name: 'Calibri', size: 11 };
-        row.getCell(3).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+        row.getCell(3).font = { name: 'Calibri', size: 11, bold: true };
+        row.getCell(3).alignment = { vertical: 'middle', horizontal: 'center' };
         row.getCell(3).border = THIN_BORDER;
 
         row.getCell(4).font = { name: 'Calibri', size: 11 };
@@ -440,27 +440,27 @@ export async function exportDebtWorkbook({
 
       const dayEndRow = wsSummary.rowCount;
       if (dayEndRow > dayStartRow) {
-        wsSummary.mergeCells(dayStartRow, 1, dayEndRow, 1);
         wsSummary.mergeCells(dayStartRow, 2, dayEndRow, 2);
+        wsSummary.mergeCells(dayStartRow, 3, dayEndRow, 3);
         wsSummary.mergeCells(dayStartRow, 11, dayEndRow, 11);
         for (let r = dayStartRow; r <= dayEndRow; r++) {
-          wsSummary.getCell(r, 1).border = THIN_BORDER;
           wsSummary.getCell(r, 2).border = THIN_BORDER;
+          wsSummary.getCell(r, 3).border = THIN_BORDER;
           wsSummary.getCell(r, 11).border = THIN_BORDER;
         }
-        wsSummary.getCell(dayStartRow, 1).alignment = { vertical: 'middle', horizontal: 'left' };
-        wsSummary.getCell(dayStartRow, 2).alignment = { vertical: 'middle', horizontal: 'center' };
+        wsSummary.getCell(dayStartRow, 2).alignment = { vertical: 'middle', horizontal: 'left' };
+        wsSummary.getCell(dayStartRow, 3).alignment = { vertical: 'middle', horizontal: 'center' };
         wsSummary.getCell(dayStartRow, 11).alignment = { vertical: 'middle', horizontal: 'center' };
       }
     });
 
     const endRowIdx = wsSummary.rowCount;
     if (endRowIdx > startRowIdx) {
-      wsSummary.mergeCells(startRowIdx, 3, endRowIdx, 3);
+      wsSummary.mergeCells(startRowIdx, 1, endRowIdx, 1);
       for (let r = startRowIdx; r <= endRowIdx; r++) {
-        wsSummary.getCell(r, 3).border = THIN_BORDER;
+        wsSummary.getCell(r, 1).border = THIN_BORDER;
       }
-      wsSummary.getCell(startRowIdx, 3).alignment = {
+      wsSummary.getCell(startRowIdx, 1).alignment = {
         vertical: 'middle',
         horizontal: 'left',
         wrapText: true,
