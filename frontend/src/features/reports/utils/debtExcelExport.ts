@@ -720,6 +720,7 @@ export async function exportDebtReconciliationWorkbook({
   });
 
   interface ReconLine {
+    orderKey: string;
     locationName: string;
     dateStr: string;
     productName: string;
@@ -748,6 +749,7 @@ export async function exportDebtReconciliationWorkbook({
           ? `${it.name} (GH: ${qtyDel} / Trả: ${qtyRet})`
           : it.name;
       lines.push({
+        orderKey: `${ord.id}_${ord.code}`,
         locationName: locLabel,
         dateStr: ord.dateStr,
         productName: displayProductName,
@@ -1030,11 +1032,11 @@ export async function exportDebtReconciliationWorkbook({
         ws.mergeCells(dataStartRow + i, 3, dataStartRow + j - 1, 3);
       }
 
-      // Trong nhóm Điểm giao [i..j-1], merge Ngày giao (Col 2)
+      // Trong nhóm Điểm giao [i..j-1], merge Ngày giao (Col 2) theo TỪNG PHIẾU (không gộp 2 phiếu khác nhau cùng ngày)
       let dStart = i;
       while (dStart < j) {
         let dEnd = dStart + 1;
-        while (dEnd < j && lines[dEnd].dateStr === lines[dStart].dateStr) {
+        while (dEnd < j && lines[dEnd].orderKey === lines[dStart].orderKey) {
           dEnd++;
         }
         if (dEnd - 1 > dStart) {
