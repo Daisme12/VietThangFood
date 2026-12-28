@@ -155,6 +155,7 @@ export async function exportDebtWorkbook({
 
   interface LocationDayGroup {
     dateStr: string;
+    orderCode: string;
     timestamp: number;
     dayTotal: number;
     dayDeliveredQty: number;
@@ -182,27 +183,26 @@ export async function exportDebtWorkbook({
   const locationGroups: LocationExportGroup[] = Array.from(locMap.entries())
     .sort(([a], [b]) => a.localeCompare(b, 'vi'))
     .map(([locName, locOrders]) => {
-      const dayMap = new Map<string, SharedApprovedOrderRecord[]>();
-      locOrders.forEach((o) => {
-        const list = dayMap.get(o.dateStr) || [];
-        list.push(o);
-        dayMap.set(o.dateStr, list);
-      });
-
-      const days: LocationDayGroup[] = Array.from(dayMap.entries())
-        .map(([dateStr, dayOrders]) => {
+      // Tách riêng từng phiếu (kể cả khi cùng 1 ngày có 2 mã phiếu khác nhau) để mỗi phiếu giữ đúng 1 link ảnh riêng
+      const days: LocationDayGroup[] = [...locOrders]
+        .sort((a, b) => {
+          const ta = parseOrderDate(a.dateStr)?.getTime() || 0;
+          const tb = parseOrderDate(b.dateStr)?.getTime() || 0;
+          if (ta !== tb) return ta - tb;
+          return (a.code || '').localeCompare(b.code || '', 'vi');
+        })
+        .map((ord) => {
+          const dateStr = ord.dateStr;
           const ts = parseOrderDate(dateStr)?.getTime() || 0;
           let dayTotal = 0;
           let dayDeliveredQty = 0;
           let dayReturnedQty = 0;
           const products: DayProductRow[] = [];
 
-          dayOrders.forEach((ord) => {
-            if (!ord.items || ord.items.length === 0) {
-              const t = calcOrderTotals(ord);
-              dayTotal += t.afterVat;
-              return;
-            }
+          if (!ord.items || ord.items.length === 0) {
+            const t = calcOrderTotals(ord);
+            dayTotal += t.afterVat;
+          } else {
             ord.items.forEach((it) => {
               const qtyDel = Number(it.quantity) || 0;
               const qtyRet = Number(it.returnedQty) || 0;
@@ -226,18 +226,14 @@ export async function exportDebtWorkbook({
                 totalAfterVat: lineAfter,
               });
             });
-          });
+          }
 
-          const slipImageUrls = Array.from(
-            new Set(
-              dayOrders
-                .map((o) => (o.slipImageUrl || '').trim())
-                .filter(Boolean),
-            ),
-          );
+          const slipUrl = (ord.slipImageUrl || '').trim();
+          const slipImageUrls = slipUrl ? [slipUrl] : [];
 
           return {
             dateStr,
+            orderCode: (ord.code || '').trim(),
             timestamp: ts,
             dayTotal,
             dayDeliveredQty,
@@ -245,8 +241,7 @@ export async function exportDebtWorkbook({
             products,
             slipImageUrls,
           };
-        })
-        .sort((a, b) => a.timestamp - b.timestamp);
+        });
 
       const locationTotal = days.reduce((s, d) => s + d.dayTotal, 0);
       const locationDeliveredQty = days.reduce((s, d) => s + d.dayDeliveredQty, 0);
@@ -268,11 +263,12 @@ export async function exportDebtWorkbook({
   const usedSheetNames = new Set<string>(['tổng thanh toán']);
 
   // =========================================================================
-  // SHEET 1: TỔNG THANH TOÁN (NGÀY | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | ẢNH GIAO HÀNG)
+  // SHEET 1: TỔNG THANH TOÁN (NGÀY | SỐ ĐƠN HÀNG | ĐỊA ĐIỂM | TÊN SẢN PHẨM | SỐ LƯỢNG | TRẢ HÀNG | ẢNH GIAO HÀNG)
   // =========================================================================
   const wsSummary = wb.addWorksheet('Tổng Thanh Toán');
   wsSummary.columns = [
     { key: 'date', width: 15 },
+    { key: 'orderCode', width: 15 },
     { key: 'location', width: 30 },
     { key: 'productName', width: 32 },
     { key: 'qtyDelivered', width: 14 },
@@ -280,9 +276,10 @@ export async function exportDebtWorkbook({
     { key: 'slipImage', width: 18 },
   ];
 
-  // Header Row 1 (Bảng bên trái A1:F1)
+  // Header Row 1 (A1:G1)
   const headerRow = wsSummary.addRow([
     'NGÀY',
+    'SỐ ĐƠN HÀNG',
     'ĐỊA ĐIỂM',
     'TÊN SẢN PHẨM',
     'SỐ LƯỢNG',
@@ -290,7 +287,7 @@ export async function exportDebtWorkbook({
     'ẢNH GIAO HÀNG',
   ]);
   headerRow.height = 24;
-  for (let col = 1; col <= 6; col++) {
+  for (let col = 1; col <= 7; col++) {
     const cell = headerRow.getCell(col);
     cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
@@ -325,6 +322,7 @@ export async function exportDebtWorkbook({
       dayProducts.forEach((prod, pIdx) => {
         const row = wsSummary.addRow([
           pIdx === 0 ? day.dateStr : '',
+          pIdx === 0 ? day.orderCode : '',
           locGroup.locationName,
           prod.name,
           Number(prod.qtyDelivered),
@@ -337,8 +335,8 @@ export async function exportDebtWorkbook({
         row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
         row.getCell(1).border = THIN_BORDER;
 
-        row.getCell(2).font = { name: 'Calibri', size: 11 };
-        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+        row.getCell(2).font = { name: 'Calibri', size: 11, bold: true };
+        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' };
         row.getCell(2).border = THIN_BORDER;
 
         row.getCell(3).font = { name: 'Calibri', size: 11 };
@@ -346,20 +344,24 @@ export async function exportDebtWorkbook({
         row.getCell(3).border = THIN_BORDER;
 
         row.getCell(4).font = { name: 'Calibri', size: 11 };
-        row.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
-        row.getCell(4).numFmt = NUM_FMT_MONEY;
+        row.getCell(4).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
         row.getCell(4).border = THIN_BORDER;
 
-        row.getCell(5).font = {
-          name: 'Calibri',
-          size: 11,
-          color: prod.qtyReturned > 0 ? { argb: 'FFDC2626' } : { argb: 'FF000000' },
-        };
+        row.getCell(5).font = { name: 'Calibri', size: 11 };
         row.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
         row.getCell(5).numFmt = NUM_FMT_MONEY;
         row.getCell(5).border = THIN_BORDER;
 
-        const imgCell = row.getCell(6);
+        row.getCell(6).font = {
+          name: 'Calibri',
+          size: 11,
+          color: prod.qtyReturned > 0 ? { argb: 'FFDC2626' } : { argb: 'FF000000' },
+        };
+        row.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' };
+        row.getCell(6).numFmt = NUM_FMT_MONEY;
+        row.getCell(6).border = THIN_BORDER;
+
+        const imgCell = row.getCell(7);
         imgCell.border = THIN_BORDER;
         imgCell.alignment = { vertical: 'middle', horizontal: 'center' };
         if (pIdx === 0 && day.slipImageUrls.length > 0) {
@@ -386,23 +388,26 @@ export async function exportDebtWorkbook({
       const dayEndRow = wsSummary.rowCount;
       if (dayEndRow > dayStartRow) {
         wsSummary.mergeCells(dayStartRow, 1, dayEndRow, 1);
-        wsSummary.mergeCells(dayStartRow, 6, dayEndRow, 6);
+        wsSummary.mergeCells(dayStartRow, 2, dayEndRow, 2);
+        wsSummary.mergeCells(dayStartRow, 7, dayEndRow, 7);
         for (let r = dayStartRow; r <= dayEndRow; r++) {
           wsSummary.getCell(r, 1).border = THIN_BORDER;
-          wsSummary.getCell(r, 6).border = THIN_BORDER;
+          wsSummary.getCell(r, 2).border = THIN_BORDER;
+          wsSummary.getCell(r, 7).border = THIN_BORDER;
         }
         wsSummary.getCell(dayStartRow, 1).alignment = { vertical: 'middle', horizontal: 'left' };
-        wsSummary.getCell(dayStartRow, 6).alignment = { vertical: 'middle', horizontal: 'center' };
+        wsSummary.getCell(dayStartRow, 2).alignment = { vertical: 'middle', horizontal: 'center' };
+        wsSummary.getCell(dayStartRow, 7).alignment = { vertical: 'middle', horizontal: 'center' };
       }
     });
 
     const endRowIdx = wsSummary.rowCount;
     if (endRowIdx > startRowIdx) {
-      wsSummary.mergeCells(startRowIdx, 2, endRowIdx, 2);
+      wsSummary.mergeCells(startRowIdx, 3, endRowIdx, 3);
       for (let r = startRowIdx; r <= endRowIdx; r++) {
-        wsSummary.getCell(r, 2).border = THIN_BORDER;
+        wsSummary.getCell(r, 3).border = THIN_BORDER;
       }
-      wsSummary.getCell(startRowIdx, 2).alignment = {
+      wsSummary.getCell(startRowIdx, 3).alignment = {
         vertical: 'middle',
         horizontal: 'left',
         wrapText: true,
@@ -414,13 +419,14 @@ export async function exportDebtWorkbook({
       '',
       '',
       '',
+      '',
       Number(locGroup.locationDeliveredQty),
       Number(locGroup.locationReturnedQty),
       '',
     ]);
     locSubRow.height = 21;
-    wsSummary.mergeCells(locSubRow.number, 1, locSubRow.number, 3);
-    for (let col = 1; col <= 6; col++) {
+    wsSummary.mergeCells(locSubRow.number, 1, locSubRow.number, 4);
+    for (let col = 1; col <= 7; col++) {
       const c = locSubRow.getCell(col);
       c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
       c.fill = {
@@ -429,7 +435,7 @@ export async function exportDebtWorkbook({
         fgColor: { argb: 'FFF5F5F5' },
       };
       c.border = THIN_BORDER;
-      if (col === 4 || col === 5) {
+      if (col === 5 || col === 6) {
         c.alignment = { vertical: 'middle', horizontal: 'right' };
         c.numFmt = NUM_FMT_MONEY;
       } else {
@@ -439,9 +445,10 @@ export async function exportDebtWorkbook({
     locSubRow.getCell(1).value = `Tổng: ${locGroup.locationName}`;
   });
 
-  // Dòng TỔNG nền vàng chữ đỏ đậm (Bảng bên trái)
+  // Dòng TỔNG nền vàng chữ đỏ đậm
   const summaryTotalRow = wsSummary.addRow([
     'TỔNG',
+    '',
     '',
     '',
     Number(grandDeliveredAll),
@@ -449,8 +456,8 @@ export async function exportDebtWorkbook({
     '',
   ]);
   summaryTotalRow.height = 26;
-  wsSummary.mergeCells(summaryTotalRow.number, 1, summaryTotalRow.number, 3);
-  for (let col = 1; col <= 6; col++) {
+  wsSummary.mergeCells(summaryTotalRow.number, 1, summaryTotalRow.number, 4);
+  for (let col = 1; col <= 7; col++) {
     const cell = summaryTotalRow.getCell(col);
     cell.fill = {
       type: 'pattern',
@@ -465,10 +472,10 @@ export async function exportDebtWorkbook({
     };
     cell.alignment = {
       vertical: 'middle',
-      horizontal: col === 4 || col === 5 ? 'right' : 'left',
+      horizontal: col === 5 || col === 6 ? 'right' : 'left',
     };
     cell.border = THIN_BORDER;
-    if (col === 4 || col === 5) {
+    if (col === 5 || col === 6) {
       cell.numFmt = NUM_FMT_MONEY;
     }
   }
