@@ -208,6 +208,64 @@ export class TelegramWorkflowsService {
     return otherCat || configuredCategories[0];
   }
 
+  /**
+   * Hàm dùng chung để format thẻ xem trước đơn AI (dùng cho cả Telegram /order và đơn đẩy từ Zalo).
+   */
+  formatAiOrderCardsPreview(
+    allOrders: ParsedAiOrderCard[],
+    headerTitle: string,
+    extraSubHeader?: string,
+  ): { text: string; validOrderCount: number } {
+    const lines: string[] = [headerTitle];
+    if (extraSubHeader) lines.push(extraSubHeader);
+    lines.push('');
+
+    let validOrderCount = 0;
+    allOrders.forEach((ord, idx) => {
+      const dateDisp = fmtIsoDate(ord.orderDate);
+      const locTitle = ord.locationName
+        ? `<b>${escapeHtml(ord.locationName)}</b>`
+        : `⚠️ <b>Chưa rõ địa điểm</b> (${escapeHtml(ord.rawLocationText || 'trống')})`;
+      lines.push(`<b>${idx + 1}. 📍 ${locTitle}</b> — Ngày: ${dateDisp}`);
+      if (ord.regionName) {
+        lines.push(
+          `   • Khu vực giá: ${escapeHtml(ord.regionName)}${ord.applyVat ? ' (Có VAT)' : ''}`,
+        );
+      }
+      if (ord.note) {
+        lines.push(`   • Ghi chú: <i>${escapeHtml(ord.note)}</i>`);
+      }
+
+      let validItems = 0;
+      ord.items.forEach((it) => {
+        const retTag = it.returnedQty > 0 ? ` • 🔄 Trả/đổi: <b>${it.returnedQty}</b>` : '';
+        if (it.productId && it.productName) {
+          validItems++;
+          const warnTag = it.confidence === 'needs_review' ? ' ⚠️' : '';
+          lines.push(
+            `   - ${escapeHtml(it.productName)} × <b>${it.qty}</b> (${formatVnd(it.unitPrice)})${retTag}${warnTag}`,
+          );
+        } else {
+          lines.push(
+            `   - ⚠️ <i>${escapeHtml(it.rawText)} × ${it.qty}${it.returnedQty > 0 ? ` (Trả/đổi: ${it.returnedQty})` : ''} (chưa khớp danh mục)</i>`,
+          );
+        }
+      });
+
+      lines.push(`   💰 Tạm tính: <b>${formatVnd(ord.totalAmount)}</b>`);
+      if (ord.warning) {
+        lines.push(`   ⚠️ <i>${escapeHtml(ord.warning)}</i>`);
+      }
+      lines.push('');
+
+      if (ord.locationId && ord.customerId && validItems > 0) {
+        validOrderCount++;
+      }
+    });
+
+    return { text: lines.join('\n'), validOrderCount };
+  }
+
   async handleAiOrderFromTelegram(
     transport: TelegramTransport,
     chatId: number,
@@ -285,50 +343,11 @@ export class TelegramWorkflowsService {
         ? `🔄 <b>XEM TRƯỚC ĐƠN GIAO KÈM ĐỔI TRẢ (${allOrders.length} PHIẾU${fileIds.length > 1 ? ` TỪ ${fileIds.length} ẢNH` : ''})</b>`
         : `✨ <b>XEM TRƯỚC ĐƠN AI (${allOrders.length} PHIẾU${fileIds.length > 1 ? ` TỪ ${fileIds.length} ẢNH` : ''})</b>`;
 
-      const lines: string[] = [headerTitle, ''];
-
-      let validOrderCount = 0;
-      allOrders.forEach((ord, idx) => {
-        const dateDisp = fmtIsoDate(ord.orderDate);
-        const locTitle = ord.locationName
-          ? `<b>${escapeHtml(ord.locationName)}</b>`
-          : `⚠️ <b>Chưa rõ địa điểm</b> (${escapeHtml(ord.rawLocationText || 'trống')})`;
-        lines.push(`<b>${idx + 1}. 📍 ${locTitle}</b> — Ngày: ${dateDisp}`);
-        if (ord.regionName) {
-          lines.push(
-            `   • Khu vực giá: ${escapeHtml(ord.regionName)}${ord.applyVat ? ' (Có VAT)' : ''}`,
-          );
-        }
-        if (ord.note) {
-          lines.push(`   • Ghi chú: <i>${escapeHtml(ord.note)}</i>`);
-        }
-
-        let validItems = 0;
-        ord.items.forEach((it) => {
-          const retTag = it.returnedQty > 0 ? ` • 🔄 Trả/đổi: <b>${it.returnedQty}</b>` : '';
-          if (it.productId && it.productName) {
-            validItems++;
-            const warnTag = it.confidence === 'needs_review' ? ' ⚠️' : '';
-            lines.push(
-              `   - ${escapeHtml(it.productName)} × <b>${it.qty}</b> (${formatVnd(it.unitPrice)})${retTag}${warnTag}`,
-            );
-          } else {
-            lines.push(
-              `   - ⚠️ <i>${escapeHtml(it.rawText)} × ${it.qty}${it.returnedQty > 0 ? ` (Trả/đổi: ${it.returnedQty})` : ''} (chưa khớp danh mục)</i>`,
-            );
-          }
-        });
-
-        lines.push(`   💰 Tạm tính: <b>${formatVnd(ord.totalAmount)}</b>`);
-        if (ord.warning) {
-          lines.push(`   ⚠️ <i>${escapeHtml(ord.warning)}</i>`);
-        }
-        lines.push('');
-
-        if (ord.locationId && ord.customerId && validItems > 0) {
-          validOrderCount++;
-        }
-      });
+      const { text: previewBody, validOrderCount } = this.formatAiOrderCardsPreview(
+        allOrders,
+        headerTitle,
+      );
+      const lines: string[] = [previewBody];
 
       if (failedImages.length > 0) {
         lines.push(

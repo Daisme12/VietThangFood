@@ -8,6 +8,8 @@ import {
 import { MasterDataListPage } from './MasterDataListPage';
 import { SalesPeopleManagerModal } from './SalesPeopleManagerModal';
 import { CustomerProductsModal } from './CustomerProductsModal';
+import { CustomerZaloSourcesModal } from './CustomerZaloSourcesModal';
+import { ZaloIcon } from '../../components/ui/ZaloIcon';
 import { formatCurrencyVnd } from '../../lib/formatters';
 import {
   MASTER_KEYS,
@@ -28,6 +30,7 @@ export const CustomerListPage: React.FC = () => {
   const cus = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
   const locs = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const [productModalCustomer, setProductModalCustomer] = useState<MasterCustomer | null>(null);
+  const [zaloModalCustomer, setZaloModalCustomer] = useState<MasterCustomer | null>(null);
 
   return (
     <>
@@ -99,6 +102,24 @@ export const CustomerListPage: React.FC = () => {
             );
           },
         },
+        {
+          header: 'Zalo AI',
+          align: 'center',
+          render: (r) => (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setZaloModalCustomer(r);
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 cursor-pointer"
+              title="Gắn nhóm/cá nhân Zalo & xem lịch sử chat đối chiếu"
+            >
+              <ZaloIcon size={14} />
+              Zalo
+            </button>
+          ),
+        },
       ]}
       fields={[
         { key: 'code', label: 'Mã khách hàng', type: 'text', required: true },
@@ -143,6 +164,11 @@ export const CustomerListPage: React.FC = () => {
       open={Boolean(productModalCustomer)}
       customer={productModalCustomer}
       onClose={() => setProductModalCustomer(null)}
+    />
+    <CustomerZaloSourcesModal
+      open={Boolean(zaloModalCustomer)}
+      customer={zaloModalCustomer}
+      onClose={() => setZaloModalCustomer(null)}
     />
     </>
   );

@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
+import { OrderApprovalService } from '../orders/order-approval.service';
 import { TelegramAgentService } from './telegram-agent.service';
 import { TelegramReportsService } from './telegram-reports.service';
 import { TelegramShipService } from './telegram-ship.service';
@@ -80,6 +81,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly shipService?: TelegramShipService,
     @Optional() private readonly ordersService?: OrdersService,
     @Optional() private readonly telegramAgent?: TelegramAgentService,
+    @Optional() private readonly orderApprovalService?: OrderApprovalService,
   ) {}
 
   private get transport(): TelegramTransport {
@@ -103,9 +105,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private isAllowedChat(chatId: number): boolean {
     const idStr = String(chatId);
+    const zaloTestChatId = (process.env.ZALO_TELEGRAM_CHAT_ID ?? '').trim();
     if (!this.allowedChatId && !this.agentChatId) return true;
     if (this.allowedChatId && idStr === this.allowedChatId) return true;
     if (this.agentChatId && idStr === this.agentChatId) return true;
+    if (zaloTestChatId && idStr === zaloTestChatId) return true;
     return false;
   }
 
@@ -789,6 +793,71 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       resultMsg = await this.reportsService.buildReportByCommand(cmd, target);
       nextKeyboard = this.buildRangeKeyboard(cmd);
       toastText = `Đã chuyển sang ${preset === 'all' ? 'Tất cả' : target.displayDate}`;
+    } else if (data.startsWith('zalo_order:')) {
+      const [, action, orderIdStr] = data.split(':');
+      const orderId = Number(orderIdStr);
+      const origText = cb.message?.text || '';
+      if (!Number.isFinite(orderId) || orderId <= 0) {
+        resultMsg = '❌ Mã đơn không hợp lệ.';
+        toastText = 'Lỗi mã đơn';
+      } else if (action === 'approve') {
+        try {
+          const existing = await this.prisma.order.findUnique({
+            where: { id: BigInt(orderId) },
+            select: { status: true, isHidden: true, code: true },
+          });
+          if (!existing || existing.isHidden) {
+            resultMsg = `${origText}\n\nℹ️ Đơn này đã bị huỷ trước đó.`;
+            toastText = 'Đơn đã bị huỷ trước đó';
+          } else if (existing.status !== 'pending' && existing.status !== 'draft') {
+            resultMsg = `${origText}\n\n✅ Đơn #${existing.code} đã được duyệt trước đó rồi.`;
+            toastText = 'Đơn đã được duyệt trước đó';
+          } else {
+            const adminUser = await this.prisma.user.findFirst({
+              where: { role: 'admin', isHidden: false },
+              select: { id: true },
+              orderBy: { id: 'asc' },
+            });
+            if (this.orderApprovalService) {
+              await this.orderApprovalService.approveOrder(orderId, adminUser?.id ?? 1);
+            } else {
+              await this.prisma.order.update({
+                where: { id: BigInt(orderId) },
+                data: { status: 'approved' },
+              });
+            }
+            await this.prisma.zaloChatLog.updateMany({
+              where: { erpOrderId: BigInt(orderId) },
+              data: { status: 'approved' },
+            });
+            resultMsg = `${origText}\n\n✅ <b>ĐÃ DUYỆT ĐƠN #${existing.code}</b> • Người duyệt: ${actor}`;
+            toastText = 'Đã duyệt đơn thành công!';
+          }
+        } catch (err: any) {
+          resultMsg = `${origText}\n\n⚠️ Lỗi duyệt đơn: ${err?.message || err}`;
+          toastText = 'Lỗi duyệt đơn';
+        }
+      } else if (action === 'cancel') {
+        try {
+          if (this.ordersService) {
+            await this.ordersService.setOrderHidden(orderId, true);
+          } else {
+            await this.prisma.order.update({
+              where: { id: BigInt(orderId) },
+              data: { isHidden: true },
+            });
+          }
+          await this.prisma.zaloChatLog.updateMany({
+            where: { erpOrderId: BigInt(orderId) },
+            data: { status: 'error', errorMessage: `Đã huỷ từ Telegram bởi ${actor}` },
+          });
+          resultMsg = `${origText}\n\n❌ <b>ĐÃ HUỶ ĐƠN</b> • Bởi: ${actor}`;
+          toastText = 'Đã huỷ đơn!';
+        } catch (err: any) {
+          resultMsg = `${origText}\n\n⚠️ Lỗi huỷ đơn: ${err?.message || err}`;
+          toastText = 'Lỗi huỷ đơn';
+        }
+      }
     } else if (data.startsWith('approve:')) {
       const [, idStr, roleStr] = data.split(':');
       const validRoles = ['admin', 'manager', 'kitchen', 'staff'] as const;

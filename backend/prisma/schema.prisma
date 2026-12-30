@@ -219,6 +219,7 @@ model Customer {
   orders           Order[]
   debtReceipts     DebtReceipt[]
   customerProducts CustomerProduct[]
+  zaloSources      ZaloSource[]
 
   @@index([isHidden], map: "idx_customers_hidden")
   @@map("customers")
@@ -260,6 +261,7 @@ model CustomerLocation {
   shipper       Shipper? @relation(fields: [shipperId], references: [id])
   orders        Order[]
   debtReceipts  DebtReceipt[]
+  zaloSources   ZaloSource[]
 
   @@index([customerId, isHidden], map: "idx_customer_locations_customer_hidden")
   @@index([regionId], map: "idx_customer_locations_region_id")
@@ -468,6 +470,60 @@ model ExpenseVoucher {
   @@index([category], map: "idx_expense_vouchers_category")
   @@index([createdBy], map: "idx_expense_vouchers_created_by")
   @@map("expense_vouchers")
+}
+
+model ZaloSource {
+  id            Int               @id @default(autoincrement())
+  zaloSourceId  String            @unique @map("zalo_source_id") @db.VarChar(64)
+  sourceName    String            @default("") @map("source_name") @db.VarChar(200)
+  chatType      String            @default("group") @map("chat_type") @db.VarChar(20)
+  groupType     String            @default("unassigned") @map("group_type") @db.VarChar(30)
+  customerId    Int?              @map("customer_id")
+  locationId    Int?              @map("location_id")
+  autoReplyZalo Boolean           @default(true) @map("auto_reply_zalo")
+  replyDelaySec Int               @default(150) @map("reply_delay_sec")
+  maxWaitSec    Int               @default(300) @map("max_wait_sec")
+  isActive      Boolean           @default(true) @map("is_active")
+  note          String?           @db.VarChar(255)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt     DateTime          @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+  customer      Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  location      CustomerLocation? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+
+  @@index([groupType, isActive], map: "idx_zalo_sources_type_active")
+  @@index([customerId], map: "idx_zalo_sources_customer_id")
+  @@index([locationId], map: "idx_zalo_sources_location_id")
+  @@map("zalo_sources")
+}
+
+model ZaloChatLog {
+  id               BigInt    @id @default(autoincrement())
+  msgId            String    @unique @map("msg_id") @db.VarChar(64)
+  zaloSourceId     String    @map("zalo_source_id") @db.VarChar(64)
+  sourceName       String    @default("") @map("source_name") @db.VarChar(200)
+  chatType         String    @default("group") @map("chat_type") @db.VarChar(20)
+  senderId         String    @default("") @map("sender_id") @db.VarChar(64)
+  senderName       String    @default("") @map("sender_name") @db.VarChar(150)
+  inputType        String    @default("text") @map("input_type") @db.VarChar(20)
+  isExplicitOrder  Boolean   @default(false) @map("is_explicit_order")
+  rawContent       String    @map("raw_content") @db.Text
+  fileName         String?   @map("file_name") @db.VarChar(255)
+  fileBackupUrl    String?   @map("file_backup_url") @db.VarChar(500)
+  fileHash         String?   @map("file_hash") @db.VarChar(64)
+  aiParsedJson     String?   @map("ai_parsed_json") @db.LongText
+  locationResolved String?   @map("location_resolved") @db.VarChar(255)
+  erpOrderId       BigInt?   @map("erp_order_id")
+  erpOrderCode     String?   @map("erp_order_code") @db.VarChar(30)
+  status           String    @default("queued") @db.VarChar(30)
+  errorMessage     String?   @map("error_message") @db.Text
+  repliedAt        DateTime? @map("replied_at") @db.DateTime(0)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(0)
+
+  @@index([zaloSourceId, createdAt], map: "idx_zalo_chat_logs_source_created")
+  @@index([zaloSourceId, senderId, createdAt], map: "idx_zalo_chat_logs_source_sender")
+  @@index([fileHash], map: "idx_zalo_chat_logs_file_hash")
+  @@index([status], map: "idx_zalo_chat_logs_status")
+  @@map("zalo_chat_logs")
 }
 
 enum UserRole {

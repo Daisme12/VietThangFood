@@ -511,7 +511,7 @@ export class OrderAiParserService {
     const originalMime = resolvedMime;
     let activeMediaResolution: 'MEDIA_RESOLUTION_MEDIUM' | 'MEDIA_RESOLUTION_HIGH' =
       'MEDIA_RESOLUTION_MEDIUM';
-    if (cleanImg && base64Data) {
+    if (cleanImg && base64Data && resolvedMime.startsWith('image/')) {
       const enhanced = await enhanceOrderImageBase64(base64Data, resolvedMime, 'standard');
       base64Data = enhanced.base64;
       resolvedMime = enhanced.mimeType;
@@ -1247,6 +1247,59 @@ export class OrderAiParserService {
       };
     };
 
+    const extractVolumeMl = (text: string | null | undefined): number | null => {
+      const s = (text || '').toLowerCase();
+      const mlMatch = s.match(/(\d{2,4})\s*ml\b/);
+      if (mlMatch) return Number(mlMatch[1]);
+      if (/\b1\s*(?:lít|lit|l)\b/.test(s)) return 1000;
+      return null;
+    };
+
+    const findBestProductBySize = (
+      rawItemText: string,
+      targetMl: number,
+      currentProd: (typeof products)[number] | null,
+      allowedSet?: Set<number> | null,
+    ) => {
+      const stopWords = new Set(['tra', 'chai', 'ml', 'lit', 'moc', 'luc', 'hong', 'sua', 'nuoc', 'cot', 'huong', 'vi', 'loai']);
+      const getFlavorTokens = (t: string) =>
+        normalizeVn(t)
+          .replace(/\b\d+\s*(ml|l|lit|chai|hop|thung)?\b/g, ' ')
+          .split(' ')
+          .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+      const rawTokens = getFlavorTokens(rawItemText);
+      const refTokens = currentProd ? getFlavorTokens(currentProd.name) : [];
+      const searchTokens = rawTokens.length > 0 ? rawTokens : refTokens;
+
+      const scorePool = (pool: typeof products) => {
+        const sameSize = pool.filter((p) => extractVolumeMl(p.name) === targetMl);
+        if (sameSize.length === 0) return null;
+
+        let best: { prod: (typeof products)[number]; score: number } | null = null;
+        for (const p of sameSize) {
+          const pNorm = normalizeVn(`${p.name} ${p.code}`);
+          let score = 0;
+          for (const tk of searchTokens) {
+            if (pNorm.includes(tk)) score += 3;
+          }
+          for (const tk of refTokens) {
+            if (pNorm.includes(tk)) score += 1;
+          }
+          if (score > 0 && (!best || score > best.score)) {
+            best = { prod: p, score };
+          }
+        }
+        return best ? best.prod : null;
+      };
+
+      if (allowedSet && allowedSet.size > 0) {
+        const allowedHit = scorePool(products.filter((p) => allowedSet.has(p.id)));
+        if (allowedHit) return allowedHit;
+      }
+      return scorePool(products);
+    };
+
     const validatedOrders: ParsedAiOrderCard[] = rawOrders
       .filter((o) => Array.isArray(o.items) && o.items.length > 0)
       .map((o) => {
@@ -1347,6 +1400,29 @@ export class OrderAiParserService {
                 } else if (fallback.uncertainSize) {
                   autoMatchedWarning =
                     'Khớp theo tên viết tắt (thiếu ml) — vui lòng kiểm tra lại size';
+                }
+              }
+            }
+
+            // Hậu kiểm dung tích (ml): nếu đơn ghi rõ 330ml / 240ml / 250ml / 1000ml
+            // nhưng AI chọn nhầm sang size khác (VD: 330ml -> 1000ml) -> tự động sửa về đúng size!
+            if (prod && it.rawText) {
+              const rawMl = extractVolumeMl(it.rawText);
+              const prodMl = extractVolumeMl(prod.name);
+              if (rawMl && prodMl && rawMl !== prodMl) {
+                const sizeFixed = findBestProductBySize(
+                  it.rawText,
+                  rawMl,
+                  prod,
+                  orderAllowedSet,
+                );
+                if (sizeFixed) {
+                  this.logger.log(
+                    `Hậu kiểm dung tích tự sửa "${it.rawText}": ${prod.name} (${prodMl}ml) → ${sizeFixed.name} (${rawMl}ml)`,
+                  );
+                  prod = sizeFixed;
+                } else {
+                  autoMatchedWarning = `Đơn ghi ${rawMl}ml nhưng khớp SP ${prodMl}ml — vui lòng kiểm tra lại size`;
                 }
               }
             }
@@ -1469,7 +1545,7 @@ export class OrderAiParserService {
         missingLocation ||
         needsReviewRatio > 0.5;
 
-      if (shouldRetryHigh) {
+      if (shouldRetryHigh && originalMime.startsWith('image/')) {
         this.logger.warn(
           `Ảnh đọc lần 1 (MEDIUM) chưa chắc chắn (orders=${finalResult.orders.length}, highConf=${stats1.highConfItems}/${stats1.totalItems}, missingLoc=${missingLocation}) → tự làm nét mạnh & retry ở MEDIA_RESOLUTION_HIGH...`,
         );

@@ -57,7 +57,12 @@ services:
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       CLOUDINARY_FOLDER: ${CLOUDINARY_FOLDER:-VietThangFoods}
+      ZALO_WEBHOOK_SECRET: ${ZALO_WEBHOOK_SECRET:-}
+      N8N_ZALO_REPLY_WEBHOOK_URL: ${N8N_ZALO_REPLY_WEBHOOK_URL:-}
+      ZALO_TELEGRAM_CHAT_ID: ${ZALO_TELEGRAM_CHAT_ID:-}
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD:-VietThang@2026StrongPass}@mysql:3306/${MYSQL_DATABASE:-vietthangfood}?connection_limit=20&pool_timeout=30
+    volumes:
+      - backend_uploads:/app/uploads
     networks:
       - vietthang_net
 
@@ -82,6 +87,8 @@ services:
 volumes:
   mysql_data:
     name: vietthang_mysql_data
+  backend_uploads:
+    name: vietthang_backend_uploads
 
 networks:
   vietthang_net:

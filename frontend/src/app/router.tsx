@@ -78,6 +78,10 @@ const PxkSlipScanPage = lazyNamed(
   () => import('../features/orders/components/PxkSlipScanPage'),
   'PxkSlipScanPage',
 );
+const ZaloOrderApprovalPage = lazyNamed(
+  () => import('../features/orders/components/ZaloOrderApprovalPage'),
+  'ZaloOrderApprovalPage',
+);
 const InventoryModuleView = lazyNamed(
   () => import('../features/inventory/components/InventoryModuleView'),
   'InventoryModuleView',
@@ -285,6 +289,7 @@ export const AppRouter: React.FC = () => {
           <Route path="edit/:id" element={<OrderAddPage />} />
           <Route path="ai-import" element={<AiOrderImportPage />} />
           <Route path="pxk-scan" element={<PxkSlipScanPage />} />
+          <Route path="zalo-approval" element={<ZaloOrderApprovalPage />} />
         </Route>
         <Route path="order/add" element={<Navigate to="/orders/add" replace />} />
         <Route path="order/create" element={<Navigate to="/orders/add" replace />} />

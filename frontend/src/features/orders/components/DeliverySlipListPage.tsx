@@ -1223,6 +1223,14 @@ export const DeliverySlipListPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => navigate("/orders/zalo-approval")}
+            className="h-11 px-5 rounded-xl bg-[#0068FF] hover:bg-[#0056d6] text-white text-sm font-extrabold transition flex items-center gap-2 cursor-pointer shadow-sm whitespace-nowrap"
+          >
+            <span>Duyệt Zalo</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => navigate("/orders/ai-import")}
             className="h-11 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold transition flex items-center gap-2 cursor-pointer shadow-sm whitespace-nowrap"
           >
