@@ -744,9 +744,8 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
-    const orderDate = /^\d{4}-\d{2}-\d{2}$/.test(card.orderDate || '')
-      ? card.orderDate
-      : this.getVietnamDateStr(0);
+    // Luôn lấy ngày hôm nay (giờ VN) khi nhận đơn Zalo — bỏ qua ngày khách nhắn/ghi trong ảnh hoặc file
+    const orderDate = this.getVietnamDateStr(0);
 
     const created = await this.ordersService.createOrder(
       {

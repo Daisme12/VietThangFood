@@ -19,6 +19,11 @@ type PrismaTransactionClient = Prisma.TransactionClient;
 
 const ZERO_DEC = new Prisma.Decimal(0);
 
+function getVietnamTodayDateStr(): string {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return vnNow.toISOString().slice(0, 10);
+}
+
 @Injectable()
 export class OrderApprovalService {
   constructor(private readonly prisma: PrismaService) {}
@@ -291,6 +296,10 @@ export class OrderApprovalService {
           resultMessage = `Đơn hàng ${order.code} ở trạng thái ĐỎ (Thiếu ${materialShortages.length} loại nguyên liệu sản xuất). Đã xác nhận duyệt và đưa vào kế hoạch sản xuất.`;
         }
 
+        const todayVnStr = getVietnamTodayDateStr();
+        const approvedOrderDate = new Date(todayVnStr);
+        const approvedDeliveryAt = new Date(`${todayVnStr}T08:00:00+07:00`);
+
         if (
           checkLevel === CheckLevel.green ||
           checkLevel === CheckLevel.yellow
@@ -311,6 +320,8 @@ export class OrderApprovalService {
             data: {
               status: OrderStatus.approved,
               checkLevel,
+              orderDate: approvedOrderDate,
+              deliveryAt: approvedDeliveryAt,
             },
           });
         } else {
@@ -330,6 +341,8 @@ export class OrderApprovalService {
             data: {
               status: OrderStatus.approved,
               checkLevel: CheckLevel.red,
+              orderDate: approvedOrderDate,
+              deliveryAt: approvedDeliveryAt,
             },
           });
         }

@@ -821,9 +821,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             if (this.orderApprovalService) {
               await this.orderApprovalService.approveOrder(orderId, adminUser?.id ?? 1);
             } else {
+              const todayVnStr = new Date(Date.now() + 7 * 60 * 60 * 1000)
+                .toISOString()
+                .slice(0, 10);
               await this.prisma.order.update({
                 where: { id: BigInt(orderId) },
-                data: { status: 'approved' },
+                data: {
+                  status: 'approved',
+                  orderDate: new Date(todayVnStr),
+                  deliveryAt: new Date(`${todayVnStr}T08:00:00+07:00`),
+                },
               });
             }
             await this.prisma.zaloChatLog.updateMany({

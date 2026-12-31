@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
+  ArrowLeftOutlined,
   CheckCircleOutlined,
   CloseOutlined,
   DeleteOutlined,
@@ -131,6 +133,7 @@ const GROUP_TYPE_LABEL: Record<string, { label: string; cls: string }> = {
 };
 
 export const ZaloOrderApprovalPage: React.FC = () => {
+  const navigate = useNavigate();
   const customers = useMasterList<MasterCustomer>(MASTER_KEYS.customers);
   const locations = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const products = useMasterList<MasterProduct>(MASTER_KEYS.products);
@@ -142,8 +145,10 @@ export const ZaloOrderApprovalPage: React.FC = () => {
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [bulkApproving, setBulkApproving] = useState(false);
 
-  // Sửa trực tiếp sản phẩm & số lượng ngay trên thẻ đơn
+  // Sửa trực tiếp địa điểm, sản phẩm & số lượng ngay trên thẻ đơn
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [editingLocationId, setEditingLocationId] = useState<number>(0);
+  const [editingCustomerId, setEditingCustomerId] = useState<number>(0);
   const [editingItems, setEditingItems] = useState<
     Array<{ key: string; productId: number; qty: number }>
   >([]);
@@ -297,8 +302,23 @@ export const ZaloOrderApprovalPage: React.FC = () => {
     [customers.list, activeProducts],
   );
 
+  const activeLocationOptions = useMemo(() => {
+    const cusNameMap = new Map(
+      customers.list.map((c) => [String(c.id), c.name]),
+    );
+    return locations.list
+      .filter((l) => l.active !== false)
+      .map((l) => ({
+        value: String(l.id),
+        label: l.name,
+        subLabel: cusNameMap.get(String(l.customerId)) || "",
+      }));
+  }, [locations.list, customers.list]);
+
   const handleStartEditOrder = (ord: BackendOrderRow) => {
     setEditingOrderId(ord.id);
+    setEditingLocationId(Number(ord.locationId) || 0);
+    setEditingCustomerId(Number(ord.customerId) || 0);
     setEditingItems(
       ord.items.map((it, idx) => ({
         key: `${it.id}_${idx}`,
@@ -310,6 +330,8 @@ export const ZaloOrderApprovalPage: React.FC = () => {
 
   const handleCancelEditOrder = () => {
     setEditingOrderId(null);
+    setEditingLocationId(0);
+    setEditingCustomerId(0);
     setEditingItems([]);
   };
 
@@ -342,27 +364,36 @@ export const ZaloOrderApprovalPage: React.FC = () => {
       );
       return;
     }
+    if (!editingLocationId || !editingCustomerId) {
+      showNotify("error", "Vui lòng chọn địa điểm giao hàng hợp lệ.");
+      return;
+    }
     setBusyOrderId(ord.id);
     try {
       await httpRequest(`/orders/${ord.id}`, {
         method: "PATCH",
         body: JSON.stringify({
+          locationId: editingLocationId,
+          customerId: editingCustomerId,
           items: cleanItems.map((it) => ({
             productId: it.productId,
             qtyOrdered: String(it.qty),
           })),
         }),
       });
+      const updatedLocName =
+        locations.list.find((l) => Number(l.id) === editingLocationId)?.name ||
+        ord.locationName;
       if (approveAfter) {
         await httpRequest(`/orders/${ord.id}/approve`, { method: "POST" });
         showNotify(
           "success",
-          `Đã lưu và duyệt phiếu #${ord.code} (${ord.locationName}).`,
+          `Đã lưu và duyệt phiếu #${ord.code} (${updatedLocName}).`,
         );
       } else {
         showNotify(
           "success",
-          `Đã cập nhật sản phẩm & số lượng phiếu #${ord.code}.`,
+          `Đã cập nhật địa điểm & sản phẩm phiếu #${ord.code}.`,
         );
       }
       handleCancelEditOrder();
@@ -624,14 +655,24 @@ export const ZaloOrderApprovalPage: React.FC = () => {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadAll()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <ReloadOutlined spin={loading} />
-          Tải lại
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate("/orders")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer transition"
+          >
+            <ArrowLeftOutlined />
+            Về Phiếu hàng
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer transition"
+          >
+            <ReloadOutlined spin={loading} />
+            Tải lại
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}
@@ -689,7 +730,7 @@ export const ZaloOrderApprovalPage: React.FC = () => {
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-slate-600">
-              Chỉ hiển thị các đơn mới đẩy từ <b>Zalo</b> đang chờ duyệt (không lẫn đơn tạo tay trên phần mềm).
+              Chỉ hiển thị các đơn mới đẩy từ <b>Zalo</b> đang chờ duyệt.
             </span>
             {visibleDraftOrders.length > 0 && (
               <div className="flex items-center gap-2">
@@ -780,9 +821,34 @@ export const ZaloOrderApprovalPage: React.FC = () => {
 
                       {editingOrderId === ord.id ? (
                         <div className="mt-2.5 space-y-2 border-t border-sky-200 pt-2.5">
+                          <div className="border-b border-sky-200 pb-3">
+                            <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                              Địa điểm giao hàng
+                            </div>
+                            <SearchableFilterSelect
+                              value={editingLocationId ? String(editingLocationId) : ""}
+                              onChange={(locIdStr) => {
+                                const nextLocId = Number(locIdStr) || 0;
+                                setEditingLocationId(nextLocId);
+                                const foundLoc = locations.list.find(
+                                  (l) => Number(l.id) === nextLocId,
+                                );
+                                if (foundLoc && Number(foundLoc.customerId) > 0) {
+                                  setEditingCustomerId(Number(foundLoc.customerId));
+                                }
+                              }}
+                              placeholder="Chọn địa điểm giao hàng..."
+                              searchPlaceholder="Tìm địa điểm hoặc khách hàng..."
+                              options={activeLocationOptions}
+                              className="w-full"
+                            />
+                          </div>
+                          <div className="pt-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                            Danh sách sản phẩm
+                          </div>
                           {editingItems.map((item, idx) => {
                             const opts = getProductOptionsForCustomer(
-                              ord.customerId,
+                              editingCustomerId || ord.customerId,
                             );
                             return (
                               <div
@@ -844,7 +910,11 @@ export const ZaloOrderApprovalPage: React.FC = () => {
                           })}
                           <button
                             type="button"
-                            onClick={() => handleAddEditItem(ord.customerId)}
+                            onClick={() =>
+                              handleAddEditItem(
+                                editingCustomerId || ord.customerId,
+                              )
+                            }
                             className="inline-flex items-center gap-1 rounded-lg border border-dashed border-sky-300 bg-sky-50/60 px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:bg-sky-100"
                           >
                             <PlusOutlined />
