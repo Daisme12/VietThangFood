@@ -509,7 +509,7 @@ async function pushUpsertToBackend(
         unitPrice: Number(item.price ?? 0),
         minStock: Number(item.minStock ?? 0),
         currentStock: Number(item.currentStock ?? 0),
-        supplierId: item.supplierId ? Number(item.supplierId) || undefined : undefined,
+        supplierId: item.supplierId ? Number(item.supplierId) || null : null,
         note: item.note,
         ...hiddenPatch,
       };
@@ -590,7 +590,12 @@ async function pushUpsertToBackend(
       if (hasValidNumId) {
         await httpRequest(`/customers/locations/${numId}`, {
           method: 'PATCH',
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            ...payload,
+            ...(item.customerId && Number(item.customerId) > 0
+              ? { customerId: Number(item.customerId) }
+              : {}),
+          }),
         });
       } else if (item.customerId) {
         await httpRequest(`/customers/${Number(item.customerId)}/locations`, {

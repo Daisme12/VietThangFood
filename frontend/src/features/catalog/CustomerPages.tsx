@@ -3,8 +3,12 @@ import {
   ContactsOutlined,
   EnvironmentOutlined,
   ShoppingOutlined,
+  SyncOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
+import { httpRequest } from '../../lib/httpClient';
+import { syncOrdersFromBackend } from '../../lib/kitchenProductionStore';
+import { showNotify } from '../../lib/notify';
 import { MasterDataListPage } from './MasterDataListPage';
 import { SalesPeopleManagerModal } from './SalesPeopleManagerModal';
 import { CustomerProductsModal } from './CustomerProductsModal';
@@ -181,6 +185,47 @@ export const LocationListPage: React.FC = () => {
   const shippers = useMasterList<MasterShipper>(MASTER_KEYS.shippers);
   const salesPeople = useSalesPeople();
   const [salesManagerOpen, setSalesManagerOpen] = useState(false);
+  const [syncingDebt, setSyncingDebt] = useState(false);
+
+  const handleSyncDebtCustomers = async () => {
+    if (syncingDebt) return;
+    const confirmed = window.confirm(
+      'Cập nhật lại Khách hàng cho toàn bộ đơn hàng (PGH/PXK), phiếu thu công nợ và nguồn Zalo theo danh sách Địa điểm hiện tại?',
+    );
+    if (!confirmed) return;
+    setSyncingDebt(true);
+    try {
+      const res = await httpRequest<{
+        updatedOrders: number;
+        updatedDebtReceipts: number;
+        updatedZaloSources: number;
+      }>('/customers/locations/sync-customers', { method: 'POST' });
+      await syncOrdersFromBackend();
+      window.dispatchEvent(new Event('vt-debt-receipts-changed'));
+      const total =
+        (res?.updatedOrders ?? 0) +
+        (res?.updatedDebtReceipts ?? 0) +
+        (res?.updatedZaloSources ?? 0);
+      if (total > 0) {
+        showNotify(
+          'success',
+          `Đã cập nhật công nợ theo danh sách mới: ${res.updatedOrders} đơn hàng, ${res.updatedDebtReceipts} phiếu thu, ${res.updatedZaloSources} nguồn Zalo.`,
+        );
+      } else {
+        showNotify(
+          'info',
+          'Toàn bộ đơn hàng và công nợ đã khớp danh sách địa điểm hiện tại (0 mục cần cập nhật).',
+        );
+      }
+    } catch (err: any) {
+      showNotify(
+        'error',
+        err?.message || 'Không thể đồng bộ công nợ theo danh sách địa điểm.',
+      );
+    } finally {
+      setSyncingDebt(false);
+    }
+  };
 
   const cusOptions = cus.list.map((c) => ({ value: c.id, label: c.name }));
   const regionOptions = regions.list
@@ -227,14 +272,26 @@ export const LocationListPage: React.FC = () => {
         `${r.code} ${r.name} ${r.warehouseName ?? ''} ${cusName(r.customerId)} ${regionName(r.regionId)} ${shipperName(r.shipperId)} ${r.address} ${r.contactName} ${r.salesPerson ?? ''}`
       }
       extraHeaderActions={
-        <button
-          type="button"
-          onClick={() => setSalesManagerOpen(true)}
-          className="px-3.5 py-2 rounded-xl bg-blue-600/90 hover:bg-blue-500 text-white text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-        >
-          <TeamOutlined />
-          Người phụ trách ({salesPeople.list.length})
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={syncingDebt}
+            onClick={handleSyncDebtCustomers}
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            title="Cập nhật lại khách hàng cho tất cả đơn hàng và công nợ theo danh sách địa điểm mới"
+          >
+            <SyncOutlined spin={syncingDebt} />
+            {syncingDebt ? 'Đang cập nhật...' : 'Cập nhật công nợ'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSalesManagerOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-blue-600/90 hover:bg-blue-500 text-white text-xs font-extrabold tracking-wide flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+          >
+            <TeamOutlined />
+            Người phụ trách ({salesPeople.list.length})
+          </button>
+        </div>
       }
       filters={[
         { allLabel: 'Chọn khách hàng (Tất cả)', options: cusOptions, predicate: (r, v) => r.customerId === v },

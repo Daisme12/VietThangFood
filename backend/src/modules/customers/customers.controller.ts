@@ -66,6 +66,11 @@ export class CustomersController {
     return this.customersService.addCustomerLocation(customerId, dto);
   }
 
+  @Post('locations/sync-customers')
+  async syncOrdersAndDebtCustomers() {
+    return this.customersService.syncOrdersAndDebtCustomersByLocations();
+  }
+
   @Patch('locations/:locationId')
   async updateLocation(
     @Param('locationId', ParseIntPipe) locationId: number,

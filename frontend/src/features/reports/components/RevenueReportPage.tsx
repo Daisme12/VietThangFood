@@ -10,6 +10,7 @@ import {
   WalletOutlined,
   EyeOutlined,
   CompassOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import {
   DateRangePicker,
@@ -50,6 +51,7 @@ import {
   savePaidOrdersMap,
   getRelatedOrderKeys,
   isOrderPaidSynced,
+  syncOrdersFromBackend,
   KITCHEN_PRODUCTION_EVENT,
 } from '../../../lib/kitchenProductionStore';
 import {
@@ -120,6 +122,47 @@ export const RevenueReportPage: React.FC = () => {
   const [collectModalOpen, setCollectModalOpen] = useState<boolean>(false);
   const [collectModalDefaults, setCollectModalDefaults] =
     useState<DebtReceiptModalDefaults | null>(null);
+  const [syncingDebtCustomers, setSyncingDebtCustomers] = useState(false);
+
+  const handleSyncDebtCustomers = async () => {
+    if (syncingDebtCustomers) return;
+    const confirmed = window.confirm(
+      'Cập nhật lại Khách hàng cho toàn bộ đơn hàng (PGH/PXK), phiếu thu công nợ và nguồn Zalo theo danh sách Địa điểm hiện tại?',
+    );
+    if (!confirmed) return;
+    setSyncingDebtCustomers(true);
+    try {
+      const res = await httpRequest<{
+        updatedOrders: number;
+        updatedDebtReceipts: number;
+        updatedZaloSources: number;
+      }>('/customers/locations/sync-customers', { method: 'POST' });
+      await syncOrdersFromBackend();
+      window.dispatchEvent(new Event('vt-debt-receipts-changed'));
+      const total =
+        (res?.updatedOrders ?? 0) +
+        (res?.updatedDebtReceipts ?? 0) +
+        (res?.updatedZaloSources ?? 0);
+      if (total > 0) {
+        showNotify(
+          'success',
+          `Đã cập nhật công nợ theo danh sách mới: ${res.updatedOrders} đơn hàng, ${res.updatedDebtReceipts} phiếu thu, ${res.updatedZaloSources} nguồn Zalo.`,
+        );
+      } else {
+        showNotify(
+          'info',
+          'Toàn bộ đơn hàng và công nợ đã khớp danh sách địa điểm hiện tại (0 mục cần cập nhật).',
+        );
+      }
+    } catch (err: any) {
+      showNotify(
+        'error',
+        err?.message || 'Không thể đồng bộ công nợ theo danh sách địa điểm.',
+      );
+    } finally {
+      setSyncingDebtCustomers(false);
+    }
+  };
   const [summaryModalTab, setSummaryModalTab] = useState<
     'total' | 'paid' | 'unpaid' | null
   >(null);
@@ -1309,9 +1352,21 @@ export const RevenueReportPage: React.FC = () => {
       {/* =================================================================== */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            XUẤT DOANH THU THEO KHÁCH HÀNG HOẶC ĐỊA ĐIỂM
-          </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              XUẤT DOANH THU THEO KHÁCH HÀNG HOẶC ĐỊA ĐIỂM
+            </span>
+            <button
+              type="button"
+              disabled={syncingDebtCustomers}
+              onClick={handleSyncDebtCustomers}
+              className="px-3.5 py-1.5 rounded-full text-[11px] font-bold uppercase flex items-center gap-1.5 transition cursor-pointer bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white shadow-2xs"
+              title="Đồng bộ lại Khách hàng của tất cả đơn hàng và phiếu thu công nợ theo danh sách Địa điểm hiện tại"
+            >
+              <SyncOutlined spin={syncingDebtCustomers} />
+              <span>{syncingDebtCustomers ? 'ĐANG CẬP NHẬT...' : 'CẬP NHẬT CÔNG NỢ'}</span>
+            </button>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"

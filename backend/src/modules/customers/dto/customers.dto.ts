@@ -84,6 +84,11 @@ export class CreateCustomerLocationDto {
 
 export class UpdateCustomerLocationDto {
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  customerId?: number;
+
+  @IsOptional()
   @IsString()
   code?: string;
 

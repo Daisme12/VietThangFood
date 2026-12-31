@@ -201,9 +201,22 @@ export class CustomersService {
       );
     }
 
+    if (dto.customerId !== undefined && dto.customerId !== location.customerId) {
+      const targetCustomer = await this.prisma.customer.findUnique({
+        where: { id: dto.customerId },
+        select: { id: true },
+      });
+      if (!targetCustomer) {
+        throw new NotFoundException(
+          `Không tìm thấy khách hàng ID #${dto.customerId}.`,
+        );
+      }
+    }
+
     const updated = await this.prisma.customerLocation.update({
       where: { id: locationId },
       data: {
+        ...(dto.customerId !== undefined ? { customerId: dto.customerId } : {}),
         ...(dto.code !== undefined ? { code: dto.code?.trim() || null } : {}),
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.warehouseName !== undefined
@@ -241,6 +254,50 @@ export class CustomersService {
     }
 
     return updated;
+  }
+
+  /**
+   * Đồng bộ lại customer_id cho toàn bộ đơn hàng (PGH/PXK), phiếu thu công nợ
+   * và nguồn Zalo theo đúng khách hàng hiện tại của từng điểm giao hàng.
+   */
+  async syncOrdersAndDebtCustomersByLocations() {
+    const [updatedOrders, updatedDebtReceipts, updatedZaloSources] =
+      await this.prisma.$transaction(async (tx) => {
+        const ordersCount = await tx.$executeRaw`
+          UPDATE orders o
+          INNER JOIN customer_locations l ON o.location_id = l.id
+          SET o.customer_id = l.customer_id
+          WHERE o.customer_id <> l.customer_id
+        `;
+
+        const receiptsCount = await tx.$executeRaw`
+          UPDATE debt_receipts d
+          INNER JOIN customer_locations l ON d.location_id = l.id
+          SET d.customer_id = l.customer_id
+          WHERE d.location_id IS NOT NULL
+            AND d.customer_id <> l.customer_id
+        `;
+
+        const zaloCount = await tx.$executeRaw`
+          UPDATE zalo_sources z
+          INNER JOIN customer_locations l ON z.location_id = l.id
+          SET z.customer_id = l.customer_id
+          WHERE z.location_id IS NOT NULL
+            AND z.customer_id <> l.customer_id
+        `;
+
+        return [
+          Number(ordersCount) || 0,
+          Number(receiptsCount) || 0,
+          Number(zaloCount) || 0,
+        ];
+      });
+
+    return {
+      updatedOrders,
+      updatedDebtReceipts,
+      updatedZaloSources,
+    };
   }
 
   async listRegions() {

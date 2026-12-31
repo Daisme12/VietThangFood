@@ -55,9 +55,11 @@ export class CreateMaterialDto {
   note?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }) =>
+    value === null || value === '' ? null : value === undefined ? undefined : Number(value),
+  )
   @IsInt()
-  supplierId?: number;
+  supplierId?: number | null;
 }
 
 export class UpdateMaterialDto {
@@ -96,7 +98,9 @@ export class UpdateMaterialDto {
   note?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }) =>
+    value === null || value === '' ? null : value === undefined ? undefined : Number(value),
+  )
   @IsInt()
   supplierId?: number | null;
 
