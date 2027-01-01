@@ -528,7 +528,7 @@ export const ZaloOrderApprovalPage: React.FC = () => {
       ord.items.map((it, idx) => ({
         key: `${it.id}_${idx}`,
         productId: Number(it.productId),
-        qty: Math.max(1, Number(it.qtyOrdered) || 1),
+        qty: Math.max(0, Number(it.qtyOrdered) || 0),
       })),
     );
   };
@@ -560,12 +560,12 @@ export const ZaloOrderApprovalPage: React.FC = () => {
     approveAfter = false,
   ) => {
     const cleanItems = editingItems.filter(
-      (it) => it.productId > 0 && it.qty > 0,
+      (it) => it.productId > 0 && it.qty >= 0,
     );
     if (cleanItems.length === 0) {
       showNotify(
         "error",
-        "Đơn hàng phải có ít nhất 1 sản phẩm với số lượng > 0.",
+        "Đơn hàng phải có ít nhất 1 sản phẩm hợp lệ.",
       );
       return;
     }
@@ -1098,7 +1098,7 @@ export const ZaloOrderApprovalPage: React.FC = () => {
                                 />
                                 <input
                                   type="number"
-                                  min={1}
+                                  min={0}
                                   step={1}
                                   value={item.qty}
                                   onChange={(e) => {

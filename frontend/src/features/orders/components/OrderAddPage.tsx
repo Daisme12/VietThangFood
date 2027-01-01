@@ -555,10 +555,10 @@ export const OrderAddPage: React.FC = () => {
     }
   };
 
-  // Cập nhật số lượng
+  // Cập nhật số lượng giao (cho phép = 0)
   const handleUpdateQuantity = (id: string, qty: number) => {
     setSelectedList((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, quantity: Math.max(1, qty) } : item))
+      prev.map((item) => (item.id === id ? { ...item, quantity: Math.max(0, qty) } : item))
     );
   };
 
@@ -745,6 +745,7 @@ export const OrderAddPage: React.FC = () => {
             return {
               productId: numProdId,
               qtyOrdered: String(it.quantity),
+              qtyReturned: String(it.returnedQty || 0),
               unitPrice: String(it.price ?? 0),
             };
           }
@@ -1215,11 +1216,13 @@ export const OrderAddPage: React.FC = () => {
                       </span>
                       <input
                         type="number"
-                        min="1"
+                        min="0"
                         value={item.quantity}
-                        onChange={(e) =>
-                          handleUpdateQuantity(item.id, parseInt(e.target.value) || 1)
-                        }
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const num = raw === '' ? 0 : parseInt(raw, 10);
+                          handleUpdateQuantity(item.id, Number.isNaN(num) ? 0 : Math.max(0, num));
+                        }}
                         className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 focus:border-blue-500 focus:outline-none transition shadow-2xs text-center"
                       />
                     </div>

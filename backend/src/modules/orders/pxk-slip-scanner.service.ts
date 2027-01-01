@@ -98,7 +98,7 @@ export class PxkSlipScannerService {
       `- loc: bold store/location name below "Ngày tạo phiếu" (next to shop icon).`,
       `- date: YYYY-MM-DD from "Ngày tạo phiếu: DD/MM/YYYY" (use handwritten corrected date if edited).`,
       `- items: table columns are [STT | TÊN SẢN PHẨM | ĐVT | SL GIAO | SL THỰC | GHI CHÚ] (older slips may also have MÃ SẢN PHẨM, SL TRẢ, or GIÁ/VAT/THÀNH TIỀN). Return each row as {stt, name, pQty: printed "SL GIAO", aQty: actual delivered/received qty, rQty: returned qty (0 unless written under "SL TRẢ" or note says "trả X"), note: short Vietnamese handwritten note from "GHI CHÚ" column or margin if any}.`,
-      `CRITICAL HANDWRITING & COLUMN RULE: Look carefully for pen marks on each row: (1) STRIKETHROUGH = NOT DELIVERED: if a row (or its product name / SL GIAO) is crossed out with a horizontal pen line WITHOUT a replacement number written nearby, that item was NOT delivered -> set aQty=0, rQty=0, note="Gạch bỏ - không giao"; (2) If the column right next to "SL GIAO" is "SL THỰC" and has a handwritten number, that number IS aQty (rQty=0 unless a return note explicitly applies to this row); (3) If the printed "SL GIAO" is crossed out AND replaced by a handwritten number nearby, that handwritten number IS aQty (rQty=0); (4) If untouched/blank or has a checkmark ✓, aQty = pQty; (5) RETURNED / DATE-SWAP RULE: Only set rQty > 0 if the column header is "SL TRẢ" or a handwritten note explicitly says returned/swap ("trả X", "đổi date X", "thu hồi X"). NEVER subtract rQty from aQty! If "SL THỰC" is blank or ✓ (row not crossed out) and a note says "Trả 4 chai", KEEP aQty = pQty (e.g. pQty=20 -> aQty=20, rQty=4; NOT aQty=16); (6) BOTTOM/FOOTER RETURN NOTE: If there is a handwritten return note at the bottom/margin of the slip naming a product (e.g. "Trả 4 chai Hồng Trà Sữa", "Đổi date 4 Matcha", or "Trả 4" when the slip has only 1 item), MATCH that product row in items[] and set its rQty = 4 (keep aQty = pQty if SL THỰC is blank/✓) AND include it in that row's note.`,
+      `CRITICAL HANDWRITING & COLUMN RULE: Photos may be rotated 90°/180°/270° — always trace each row strictly along its printed grid lines from STT & TÊN SẢN PHẨM across to SL GIAO, SL THỰC, and GHI CHÚ without shifting rows. Look carefully for pen marks on each row: (1) STRIKETHROUGH = NOT DELIVERED: if a row (or its product name / SL GIAO) is crossed out with a horizontal pen line WITHOUT a replacement number written nearby, that item was NOT delivered -> set aQty=0, rQty=0, note="Gạch bỏ - không giao"; (2) HANDWRITTEN ZERO IN SL THỰC: a handwritten "0" (even if open-looped like "C"/"O", hooked, "Ø", or dash "-") means NOT delivered -> set aQty=0, rQty=0 (NEVER fallback to pQty); (3) SUBTRACTION FORMULA IN SL THỰC / GHI CHÚ (e.g. "3 - 1 = 2", "2 - 2 = 0", "4 - 1"): the first number X is actual delivered qty (aQty = X) and the subtracted number Y is returned/damaged qty (rQty = Y); put the formula in note. NEVER set aQty = Z together with rQty = Y (would double-subtract since ERP bills aQty - rQty); (4) PLAIN HANDWRITTEN NUMBER IN SL THỰC: if "SL THỰC" has a single handwritten number (e.g. "2", "3", "4"), that number IS aQty (rQty=0 unless a return note applies to this row); (5) If printed "SL GIAO" is crossed out AND replaced by a handwritten number nearby, that number IS aQty; (6) If SL THỰC is completely blank or has a checkmark ✓ (not crossed out), aQty = pQty; (7) RETURNED / DATE-SWAP / FOOTER NOTE RULE: If the column header is "SL TRẢ", or a handwritten note in GHI CHÚ or at the bottom/margin says returned/swap/damaged (e.g. "Trả 4 chai Hồng Trà Sữa", "Đổi date 4 Matcha", "Trả 2 chai hỏng", or "Trả 4" on a 1-item slip), MATCH that product row in items[] and set its rQty = X (NEVER subtract rQty from aQty — keep aQty as written in SL THỰC or pQty if blank/✓) AND include it in that row's note.`,
       `- status: "full" (all aQty==pQty and rQty==0), "short" (any aQty!=pQty, rQty>0, or shortage note), or "blurry" (unreadable).`,
       `- note: any overall handwritten delivery note.`,
       `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit null/empty fields):`,
@@ -163,12 +163,12 @@ export class PxkSlipScannerService {
                 temperature: 0.1,
                 maxOutputTokens: 2048,
                 responseMimeType: 'application/json',
-                mediaResolution: 'MEDIA_RESOLUTION_MEDIUM',
-                ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
+                mediaResolution: 'MEDIA_RESOLUTION_HIGH',
+                ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
               },
             }),
           },
-          30_000,
+          45_000,
         );
       };
 

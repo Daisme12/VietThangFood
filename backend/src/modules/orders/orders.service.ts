@@ -199,9 +199,9 @@ export class OrdersService {
       const orderItemsData = dto.items.map((item) => {
         const product = productMap.get(item.productId)!;
         const qtyOrdered = new Prisma.Decimal(item.qtyOrdered);
-        if (qtyOrdered.lte(ZERO_DEC)) {
+        if (qtyOrdered.lt(ZERO_DEC)) {
           throw new BadRequestException(
-            `Số lượng đặt của sản phẩm ${product.name} phải lớn hơn 0.`,
+            `Số lượng giao của sản phẩm ${product.name} không được âm.`,
           );
         }
 
