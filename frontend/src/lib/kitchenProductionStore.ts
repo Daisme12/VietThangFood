@@ -244,7 +244,16 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
     try {
       const apiOrders = await httpRequest<any[]>('/orders');
     if (!Array.isArray(apiOrders)) return;
-    const mapped: SharedApprovedOrderRecord[] = apiOrders.map((o) => ({
+    // Đơn từ Zalo đang chờ duyệt (pending/draft) chỉ hiển thị ở trang Duyệt Zalo, không lên Phiếu hàng / Tổng bếp sản xuất
+    const visibleApiOrders = apiOrders.filter((o) => {
+      const status = String(o.status ?? '').toLowerCase();
+      const note = String(o.note ?? '').trim().toLowerCase();
+      if ((status === 'pending' || status === 'draft') && note.startsWith('[zalo')) {
+        return false;
+      }
+      return true;
+    });
+    const mapped: SharedApprovedOrderRecord[] = visibleApiOrders.map((o) => ({
       id: String(o.id),
       code: o.code,
       parentCode: o.parentOrderCode ?? undefined,

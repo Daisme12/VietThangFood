@@ -15,6 +15,7 @@ import {
 } from "@ant-design/icons";
 import { formatCurrencyVnd } from "../../../lib/formatters";
 import { getApiBaseUrl, httpRequest } from "../../../lib/httpClient";
+import { syncOrdersFromBackend } from "../../../lib/kitchenProductionStore";
 import { subscribeRealtimeChanges } from "../../../lib/realtimeClient";
 import { SearchableFilterSelect } from "../../../components/ui/SearchableFilterSelect";
 import { ZaloIcon } from "../../../components/ui/ZaloIcon";
@@ -386,6 +387,7 @@ export const ZaloOrderApprovalPage: React.FC = () => {
         ord.locationName;
       if (approveAfter) {
         await httpRequest(`/orders/${ord.id}/approve`, { method: "POST" });
+        void syncOrdersFromBackend(true);
         showNotify(
           "success",
           `Đã lưu và duyệt phiếu #${ord.code} (${updatedLocName}).`,
@@ -412,6 +414,7 @@ export const ZaloOrderApprovalPage: React.FC = () => {
     setBusyOrderId(ord.id);
     try {
       await httpRequest(`/orders/${ord.id}/approve`, { method: "POST" });
+      void syncOrdersFromBackend(true);
       showNotify(
         "success",
         `Đã duyệt phiếu #${ord.code} (${ord.locationName}).`,
@@ -505,6 +508,7 @@ export const ZaloOrderApprovalPage: React.FC = () => {
       failCount > 0 ? "warning" : "success",
       `Đã duyệt ${okCount} đơn${failCount > 0 ? `, lỗi ${failCount} đơn` : ""}.`,
     );
+    void syncOrdersFromBackend(true);
     await loadAll();
   };
 

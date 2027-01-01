@@ -280,6 +280,17 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
       });
 
       this.logger.log(`Phát hiện nguồn Zalo mới chưa gán: ${zaloSourceId} (${source.sourceName}) → vẫn xử lý đơn bình thường với toàn bộ danh mục.`);
+    } else if (
+      dto.source_name?.trim() &&
+      /^Nhóm \d{6}$/.test(source.sourceName) &&
+      dto.source_name.trim() !== source.sourceName
+    ) {
+      // Nếu nguồn đang mang tên tạm "Nhóm xxxxxx" và n8n gửi lên tên nhóm Zalo thật → tự động cập nhật
+      source = await this.prisma.zaloSource.update({
+        where: { id: source.id },
+        data: { sourceName: dto.source_name.trim() },
+        include: { customer: true, location: true },
+      });
     }
 
     if (
