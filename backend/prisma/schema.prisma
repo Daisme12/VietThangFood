@@ -511,9 +511,9 @@ model ZaloChatLog {
   fileBackupUrl    String?   @map("file_backup_url") @db.VarChar(500)
   fileHash         String?   @map("file_hash") @db.VarChar(64)
   aiParsedJson     String?   @map("ai_parsed_json") @db.LongText
-  locationResolved String?   @map("location_resolved") @db.VarChar(255)
+  locationResolved String?   @map("location_resolved") @db.Text
   erpOrderId       BigInt?   @map("erp_order_id")
-  erpOrderCode     String?   @map("erp_order_code") @db.VarChar(30)
+  erpOrderCode     String?   @map("erp_order_code") @db.Text
   status           String    @default("queued") @db.VarChar(30)
   isRead           Boolean   @default(false) @map("is_read")
   errorMessage     String?   @map("error_message") @db.Text

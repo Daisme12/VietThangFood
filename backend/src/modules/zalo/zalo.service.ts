@@ -811,7 +811,8 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
     },
     card: ParsedAiOrderCard,
   ): Promise<void> {
-    // Kiểm tra địa điểm này đã có đơn khác trong ngày hoặc đang chờ duyệt chưa
+    // Kiểm tra địa điểm này đã có đơn khác trong ngày hôm nay hoặc đơn Zalo đang chờ duyệt chưa
+    // (không tính các đơn tạo tay cũ từ những ngày trước còn ở trạng thái pending)
     const duplicateOrders = await this.prisma.order.findMany({
       where: {
         locationId: created.locationId,
@@ -821,7 +822,10 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
         status: { not: 'cancelled' },
         OR: [
           { orderDate: new Date(created.orderDate) },
-          { status: { in: ['pending', 'draft'] } },
+          {
+            status: { in: ['pending', 'draft'] },
+            note: { startsWith: '[Zalo' },
+          },
         ],
       },
       select: { code: true },

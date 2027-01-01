@@ -103,7 +103,7 @@ export class OrderAiParserService {
   private fetchJsonWithTimeout(
     url: string,
     init: RequestInit,
-    timeoutMs = 25_000,
+    timeoutMs = 60_000,
   ): Promise<{ response: Response; json: any }> {
     return sharedFetchJsonWithTimeout(url, init, timeoutMs);
   }
@@ -686,7 +686,7 @@ export class OrderAiParserService {
         const generationConfig: Record<string, unknown> = {
           temperature: 0.1,
           responseMimeType: 'application/json',
-          maxOutputTokens: 4096,
+          maxOutputTokens: 8192,
           ...(cleanImg ? { mediaResolution: mediaRes } : {}),
         };
         if (thinkingMode !== 'none') {
@@ -820,7 +820,7 @@ export class OrderAiParserService {
       } catch (err: any) {
         lastErrMessage =
           err?.name === 'AbortError'
-            ? `${provider.toUpperCase()} API phản hồi quá chậm (timeout 25 giây).`
+            ? `${provider.toUpperCase()} API phản hồi quá chậm (timeout 60 giây).`
             : err?.message || `Lỗi kết nối ${provider.toUpperCase()}`;
         if (i < availableProviders.length - 1) {
           this.logger.warn(
