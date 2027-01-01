@@ -86,19 +86,26 @@ export class PxkSlipScannerService {
   }
 
   /**
-   * Prompt siêu gọn (~135 token) chuyên đọc ảnh Phiếu Giao Hàng (PGH):
-   * - Mẫu mới có cột "SL THỰC" (số lượng thực nhận viết tay): nếu có số -> đó là aQty (không phải trả); nếu trống/tích ✓ -> aQty = pQty.
-   * - Vẫn tương thích mẫu cũ có cột "SL TRẢ": số trong cột "SL TRẢ" -> rQty.
+   * Prompt chuyên đọc ảnh Phiếu Giao Hàng (PGH):
+   * - Bảng luôn có 6 cột: [STT | TÊN SẢN PHẨM | ĐVT | SL GIAO | SL THỰC | GHI CHÚ] (không có cột SL TRẢ).
+   * - Mọi số viết tay hoặc phép tính (VD: 3 - 1 = 2, 3 - 3 = 0) trong SL THỰC đều là số lượng thực giao (aQty), rQty = 0.
+   * - Chỉ ghi nhận hàng trả (rQty > 0) ở đúng 2 nơi: (1) viết rõ chữ trả/đổi date ở cột GHI CHÚ, hoặc (2) viết ở chân/lề dưới phiếu.
    */
   private buildCompactPrompt(): string {
     return [
-      `Read Vietnamese delivery slip ("PHIẾU GIAO HÀNG", usually printed in black & white with handwritten pen edits, may be blurry). Ignore signatures.`,
+      `Read Vietnamese delivery slip ("PHIẾU GIAO HÀNG", printed in black & white with handwritten pen edits, may be rotated 90°/180°/270° or blurry). Ignore signatures.`,
       `Extract:`,
-      `- code: bold slip number directly below "PHIẾU GIAO HÀNG" (printed in black/gray or red, e.g. "0148").`,
+      `- code: bold slip number directly below "PHIẾU GIAO HÀNG" (e.g. "0148").`,
       `- loc: bold store/location name below "Ngày tạo phiếu" (next to shop icon).`,
       `- date: YYYY-MM-DD from "Ngày tạo phiếu: DD/MM/YYYY" (use handwritten corrected date if edited).`,
-      `- items: table columns are [STT | TÊN SẢN PHẨM | ĐVT | SL GIAO | SL THỰC | GHI CHÚ] (older slips may also have MÃ SẢN PHẨM, SL TRẢ, or GIÁ/VAT/THÀNH TIỀN). Return each row as {stt, name, pQty: printed "SL GIAO", aQty: actual delivered/received qty, rQty: returned qty (0 unless written under "SL TRẢ" or note says "trả X"), note: short Vietnamese handwritten note from "GHI CHÚ" column or margin if any}.`,
-      `CRITICAL HANDWRITING & COLUMN RULE: Photos may be rotated 90°/180°/270° — always trace each row strictly along its printed grid lines from STT & TÊN SẢN PHẨM across to SL GIAO, SL THỰC, and GHI CHÚ without shifting rows. Look carefully for pen marks on each row: (1) STRIKETHROUGH = NOT DELIVERED: if a row (or its product name / SL GIAO) is crossed out with a horizontal pen line WITHOUT a replacement number written nearby, that item was NOT delivered -> set aQty=0, rQty=0, note="Gạch bỏ - không giao"; (2) HANDWRITTEN ZERO IN SL THỰC: a handwritten "0" (even if open-looped like "C"/"O", hooked, "Ø", or dash "-") means NOT delivered -> set aQty=0, rQty=0 (NEVER fallback to pQty); (3) SUBTRACTION FORMULA IN SL THỰC / GHI CHÚ (e.g. "3 - 1 = 2", "2 - 2 = 0", "4 - 1"): the first number X is actual delivered qty (aQty = X) and the subtracted number Y is returned/damaged qty (rQty = Y); put the formula in note. NEVER set aQty = Z together with rQty = Y (would double-subtract since ERP bills aQty - rQty); (4) PLAIN HANDWRITTEN NUMBER IN SL THỰC: if "SL THỰC" has a single handwritten number (e.g. "2", "3", "4"), that number IS aQty (rQty=0 unless a return note applies to this row); (5) If printed "SL GIAO" is crossed out AND replaced by a handwritten number nearby, that number IS aQty; (6) If SL THỰC is completely blank or has a checkmark ✓ (not crossed out), aQty = pQty; (7) RETURNED / DATE-SWAP / FOOTER NOTE RULE: If the column header is "SL TRẢ", or a handwritten note in GHI CHÚ or at the bottom/margin says returned/swap/damaged (e.g. "Trả 4 chai Hồng Trà Sữa", "Đổi date 4 Matcha", "Trả 2 chai hỏng", or "Trả 4" on a 1-item slip), MATCH that product row in items[] and set its rQty = X (NEVER subtract rQty from aQty — keep aQty as written in SL THỰC or pQty if blank/✓) AND include it in that row's note.`,
+      `- items: table ALWAYS has 6 columns [STT | TÊN SẢN PHẨM | ĐVT | SL GIAO | SL THỰC | GHI CHÚ] (there is NO "SL TRẢ" column). Return each row as {stt, name, pQty: printed "SL GIAO", aQty: actual delivered qty, rQty: returned qty (default 0), note: short handwritten note if any}.`,
+      `CRITICAL HANDWRITING & COLUMN RULES (trace each row strictly along its printed grid lines even when rotated):`,
+      `1) STRIKETHROUGH = NOT DELIVERED: if a row (or its product name / SL GIAO) is crossed out with a pen line WITHOUT a replacement number, set aQty=0, rQty=0, note="Gạch bỏ - không giao".`,
+      `2) HANDWRITTEN ZERO IN SL THỰC: a handwritten "0" (even open-looped like "C"/"O", hooked, "Ø", or dash "-") means NOT delivered -> aQty=0, rQty=0 (NEVER fallback to pQty).`,
+      `3) ARITHMETIC / SUBTRACTION IN SL THỰC (e.g. "3 - 1 = 2", "3 - 3 = 0", "4 - 1", even if it overflows into GHI CHÚ): this is ONLY arithmetic to calculate actual delivered qty, NOT returned goods -> set aQty = final result (e.g. "3 - 1 = 2" -> aQty=2, "3 - 3 = 0" -> aQty=0), ALWAYS keep rQty=0, and put the formula in note.`,
+      `4) PLAIN NUMBER IN SL THỰC: any single handwritten number in "SL THỰC" (or replacing crossed-out "SL GIAO") IS aQty (rQty=0 unless rule 6 applies).`,
+      `5) BLANK OR CHECKMARK ✓ IN SL THỰC: if untouched/blank or marked ✓ (not crossed out), aQty = pQty.`,
+      `6) RETURNED GOODS (rQty > 0) — ONLY 2 CASES: rQty can ONLY be > 0 when explicitly written with words like "trả X", "đổi date X", "thu hồi X" in either (a) the "GHI CHÚ" column of that row, OR (b) at the bottom/margin below the table naming a product (e.g. "Trả 4 chai Hồng Trà Sữa", "Đổi date 4 Matcha", or "Trả 4" on a 1-item slip). Match that product row and set rQty = X, and NEVER subtract rQty from aQty (keep aQty from SL THỰC or pQty if blank/✓).`,
       `- status: "full" (all aQty==pQty and rQty==0), "short" (any aQty!=pQty, rQty>0, or shortage note), or "blurry" (unreadable).`,
       `- note: any overall handwritten delivery note.`,
       `OUTPUT ONLY 1-LINE MINIFIED JSON (no markdown, omit null/empty fields):`,
