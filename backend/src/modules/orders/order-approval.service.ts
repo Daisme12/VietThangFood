@@ -299,6 +299,10 @@ export class OrderApprovalService {
         const todayVnStr = getVietnamTodayDateStr();
         const approvedOrderDate = new Date(todayVnStr);
         const approvedDeliveryAt = new Date(`${todayVnStr}T08:00:00+07:00`);
+        // Gỡ nhãn nội bộ [Zalo - ...] khỏi ghi chú đơn hàng khi duyệt để không in ra Phiếu giao hàng
+        const cleanedNote = order.note
+          ? order.note.replace(/^\[Zalo[^\]]*\]\s*/i, '').trim() || null
+          : order.note;
 
         if (
           checkLevel === CheckLevel.green ||
@@ -322,6 +326,7 @@ export class OrderApprovalService {
               checkLevel,
               orderDate: approvedOrderDate,
               deliveryAt: approvedDeliveryAt,
+              note: cleanedNote,
             },
           });
         } else {
@@ -343,6 +348,7 @@ export class OrderApprovalService {
               checkLevel: CheckLevel.red,
               orderDate: approvedOrderDate,
               deliveryAt: approvedDeliveryAt,
+              note: cleanedNote,
             },
           });
         }

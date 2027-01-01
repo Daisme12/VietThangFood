@@ -189,7 +189,6 @@ export const CustomerRevenueAccordion: React.FC<CustomerRevenueAccordionProps> =
                               <th className="px-4 py-3 text-left">ĐỊA ĐIỂM</th>
                               <th className="px-4 py-3 text-center w-24">VAT</th>
                               <th className="px-4 py-3 text-right w-40">TỔNG (VNĐ)</th>
-                              <th className="px-4 py-3 text-left">GHI CHÚ</th>
                               <th className="px-4 py-3 text-center w-32">CÔNG NỢ</th>
                             </tr>
                           </thead>
@@ -208,7 +207,6 @@ export const CustomerRevenueAccordion: React.FC<CustomerRevenueAccordionProps> =
                                 <td className="px-4 py-3 text-right font-semibold text-slate-900">
                                   {fmtSpace(loc.totalAfterVat)}
                                 </td>
-                                <td className="px-4 py-3 text-slate-500">{loc.notes || ''}</td>
                                 <td className="px-4 py-3 text-center">
                                   <span
                                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
@@ -237,7 +235,7 @@ export const CustomerRevenueAccordion: React.FC<CustomerRevenueAccordionProps> =
                               <td className="px-4 py-3 text-right font-extrabold text-blue-600 text-sm">
                                 {fmtSpace(cus.totalAfterVat)} VNĐ
                               </td>
-                              <td colSpan={2} />
+                              <td />
                             </tr>
                           </tfoot>
                         </table>

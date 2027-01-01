@@ -173,10 +173,13 @@ export const DeliverySlipSingleView: React.FC<{
     [grandTotal, shouldShowPrice],
   );
 
-  // Gom ghi chú nếu có ở từng item hoặc ở order level
+  // Gom ghi chú nếu có ở từng item hoặc ở order level (luôn bỏ nhãn nội bộ [Zalo - ...])
   const slipNote = useMemo(() => {
-    if (activeOrder.note && activeOrder.note.trim()) {
-      return activeOrder.note.trim();
+    const cleanedOrderNote = (activeOrder.note || '')
+      .replace(/^\[Zalo[^\]]*\]\s*/i, '')
+      .trim();
+    if (cleanedOrderNote) {
+      return cleanedOrderNote;
     }
     const itemNotes = activeOrder.items
       .map((it) => it.note?.trim())

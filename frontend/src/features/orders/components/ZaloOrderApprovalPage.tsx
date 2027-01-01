@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   ArrowLeftOutlined,
   CheckCircleOutlined,
+  CheckOutlined,
   CloseOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -90,6 +91,7 @@ interface ZaloChatLogRow {
   erpOrderId: string | null;
   erpOrderCode: string | null;
   status: string;
+  isRead?: boolean;
   errorMessage: string | null;
   createdAt: string;
 }
@@ -164,6 +166,8 @@ export const ZaloOrderApprovalPage: React.FC = () => {
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [logs, setLogs] = useState<ZaloChatLogRow[]>([]);
   const [logStatusFilter, setLogStatusFilter] = useState("");
+  const [busyLogId, setBusyLogId] = useState<string | null>(null);
+  const [bulkLogBusy, setBulkLogBusy] = useState(false);
   const [sources, setSources] = useState<ZaloSourceRow[]>([]);
 
   // Form thêm / sửa nguồn Zalo nhanh
@@ -303,6 +307,24 @@ export const ZaloOrderApprovalPage: React.FC = () => {
 
   const filteredLogs = useMemo(() => {
     if (!logStatusFilter) return logs;
+    if (logStatusFilter === "needs_check") {
+      return logs.filter(
+        (l) => l.status === "error" || l.status === "edit_request",
+      );
+    }
+    if (logStatusFilter === "unread") {
+      return logs.filter((l) => !l.isRead);
+    }
+    if (logStatusFilter === "created") {
+      return logs.filter(
+        (l) => l.status === "draft_created" || l.status === "approved",
+      );
+    }
+    if (logStatusFilter === "noise") {
+      return logs.filter((l) =>
+        ["context_only", "ignored_non_order", "duplicate"].includes(l.status),
+      );
+    }
     return logs.filter((l) => l.status === logStatusFilter);
   }, [logs, logStatusFilter]);
 
@@ -312,9 +334,139 @@ export const ZaloOrderApprovalPage: React.FC = () => {
   );
 
   const errorLogCount = useMemo(
-    () => logs.filter((l) => l.status === "error").length,
+    () =>
+      logs.filter(
+        (l) =>
+          (l.status === "error" || l.status === "edit_request") && !l.isRead,
+      ).length,
     [logs],
   );
+
+  const needsCheckTotalCount = useMemo(
+    () =>
+      logs.filter((l) => l.status === "error" || l.status === "edit_request")
+        .length,
+    [logs],
+  );
+
+  const unreadLogCount = useMemo(
+    () => logs.filter((l) => !l.isRead).length,
+    [logs],
+  );
+
+  const createdLogCount = useMemo(
+    () =>
+      logs.filter(
+        (l) => l.status === "draft_created" || l.status === "approved",
+      ).length,
+    [logs],
+  );
+
+  const noiseLogCount = useMemo(
+    () =>
+      logs.filter((l) =>
+        ["context_only", "ignored_non_order", "duplicate"].includes(l.status),
+      ).length,
+    [logs],
+  );
+
+  const handleToggleLogRead = async (log: ZaloChatLogRow) => {
+    const nextRead = !log.isRead;
+    setBusyLogId(log.id);
+    setLogs((prev) =>
+      prev.map((x) => (x.id === log.id ? { ...x, isRead: nextRead } : x)),
+    );
+    try {
+      await httpRequest(`/zalo/logs/${log.id}/read`, {
+        method: "PATCH",
+        body: JSON.stringify({ isRead: nextRead }),
+      });
+    } catch (err) {
+      setLogs((prev) =>
+        prev.map((x) => (x.id === log.id ? { ...x, isRead: !nextRead } : x)),
+      );
+      showNotify(
+        "error",
+        err instanceof Error ? err.message : "Không thể cập nhật trạng thái đọc.",
+      );
+    } finally {
+      setBusyLogId(null);
+    }
+  };
+
+  const handleMarkAllFilteredLogsRead = async () => {
+    const unreadIds = filteredLogs.filter((l) => !l.isRead).map((l) => l.id);
+    if (unreadIds.length === 0 || bulkLogBusy) return;
+    setBulkLogBusy(true);
+    try {
+      await httpRequest("/zalo/logs/read-all", {
+        method: "PATCH",
+        body: JSON.stringify({ ids: unreadIds }),
+      });
+      const idSet = new Set(unreadIds);
+      setLogs((prev) =>
+        prev.map((x) => (idSet.has(x.id) ? { ...x, isRead: true } : x)),
+      );
+      showNotify("success", `Đã đánh dấu đã đọc ${unreadIds.length} tin nhắn.`);
+    } catch (err) {
+      showNotify(
+        "error",
+        err instanceof Error ? err.message : "Lỗi đánh dấu đã đọc tất cả.",
+      );
+    } finally {
+      setBulkLogBusy(false);
+    }
+  };
+
+  const handleDeleteLog = async (log: ZaloChatLogRow) => {
+    setBusyLogId(log.id);
+    try {
+      await httpRequest(`/zalo/logs/${log.id}`, { method: "DELETE" });
+      setLogs((prev) => prev.filter((x) => x.id !== log.id));
+      showNotify("success", "Đã xoá tin nhắn khỏi lịch sử.");
+    } catch (err) {
+      showNotify(
+        "error",
+        err instanceof Error ? err.message : "Không thể xoá tin nhắn.",
+      );
+    } finally {
+      setBusyLogId(null);
+    }
+  };
+
+  const handleDeleteNoiseLogs = async () => {
+    if (noiseLogCount === 0 || bulkLogBusy) return;
+    const confirmed = window.confirm(
+      `Xoá tất cả ${noiseLogCount} tin nhắn rác (Ngữ cảnh text / Không phải đơn / Trùng lặp) khỏi lịch sử?`,
+    );
+    if (!confirmed) return;
+    setBulkLogBusy(true);
+    try {
+      const res = await httpRequest<{ deletedCount: number }>(
+        "/zalo/logs?mode=noise",
+        { method: "DELETE" },
+      );
+      setLogs((prev) =>
+        prev.filter(
+          (l) =>
+            !["context_only", "ignored_non_order", "duplicate"].includes(
+              l.status,
+            ),
+        ),
+      );
+      showNotify(
+        "success",
+        `Đã xoá ${res?.deletedCount ?? noiseLogCount} tin nhắn rác.`,
+      );
+    } catch (err) {
+      showNotify(
+        "error",
+        err instanceof Error ? err.message : "Không thể xoá tin nhắn rác.",
+      );
+    } finally {
+      setBulkLogBusy(false);
+    }
+  };
 
   const filteredNewLocations = useMemo(() => {
     if (!newCustomerId) return [];
@@ -1086,24 +1238,101 @@ export const ZaloOrderApprovalPage: React.FC = () => {
       {/* TAB 2: LỊCH SỬ CHAT & FILE GỐC */}
       {activeTab === "logs" && (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-600">
-              Lọc trạng thái:
-            </span>
-            <SearchableFilterSelect
-              value={logStatusFilter}
-              onChange={(val) => setLogStatusFilter(val)}
-              placeholder={`Tất cả (${logs.length})`}
-              searchPlaceholder="Tìm trạng thái..."
-              className="!w-56"
-              options={[
-                { value: "draft_created", label: "Đã tạo đơn nháp" },
-                { value: "error", label: "Cần kiểm tra (lỗi)" },
-                { value: "context_only", label: "Ngữ cảnh text (0 token)" },
-                { value: "duplicate", label: "Trùng lặp" },
-                { value: "ignored_non_order", label: "Không phải đơn" },
-              ]}
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setLogStatusFilter("")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  logStatusFilter === ""
+                    ? "bg-slate-800 text-white shadow-xs"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                Tất cả ({logs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogStatusFilter("needs_check")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  logStatusFilter === "needs_check"
+                    ? "bg-rose-600 text-white shadow-xs"
+                    : "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                }`}
+              >
+                Cần kiểm tra ({needsCheckTotalCount})
+                {errorLogCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
+                      logStatusFilter === "needs_check"
+                        ? "bg-white/25 text-white"
+                        : "bg-rose-600 text-white"
+                    }`}
+                  >
+                    {errorLogCount} mới
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogStatusFilter("unread")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  logStatusFilter === "unread"
+                    ? "bg-sky-600 text-white shadow-xs"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                Chưa đọc ({unreadLogCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogStatusFilter("created")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  logStatusFilter === "created"
+                    ? "bg-emerald-600 text-white shadow-xs"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                Đã tạo đơn ({createdLogCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogStatusFilter("noise")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  logStatusFilter === "noise"
+                    ? "bg-slate-600 text-white shadow-xs"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                Tin rác ({noiseLogCount})
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={
+                  bulkLogBusy ||
+                  filteredLogs.every((l) => l.isRead)
+                }
+                onClick={() => void handleMarkAllFilteredLogsRead()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-45 cursor-pointer transition"
+              >
+                <CheckOutlined />
+                Đánh dấu đã đọc tất cả
+              </button>
+              {noiseLogCount > 0 && (
+                <button
+                  type="button"
+                  disabled={bulkLogBusy}
+                  onClick={() => void handleDeleteNoiseLogs()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-45 cursor-pointer transition"
+                >
+                  <DeleteOutlined />
+                  Xoá tin rác ({noiseLogCount})
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -1116,13 +1345,14 @@ export const ZaloOrderApprovalPage: React.FC = () => {
                   <th className="px-3 py-2">Nội dung / File gốc</th>
                   <th className="px-3 py-2">Mã đơn / Địa điểm</th>
                   <th className="px-3 py-2">Trạng thái</th>
+                  <th className="px-3 py-2 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredLogs.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-3 py-8 text-center text-slate-400"
                     >
                       Chưa có dữ liệu lịch sử chat Zalo.
@@ -1134,8 +1364,16 @@ export const ZaloOrderApprovalPage: React.FC = () => {
                       label: l.status,
                       cls: "bg-slate-100 text-slate-600 border-slate-200",
                     };
+                    const isRowBusy = busyLogId === l.id;
                     return (
-                      <tr key={l.id} className="hover:bg-slate-50/70">
+                      <tr
+                        key={l.id}
+                        className={`transition ${
+                          l.isRead
+                            ? "bg-slate-50/80 opacity-45 hover:opacity-75"
+                            : "hover:bg-slate-50/70"
+                        }`}
+                      >
                         <td className="whitespace-nowrap px-3 py-2 text-[11px] text-slate-500">
                           {new Date(l.createdAt).toLocaleString("vi-VN")}
                         </td>
@@ -1194,6 +1432,37 @@ export const ZaloOrderApprovalPage: React.FC = () => {
                           >
                             {badge.label}
                           </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isRowBusy}
+                              onClick={() => void handleToggleLogRead(l)}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                                l.isRead
+                                  ? "border-slate-200 bg-white text-slate-500 hover:bg-slate-100"
+                                  : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                              }`}
+                              title={
+                                l.isRead
+                                  ? "Bấm để bỏ đánh dấu đã đọc"
+                                  : "Xác nhận đã đọc / đã kiểm tra"
+                              }
+                            >
+                              <CheckOutlined />
+                              {l.isRead ? "Đã đọc" : "Xác nhận đọc"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isRowBusy}
+                              onClick={() => void handleDeleteLog(l)}
+                              className="inline-flex items-center justify-center rounded-md border border-rose-200 bg-white p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-45 cursor-pointer transition"
+                              title="Xoá tin nhắn này"
+                            >
+                              <DeleteOutlined />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

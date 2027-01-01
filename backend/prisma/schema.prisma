@@ -515,6 +515,7 @@ model ZaloChatLog {
   erpOrderId       BigInt?   @map("erp_order_id")
   erpOrderCode     String?   @map("erp_order_code") @db.VarChar(30)
   status           String    @default("queued") @db.VarChar(30)
+  isRead           Boolean   @default(false) @map("is_read")
   errorMessage     String?   @map("error_message") @db.Text
   repliedAt        DateTime? @map("replied_at") @db.DateTime(0)
   createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(0)

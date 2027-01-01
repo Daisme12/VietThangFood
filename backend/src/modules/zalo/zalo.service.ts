@@ -1126,4 +1126,75 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
       erpOrderId: r.erpOrderId ? r.erpOrderId.toString() : null,
     }));
   }
+
+  async markLogRead(idStr: string, isRead: boolean) {
+    if (!/^\d+$/.test(String(idStr || '').trim())) {
+      throw new BadRequestException('ID lịch sử chat không hợp lệ.');
+    }
+    const id = BigInt(idStr.trim());
+    const existing = await this.prisma.zaloChatLog.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy lịch sử chat #${idStr}.`);
+    }
+    const updated = await this.prisma.zaloChatLog.update({
+      where: { id },
+      data: { isRead: Boolean(isRead) },
+    });
+    return {
+      id: updated.id.toString(),
+      isRead: updated.isRead,
+    };
+  }
+
+  async markAllLogsRead(body?: { status?: string; ids?: string[] }) {
+    const where: Record<string, any> = { isRead: false };
+    if (Array.isArray(body?.ids) && body.ids.length > 0) {
+      const validIds = body.ids
+        .filter((x) => /^\d+$/.test(String(x).trim()))
+        .map((x) => BigInt(String(x).trim()));
+      if (validIds.length === 0) return { updatedCount: 0 };
+      where.id = { in: validIds };
+    } else if (body?.status) {
+      if (body.status === 'needs_check') {
+        where.status = { in: ['error', 'edit_request'] };
+      } else {
+        where.status = body.status;
+      }
+    }
+    const res = await this.prisma.zaloChatLog.updateMany({
+      where,
+      data: { isRead: true },
+    });
+    return { updatedCount: res.count };
+  }
+
+  async deleteLog(idStr: string) {
+    if (!/^\d+$/.test(String(idStr || '').trim())) {
+      throw new BadRequestException('ID lịch sử chat không hợp lệ.');
+    }
+    const id = BigInt(idStr.trim());
+    const existing = await this.prisma.zaloChatLog.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy lịch sử chat #${idStr}.`);
+    }
+    await this.prisma.zaloChatLog.delete({ where: { id } });
+    return { deleted: true, id: idStr };
+  }
+
+  async deleteLogsBulk(params: { mode?: string; status?: string }) {
+    const where: Record<string, any> = {};
+    if (params.mode === 'noise') {
+      where.status = { in: ['context_only', 'ignored_non_order', 'duplicate'] };
+    } else if (params.mode === 'read') {
+      where.isRead = true;
+    } else if (params.status === 'needs_check') {
+      where.status = { in: ['error', 'edit_request'] };
+    } else if (params.status) {
+      where.status = params.status;
+    } else if (params.mode !== 'all') {
+      throw new BadRequestException('Thiếu điều kiện xoá lịch sử chat.');
+    }
+    const res = await this.prisma.zaloChatLog.deleteMany({ where });
+    return { deletedCount: res.count };
+  }
 }

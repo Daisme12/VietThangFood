@@ -80,4 +80,30 @@ export class ZaloController {
   async listLogs(@Query() query: QueryZaloLogsDto) {
     return this.zaloService.listLogs(query);
   }
+
+  @Patch('logs/read-all')
+  async markAllLogsRead(@Body() body?: { status?: string; ids?: string[] }) {
+    return this.zaloService.markAllLogsRead(body);
+  }
+
+  @Patch('logs/:id/read')
+  async markLogRead(
+    @Param('id') id: string,
+    @Body() body?: { isRead?: boolean },
+  ) {
+    return this.zaloService.markLogRead(id, body?.isRead ?? true);
+  }
+
+  @Delete('logs/:id')
+  async deleteLog(@Param('id') id: string) {
+    return this.zaloService.deleteLog(id);
+  }
+
+  @Delete('logs')
+  async deleteLogsBulk(
+    @Query('mode') mode?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.zaloService.deleteLogsBulk({ mode, status });
+  }
 }
