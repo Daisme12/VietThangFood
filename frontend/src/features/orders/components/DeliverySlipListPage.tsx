@@ -1,31 +1,13 @@
 import React, { useState, useMemo, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { Select, MenuItem, FormControl } from "@mui/material";
 import { commonSelectSx, commonMenuProps } from "../../../styles/commonUiTheme";
+import { useMasterFilterOptions } from "../../../components/ui/SearchableFilterSelect";
 import {
-  SearchableFilterSelect,
-  useMasterFilterOptions,
-} from "../../../components/ui/SearchableFilterSelect";
-import {
-  SearchOutlined,
-  EyeOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  CopyOutlined,
   FireOutlined,
   AppstoreOutlined,
   CheckCircleOutlined,
-  FileDoneOutlined,
-  FilePdfOutlined,
-  PictureOutlined,
-  CloudUploadOutlined,
-  LoadingOutlined,
-  UserOutlined,
-  EnvironmentOutlined,
-  TeamOutlined,
   PlusCircleOutlined,
   ThunderboltOutlined,
-  TableOutlined,
 } from "@ant-design/icons";
 import { DeliverySlipModal, DeliverySlipData } from "./DeliverySlipModal";
 import { KitchenReportModal } from "./KitchenReportModal";
@@ -34,6 +16,11 @@ import { SlipPhotoViewerModal } from "./list/SlipPhotoViewerModal";
 import { ClonePghModal } from "./list/ClonePghModal";
 import { OrderConfirmModals } from "./list/OrderConfirmModals";
 import { FloatingBulkActionBar } from "./list/FloatingBulkActionBar";
+import { OrderToolbarHeader } from "./list/OrderToolbarHeader";
+import { OrderFilterBar } from "./list/OrderFilterBar";
+import { OrderListMobile } from "./list/OrderListMobile";
+import { OrderTableDesktop } from "./list/OrderTableDesktop";
+import { isoToDisplayDate, toIsoDateLocal } from "./list/orderListHelpers";
 import {
   getSystemToday,
   getTodayDateStr,
@@ -51,6 +38,8 @@ import {
   saveSharedDateFilter,
   getEffectiveOrdersForProduction,
   arrangeOrdersWithPXKUnderPGH,
+  buildPxkCodeLookup,
+  getPghDeliveryState,
   syncOrdersFromBackend,
   calcOrderTotals,
   KITCHEN_PRODUCTION_EVENT,
@@ -58,10 +47,7 @@ import {
   SharedApprovedOrderItem,
   SharedApprovedOrderRecord,
 } from "../../../lib/kitchenProductionStore";
-import {
-  DateRangePicker,
-  DateRangePickerValue,
-} from "../../../components/ui/DateRangePicker";
+import { DateRangePickerValue } from "../../../components/ui/DateRangePicker";
 import { useOperationalOptions } from "../../../components/ui/OperationalFilterBar";
 import {
   MASTER_KEYS,
@@ -156,6 +142,7 @@ export const DeliverySlipListPage: React.FC = () => {
   const [filterType, setFilterType] = useState<string>(
     () => initialSavedFilter.filterType ?? "all",
   );
+  const [onlyUndelivered, setOnlyUndelivered] = useState<boolean>(false);
   const [filterRegion, setFilterRegion] = useState<string>(
     () => initialSavedFilter.filterRegion ?? "",
   );
@@ -391,14 +378,6 @@ export const DeliverySlipListPage: React.FC = () => {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isRolloverModalOpen, setIsRolloverModalOpen] = useState(false);
   const [isRollingOver, setIsRollingOver] = useState(false);
-  const toIsoDateLocal = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-      d.getDate(),
-    ).padStart(2, "0")}`;
-  const isoToDisplayDate = (iso: string) => {
-    const parts = (iso || "").split("-");
-    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
-  };
   const [rolloverSourceIso, setRolloverSourceIso] = useState<string>(() =>
     toIsoDateLocal(getSystemToday()),
   );
@@ -416,6 +395,9 @@ export const DeliverySlipListPage: React.FC = () => {
   const [kitchenModalOrders, setKitchenModalOrders] = useState<
     ApprovedOrderRecord[] | null
   >(null);
+  const [kitchenDeliveryFilter, setKitchenDeliveryFilter] = useState<
+    "all" | "approved" | "undelivered"
+  >("all");
 
   // Modal xác nhận xóa đơn
   const [deletingOrder, setDeletingOrder] =
@@ -629,8 +611,10 @@ export const DeliverySlipListPage: React.FC = () => {
     }
   };
 
-  // Lọc danh sách theo các tiêu chí (Tự động gom nhóm mọi PXK nằm NGAY DƯỚI PGH của thẻ đó)
-  const filteredOrders = useMemo(() => {
+  const pxkLookup = useMemo(() => buildPxkCodeLookup(orders), [orders]);
+
+  // Lọc danh sách theo các tiêu chí cơ sở (chưa áp dụng nút lọc "Chưa giao")
+  const baseFilteredOrders = useMemo(() => {
     const rawFiltered = orders.filter((o) => {
       // 1. Lọc theo Loại phiếu (PGH hoặc PXK)
       if (filterType === "pgh") {
@@ -757,11 +741,30 @@ export const DeliverySlipListPage: React.FC = () => {
     searchKeyword,
   ]);
 
+  const undeliveredPghCount = useMemo(
+    () =>
+      baseFilteredOrders.filter((o) => {
+        const isPXK = o.kind === "pxk" || o.code.startsWith("PXK");
+        return !isPXK && getPghDeliveryState(o, pxkLookup) === "pending";
+      }).length,
+    [baseFilteredOrders, pxkLookup],
+  );
+
+  // Lọc dữ liệu cuối cùng (thêm chế độ chỉ hiện đơn PGH chưa giao nếu đang bật)
+  const filteredOrders = useMemo(() => {
+    if (!onlyUndelivered) return baseFilteredOrders;
+    return baseFilteredOrders.filter((o) => {
+      const isPXK = o.kind === "pxk" || o.code.startsWith("PXK");
+      return !isPXK && getPghDeliveryState(o, pxkLookup) === "pending";
+    });
+  }, [baseFilteredOrders, onlyUndelivered, pxkLookup]);
+
   // Reset trang về 1 khi thay đổi bộ lọc
   React.useEffect(() => {
     setCurrentPage(1);
   }, [
     filterType,
+    onlyUndelivered,
     dateRange,
     filterRegion,
     activeRegions,
@@ -960,6 +963,43 @@ export const DeliverySlipListPage: React.FC = () => {
     return selectedOrders.reduce((sum, o) => sum + calcOrderTotals(o).afterVat, 0);
   }, [selectedOrders]);
 
+  // Danh sách nguồn cho popup Tổng ĐH bếp + bộ lọc Tất cả / Đã duyệt / Chưa giao
+  const {
+    kitchenEffectiveOrders,
+    kitchenAllPghCount,
+    kitchenApprovedPghCount,
+    kitchenUndeliveredPghCount,
+  } = useMemo(() => {
+    const rawList =
+      kitchenModalOrders && kitchenModalOrders.length > 0
+        ? kitchenModalOrders
+        : filteredOrders;
+    const baseEffective = getEffectiveOrdersForProduction(rawList);
+    const allPghs = rawList.filter(
+      (o) => o.kind !== "pxk" && !o.code.startsWith("PXK"),
+    );
+    const approvedPghs = allPghs.filter(
+      (o) => getPghDeliveryState(o, pxkLookup) !== "pending",
+    );
+    const undeliveredPghs = allPghs.filter(
+      (o) => getPghDeliveryState(o, pxkLookup) === "pending",
+    );
+
+    const scoped =
+      kitchenDeliveryFilter === "approved"
+        ? approvedPghs
+        : kitchenDeliveryFilter === "undelivered"
+          ? undeliveredPghs
+          : baseEffective;
+
+    return {
+      kitchenEffectiveOrders: scoped,
+      kitchenAllPghCount: allPghs.length,
+      kitchenApprovedPghCount: approvedPghs.length,
+      kitchenUndeliveredPghCount: undeliveredPghs.length,
+    };
+  }, [kitchenModalOrders, filteredOrders, kitchenDeliveryFilter, pxkLookup]);
+
   // Tính tổng hợp đơn bếp (Toàn bộ sản phẩm cần sản xuất từ các đơn hàng hoặc từ các đơn đã chọn)
   const kitchenSummary = useMemo(() => {
     const map = new Map<
@@ -975,11 +1015,7 @@ export const DeliverySlipListPage: React.FC = () => {
       }
     >();
 
-    const rawList =
-      kitchenModalOrders && kitchenModalOrders.length > 0
-        ? kitchenModalOrders
-        : filteredOrders;
-    const targetList = getEffectiveOrdersForProduction(rawList);
+    const targetList = kitchenEffectiveOrders;
 
     targetList.forEach((o) => {
       o.items.forEach((it) => {
@@ -1021,7 +1057,7 @@ export const DeliverySlipListPage: React.FC = () => {
     });
 
     return Array.from(map.values()).sort((a, b) => b.totalQty - a.totalQty);
-  }, [filteredOrders, kitchenModalOrders]);
+  }, [kitchenEffectiveOrders]);
 
   // Chuyển đổi dữ liệu đơn sang định dạng phiếu in
   const mapOrderRecordToSlipData = (
@@ -1249,739 +1285,114 @@ export const DeliverySlipListPage: React.FC = () => {
         </div>
       </div>
 
-      {/* THANH ĐIỀU HÀNH & THỐNG KÊ (MÀU ĐEN + CÁC BUTTON MÀU SẮC ĐẶC TRƯNG CHUẨN GỐC) */}
-      <div className="bg-[#0b1329] border border-slate-800 rounded-2xl px-3.5 sm:px-5 py-3 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-4 lg:overflow-x-auto lg:whitespace-nowrap text-white">
-        {/* Nhóm bên trái: Icon + Title + Các huy hiệu số liệu */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 sm:gap-3 shrink-0">
-          <div className="flex items-center gap-2 shrink-0">
-            <AppstoreOutlined className="text-white text-base" />
-            <span className="text-sm font-extrabold text-white uppercase tracking-wider">
-              Phiếu hàng
-            </span>
-          </div>
+      {/* THANH ĐIỀU HÀNH & THỐNG KÊ */}
+      <OrderToolbarHeader
+        totalOrdersCount={totalOrdersCount}
+        pghCount={pghCount}
+        pxkCount={pxkCount}
+        filterType={filterType}
+        totalAmountVnd={totalAmountVnd}
+        onlyUndelivered={onlyUndelivered}
+        undeliveredPghCount={undeliveredPghCount}
+        selectedDayTab={selectedDayTab}
+        onToggleOnlyUndelivered={() => setOnlyUndelivered((v) => !v)}
+        onOpenDeliveryBoard={() => setIsDeliveryBoardOpen(true)}
+        onOpenKitchenReport={() => {
+          setKitchenModalOrders(null);
+          setKitchenDeliveryFilter("all");
+          setIsKitchenModalOpen(true);
+        }}
+        onExportPdfAll={handleExportPdfAllOrders}
+        onOpenRolloverModal={handleOpenRolloverModal}
+        onToggleDay={handleToggleDay}
+      />
 
-          <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 sm:gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-100 font-bold">
-              Tổng <span className="font-extrabold text-white">{totalOrdersCount}</span>
-            </span>
-            <span className="px-2.5 py-1 rounded-lg bg-blue-500/15 text-blue-300 font-bold">
-              PGH <span className="font-extrabold text-blue-200">{pghCount}</span>
-            </span>
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 font-bold">
-              PXK <span className="font-extrabold text-emerald-200">{pxkCount}</span>
-            </span>
-            <span className="px-2.5 sm:px-3 py-1 rounded-lg bg-amber-500/15 text-amber-300 font-bold">
-              {filterType === "pxk" ? "Dự kiến (PXK):" : "Dự kiến (PGH):"}{" "}
-              <span className="font-black text-amber-200">
-                {totalAmountVnd.toLocaleString("vi-VN")} đ
-              </span>
-            </span>
-          </div>
-        </div>
+      {/* KHỐI BỘ LỌC ĐA NĂNG */}
+      <OrderFilterBar
+        filterType={filterType}
+        onChangeFilterType={setFilterType}
+        dateRange={dateRange}
+        onChangeDateRange={(val) => {
+          setDateRange(val);
+          setSelectedWeek(null);
+          const todayStr = getTodayDateStr();
+          const tomorrowStr = getTomorrowDateStr();
+          const fromStr = val.from ? formatDisplayDate(val.from) : "";
+          const toStr = val.to ? formatDisplayDate(val.to) : "";
+          if (fromStr === todayStr && toStr === todayStr) {
+            setSelectedDayTab("today");
+          } else if (fromStr === tomorrowStr && toStr === tomorrowStr) {
+            setSelectedDayTab("tomorrow");
+          } else {
+            setSelectedDayTab(null);
+          }
+        }}
+        filterRegion={filterRegion}
+        onChangeFilterRegion={setFilterRegion}
+        activeRegions={activeRegions}
+        filterCustomer={filterCustomer}
+        onChangeFilterCustomer={(val) => {
+          setFilterCustomer(val);
+          setFilterLocation("");
+        }}
+        filterLocation={filterLocation}
+        onChangeFilterLocation={setFilterLocation}
+        filterSalesPerson={filterSalesPerson}
+        onChangeFilterSalesPerson={setFilterSalesPerson}
+        customerOptions={orderFilterOptions.customers}
+        locationOptions={orderFilterOptions.locations}
+        salesPeopleOptions={orderFilterOptions.salesPeople}
+        searchKeyword={searchKeyword}
+        onChangeSearchKeyword={setSearchKeyword}
+        commonSelectSx={commonSelectSx}
+        commonMenuProps={commonMenuProps}
+      />
 
-        {/* Nhóm bên phải: Nút Duyệt GH, Tổng ĐH, In all đơn, Clone PGH & Nút toggle HÔM NAY / NGÀY MAI */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
-          {/* NÚT DUYỆT GIAO HÀNG (POPUP GỘP Ô ĐỊA ĐIỂM - ĐỊA CHỈ - SẢN PHẨM - SL - XÁC NHẬN GIAO) */}
-          <button
-            type="button"
-            onClick={() => setIsDeliveryBoardOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-emerald-500 uppercase tracking-wide whitespace-nowrap"
-            title="Xem bảng tổng hợp & duyệt giao hàng nhanh (tạo PXK) theo bộ lọc"
-          >
-            <TableOutlined />
-            <span>Duyệt GH</span>
-          </button>
-
-          {/* NÚT XEM TỔNG ĐƠN HÀNG (MÀU ĐỎ NỔI BẬT) */}
-          <button
-            type="button"
-            onClick={() => {
-              setKitchenModalOrders(null);
-              setIsKitchenModalOpen(true);
-            }}
-            className="px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-red-500 uppercase tracking-wide whitespace-nowrap"
-            title="Xem báo cáo tổng hợp lượng hàng cần chuẩn bị (Tổng đơn hàng)"
-          >
-            <FireOutlined />
-            <span>Tổng ĐH</span>
-          </button>
-
-          {/* NÚT XUẤT PDF TẤT CẢ ĐƠN (MẶC ĐỊNH A4 NGANG 2 BẢN/TỜ) */}
-          <button
-            type="button"
-            onClick={handleExportPdfAllOrders}
-            className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs border border-rose-500 uppercase tracking-wide whitespace-nowrap"
-            title="Xuất file PDF tất cả PGH đang hiển thị (mặc định 1 tờ A4 ngang 2 bản A5)"
-          >
-            <FilePdfOutlined />
-            <span>Xuất PDF</span>
-          </button>
-
-          {/* NÚT CLONE PGH CHƯA CÓ PXK SANG NGÀY KHÁC */}
-          <button
-            type="button"
-            onClick={handleOpenRolloverModal}
-            className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold transition flex items-center gap-1 cursor-pointer shadow-xs border border-amber-400 uppercase tracking-wide whitespace-nowrap"
-            title="Chọn ngày nguồn & ngày đích để clone toàn bộ PGH chưa có PXK và tự động ẩn phiếu gốc"
-          >
-            <CopyOutlined />
-            <span>CLONE PGH</span>
-          </button>
-
-          {/* Nút toggle HÔM NAY / NGÀY MAI TRÊN NỀN TỐI */}
-          <div className="flex items-center rounded-xl bg-slate-800/90 p-0.5 border border-slate-700/80 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => handleToggleDay("today")}
-              className={`px-3 py-1 rounded-lg transition cursor-pointer uppercase ${
-                selectedDayTab === "today"
-                  ? "bg-white text-slate-900 shadow-2xs font-extrabold"
-                  : "text-slate-300 hover:text-white font-bold"
-              }`}
-            >
-              Hôm nay
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleDay("tomorrow")}
-              className={`px-3 py-1 rounded-lg transition cursor-pointer uppercase ${
-                selectedDayTab === "tomorrow"
-                  ? "bg-white text-slate-900 shadow-2xs font-extrabold"
-                  : "text-slate-300 hover:text-white font-bold"
-              }`}
-            >
-              Ngày mai
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* KHỐI BỘ LỌC ĐA NĂNG (GIAO DIỆN CHUẨN CÁC TRANG, KHÔNG BÔI ĐẬM, FONT TO LÊN 1 NẤC) */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
-        {/* HÀNG 1: Loại phiếu (PGH / PXK), Date range chuẩn, Chọn khu vực */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-          <div className="w-full">
-            <FormControl fullWidth size="small">
-              <Select
-                value={filterType}
-                onChange={(e) => setFilterType(e.target.value)}
-                displayEmpty
-                renderValue={(val) => {
-                  if (val === "pgh")
-                    return (
-                      <span className="font-normal text-slate-800">
-                        Phiếu giao hàng (PGH)
-                      </span>
-                    );
-                  if (val === "pxk")
-                    return (
-                      <span className="font-normal text-slate-800">
-                        Phiếu xuất kho (PXK)
-                      </span>
-                    );
-                  return (
-                    <span className="text-slate-600 font-normal">
-                      Chọn loại phiếu (Tất cả)
-                    </span>
-                  );
-                }}
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                <MenuItem value="all">
-                  <span className="font-normal">Chọn loại phiếu (Tất cả)</span>
-                </MenuItem>
-                <MenuItem value="pgh">
-                  <span className="font-normal">Phiếu giao hàng (PGH)</span>
-                </MenuItem>
-                <MenuItem value="pxk">
-                  <span className="font-normal">Phiếu xuất kho (PXK)</span>
-                </MenuItem>
-              </Select>
-            </FormControl>
-          </div>
-
-          {/* Ô Chọn ngày chuẩn DateRangePicker giống các trang */}
-          <div className="w-full">
-            <DateRangePicker
-              value={dateRange}
-              onChange={(val) => {
-                setDateRange(val);
-                setSelectedWeek(null);
-                const todayStr = getTodayDateStr();
-                const tomorrowStr = getTomorrowDateStr();
-                const fromStr = val.from ? formatDisplayDate(val.from) : "";
-                const toStr = val.to ? formatDisplayDate(val.to) : "";
-                if (fromStr === todayStr && toStr === todayStr) {
-                  setSelectedDayTab("today");
-                } else if (fromStr === tomorrowStr && toStr === tomorrowStr) {
-                  setSelectedDayTab("tomorrow");
-                } else {
-                  setSelectedDayTab(null);
-                }
-              }}
-              className="w-full"
-            />
-          </div>
-
-          <div className="w-full">
-            <FormControl fullWidth size="small">
-              <Select
-                value={filterRegion}
-                onChange={(e) => setFilterRegion(e.target.value)}
-                displayEmpty
-                renderValue={(val) => {
-                  if (!val) {
-                    return (
-                      <span className="text-slate-600 font-normal">
-                        Chọn khu vực (Tất cả)
-                      </span>
-                    );
-                  }
-                  const found = activeRegions.find(
-                    (r) => r.id === val || r.code === val || r.name === val,
-                  );
-                  return (
-                    <span className="font-normal text-slate-800">
-                      {found ? found.name : val}
-                    </span>
-                  );
-                }}
-                sx={commonSelectSx}
-                MenuProps={commonMenuProps}
-              >
-                <MenuItem value="">
-                  <span className="font-normal">Chọn khu vực (Tất cả)</span>
-                </MenuItem>
-                {activeRegions.map((r) => (
-                  <MenuItem key={r.id} value={r.id}>
-                    <div className="flex flex-col py-0.5">
-                      <span className="font-semibold text-slate-800 text-[13px]">
-                        {r.name}
-                      </span>
-                      {r.description && (
-                        <span className="text-[11px] text-slate-500">
-                          {r.description}
-                        </span>
-                      )}
-                    </div>
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </div>
-        </div>
-
-        {/* HÀNG 2: Chọn khách hàng, Chọn địa điểm, Chọn người phụ trách */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <SearchableFilterSelect
-            value={filterCustomer}
-            onChange={(val) => {
-              setFilterCustomer(val);
-              setFilterLocation("");
-            }}
-            options={orderFilterOptions.customers}
-            placeholder="Chọn khách hàng (Tất cả)"
-            searchPlaceholder="Tìm nhanh khách hàng..."
-            emptyText="Chưa có khách hàng nào trong danh mục"
-            icon={
-              <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
-                <UserOutlined className="text-xs" />
-              </div>
-            }
-          />
-
-          <SearchableFilterSelect
-            value={filterLocation}
-            onChange={setFilterLocation}
-            options={orderFilterOptions.locations}
-            placeholder="Chọn địa điểm (Tất cả)"
-            searchPlaceholder="Tìm nhanh địa điểm, địa chỉ..."
-            emptyText="Chưa có địa điểm nào trong danh mục"
-            icon={
-              <div className="w-5 h-5 rounded-md bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-500">
-                <EnvironmentOutlined className="text-xs" />
-              </div>
-            }
-          />
-
-          <SearchableFilterSelect
-            value={filterSalesPerson}
-            onChange={setFilterSalesPerson}
-            options={orderFilterOptions.salesPeople}
-            placeholder="Người phụ trách (Tất cả)"
-            searchPlaceholder="Tìm nhanh người phụ trách..."
-            emptyText="Chưa có người phụ trách nào"
-            icon={
-              <div className="w-5 h-5 rounded-md bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
-                <TeamOutlined className="text-xs" />
-              </div>
-            }
-          />
-        </div>
-
-        {/* HÀNG 3: THANH TÌM KIẾM CHẠY DÀI TOÀN BỘ (FULL WIDTH) CHO NHANH */}
-        <div className="pt-1">
-          <div className="relative">
-            <SearchOutlined className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Tìm nhanh theo mã đơn, khách hàng, địa điểm, tên sản phẩm..."
-              value={searchKeyword}
-              onChange={(e) => setSearchKeyword(e.target.value)}
-              className="w-full h-11 pl-11 pr-10 text-[13.5px] font-normal rounded-xl border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none transition shadow-2xs"
-            />
-            {searchKeyword && (
-              <button
-                type="button"
-                onClick={() => setSearchKeyword("")}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-sm font-bold w-6 h-6 flex items-center justify-center rounded-full hover:bg-slate-100 transition cursor-pointer"
-                title="Xóa tìm kiếm"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* BẢNG DANH SÁCH ĐƠN HÀNG ĐÃ DUYỆT (CARD CHO ĐIỆN THOẠI + TABLE CHO DESKTOP) */}
+      {/* BẢNG DANH SÁCH ĐƠN HÀNG (MOBILE + DESKTOP) */}
       <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-2xs">
-        {/* MOBILE CARD VIEW (< md) */}
-        <div className="md:hidden divide-y divide-slate-100">
-          <div className="bg-[#0f172a] text-white px-3.5 py-2.5 flex items-center justify-between text-xs font-bold uppercase">
-            <span>DANH SÁCH PHIẾU ({filteredOrders.length})</span>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <span className="text-[11px] text-slate-300 normal-case font-medium">
-                Chọn tất cả
-              </span>
-              <input
-                type="checkbox"
-                checked={
-                  filteredOrders.length > 0 &&
-                  selectedOrderIds.length === filteredOrders.length
-                }
-                onChange={(e) => handleSelectAll(e.target.checked)}
-                className="w-4 h-4 rounded text-blue-600 cursor-pointer"
-              />
-            </label>
-          </div>
-
-          {paginatedOrders.length > 0 ? (
-            paginatedOrders.map((ord) => {
-              const isChecked = selectedOrderIds.includes(ord.id);
-              const isPXK = ord.kind === "pxk" || ord.code.startsWith("PXK");
-              return (
-                <div
-                  key={`mob-${ord.id}`}
-                  onClick={() => handleOpenSlip(ord, true)}
-                  className={`p-3.5 space-y-2 transition-colors cursor-pointer ${
-                    isChecked
-                      ? isPXK
-                        ? "bg-[#d1fae5] border-l-4 border-l-emerald-600"
-                        : "bg-blue-50/80 border-l-4 border-l-blue-600"
-                      : isPXK
-                        ? "bg-[#ecfdf5] border-l-4 border-l-emerald-500"
-                        : "bg-white"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`font-black tracking-wide text-sm ${
-                          isPXK ? "text-emerald-700 font-mono" : "text-slate-900"
-                        }`}
-                      >
-                        {ord.code}
-                      </span>
-                      {ord.hasTagE && !isPXK && (
-                        <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[10px] font-black border border-rose-200">
-                          E
-                        </span>
-                      )}
-                      <span className="text-[11px] font-semibold text-slate-500">
-                        {formatDisplayDate(ord.dateStr)}
-                      </span>
-                    </div>
-
-                    <div
-                      className="flex items-center gap-2.5 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span className="font-black text-sm text-slate-900">
-                        {calcOrderTotals(ord).afterVat.toLocaleString("vi-VN")} đ
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => handleToggleSelectRow(ord.id)}
-                        className="w-4 h-4 rounded text-blue-600 cursor-pointer"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="text-xs font-extrabold text-slate-900 uppercase tracking-wide">
-                      {ord.customerName}
-                    </div>
-                    <div className="text-xs font-bold text-slate-700 mt-0.5">
-                      {ord.locationName}
-                    </div>
-                    {ord.locationAddress && (
-                      <div className="text-[11px] text-slate-500">
-                        {ord.locationAddress}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="text-[11px] text-slate-500 leading-relaxed">
-                    {ord.items
-                      .map(
-                        (it) =>
-                          `${it.name} x${it.quantity}${it.returnedQty ? ` (Trả ${it.returnedQty})` : ""} ${it.unit}`,
-                      )
-                      .join(" · ")}
-                  </div>
-
-                  <div
-                    className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-100/80"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setDeletingOrder(ord)}
-                      className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                      title="Xóa phiếu"
-                    >
-                      <DeleteOutlined className="text-sm" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate(`/orders/edit/${ord.id}`, {
-                          state: { order: ord, from: "list" },
-                        })
-                      }
-                      className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                      title="Sửa phiếu"
-                    >
-                      <EditOutlined className="text-sm" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyOrderTomorrow(ord)}
-                      className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-purple-600 hover:bg-purple-50 transition cursor-pointer"
-                      title="Sao chép đơn"
-                    >
-                      <CopyOutlined className="text-sm" />
-                    </button>
-                    {!isPXK && (
-                      <button
-                        type="button"
-                        onClick={() => handleRequestCreatePXK(ord)}
-                        className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 transition cursor-pointer"
-                        title="Tạo Phiếu xuất kho PXK"
-                      >
-                        <FileDoneOutlined className="text-sm" />
-                      </button>
-                    )}
-                    {ord.slipImageUrl ? (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenSlipImage(ord)}
-                        className="h-8 w-8 flex items-center justify-center rounded-lg text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
-                        title="Xem & tải ảnh phiếu gốc"
-                      >
-                        <PictureOutlined className="text-sm" />
-                      </button>
-                    ) : isPXK ? (
-                      <button
-                        type="button"
-                        disabled={uploadingSlipOrderId === ord.id}
-                        onClick={() => handleTriggerSlipUpload(ord)}
-                        className="h-8 w-8 flex items-center justify-center rounded-lg text-sky-600 hover:text-sky-700 hover:bg-sky-50 disabled:opacity-50 transition cursor-pointer"
-                        title="Tải ảnh PXK lên Cloudinary"
-                      >
-                        {uploadingSlipOrderId === ord.id ? (
-                          <LoadingOutlined className="text-sm" />
-                        ) : (
-                          <CloudUploadOutlined className="text-sm" />
-                        )}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => handleOpenSlip(ord, false)}
-                      className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 transition cursor-pointer"
-                      title="Xem trước phiếu"
-                    >
-                      <EyeOutlined className="text-sm" />
-                    </button>
-                  </div>
-                </div>
-              );
+        <OrderListMobile
+          filteredOrdersCount={filteredOrders.length}
+          paginatedOrders={paginatedOrders}
+          selectedOrderIds={selectedOrderIds}
+          pxkLookup={pxkLookup}
+          uploadingSlipOrderId={uploadingSlipOrderId}
+          onSelectAll={handleSelectAll}
+          onToggleSelectRow={handleToggleSelectRow}
+          onOpenSlip={handleOpenSlip}
+          onDeleteOrder={setDeletingOrder}
+          onEditOrder={(ord) =>
+            navigate(`/orders/edit/${ord.id}`, {
+              state: { order: ord, from: "list" },
             })
-          ) : (
-            <div className="px-4 py-12 text-center text-xs text-slate-400">
-              Không tìm thấy phiếu nào phù hợp với bộ lọc
-            </div>
-          )}
-        </div>
+          }
+          onCopyOrder={handleCopyOrderTomorrow}
+          onRequestCreatePXK={handleRequestCreatePXK}
+          onOpenSlipImage={handleOpenSlipImage}
+          onTriggerSlipUpload={handleTriggerSlipUpload}
+        />
 
-        {/* DESKTOP TABLE VIEW (md+) */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-[#0f172a] text-white font-bold uppercase tracking-wider">
-              <tr>
-                <th className="px-3 py-3.5 w-44 text-center">THAO TÁC</th>
-                <th className="px-4 py-3.5 w-36">MÃ</th>
-                <th className="px-3 py-3.5 w-24">NGÀY</th>
-                <th className="px-4 py-3.5 min-w-[200px]">KHÁCH HÀNG</th>
-                <th className="px-4 py-3.5 min-w-[220px]">ĐỊA ĐIỂM</th>
-                <th className="px-4 py-3.5 w-32 text-right">TỔNG</th>
-                <th className="px-3 py-3.5 w-12 text-center">
-                  <input
-                    type="checkbox"
-                    checked={
-                      filteredOrders.length > 0 &&
-                      selectedOrderIds.length === filteredOrders.length
-                    }
-                    onChange={(e) => handleSelectAll(e.target.checked)}
-                    className="w-4 h-4 rounded text-blue-600 cursor-pointer"
-                  />
-                </th>
-              </tr>
-            </thead>
-            <tbody className="text-slate-800">
-              {paginatedOrders.length > 0 ? (
-                paginatedOrders.map((ord) => {
-                  const isChecked = selectedOrderIds.includes(ord.id);
-                  const isPXK =
-                    ord.kind === "pxk" || ord.code.startsWith("PXK");
-                  const isHovered = hoveredOrderId === ord.id;
-
-                  return (
-                    <React.Fragment key={ord.id}>
-                      {/* DÒNG 1: THÔNG TIN CHÍNH (Bấm vào ngoài các nút để in phiếu ngay cho nhanh) */}
-                      <tr
-                        onClick={() => handleOpenSlip(ord, true)}
-                        onMouseEnter={() => setHoveredOrderId(ord.id)}
-                        onMouseLeave={() => setHoveredOrderId(null)}
-                        className={`transition-colors duration-150 cursor-pointer ${
-                          isChecked
-                            ? isPXK
-                              ? "bg-[#d1fae5] border-l-4 border-l-emerald-600"
-                              : "bg-blue-50/80 border-l-4 border-l-blue-600"
-                            : isPXK
-                              ? `${isHovered ? "bg-[#d1fae5]" : "bg-[#ecfdf5]"} border-l-4 border-l-emerald-500`
-                              : `${isHovered ? "bg-slate-50" : "bg-white"}`
-                        }`}
-                        title="Bấm vào để in phiếu ngay"
-                      >
-                        {/* Cột 1: Thao tác (chặn click lan truyền ra tr) */}
-                        <td
-                          rowSpan={2}
-                          onClick={(e) => e.stopPropagation()}
-                          className="px-2 py-3 align-middle text-center w-44 border-b border-slate-100 cursor-default"
-                        >
-                          <div className="flex items-center gap-2 justify-center">
-                            {/* 1. NÚT XÓA */}
-                            <button
-                              type="button"
-                              onClick={() => setDeletingOrder(ord)}
-                              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                              title="Xóa phiếu (có popup xác nhận)"
-                            >
-                              <DeleteOutlined className="text-sm" />
-                            </button>
-
-                            {/* 2. NÚT SỬA (chuyển vào giao diện trang Tạo/Sửa đơn hàng) */}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(`/orders/edit/${ord.id}`, {
-                                  state: { order: ord, from: "list" },
-                                })
-                              }
-                              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                              title="Sửa phiếu (Vào giao diện tạo đơn hàng)"
-                            >
-                              <EditOutlined className="text-sm" />
-                            </button>
-
-                            {/* 3. NÚT COPY */}
-                            <button
-                              type="button"
-                              onClick={() => handleCopyOrderTomorrow(ord)}
-                              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-purple-600 hover:bg-purple-50 transition cursor-pointer"
-                              title="Sao chép đơn sang trang tạo phiếu"
-                            >
-                              <CopyOutlined className="text-sm" />
-                            </button>
-
-                            {/* 4. NÚT TẠO PXK (CHỈ HIỂN THỊ CHO ĐƠN PGH) */}
-                            {!isPXK ? (
-                              <button
-                                type="button"
-                                onClick={() => handleRequestCreatePXK(ord)}
-                                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition cursor-pointer"
-                                title="Tạo Phiếu xuất kho PXK"
-                              >
-                                <FileDoneOutlined className="text-sm" />
-                              </button>
-                            ) : null}
-
-                            {/* 4B. NÚT XEM ẢNH PHIẾU GỐC HOẶC UPLOAD ẢNH LÊN CLOUDINARY (CHỈ CHO PXK) */}
-                            {ord.slipImageUrl ? (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenSlipImage(ord)}
-                                className="w-7 h-7 flex items-center justify-center rounded-lg text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
-                                title="Xem & tải ảnh phiếu gốc đã lưu"
-                              >
-                                <PictureOutlined className="text-sm" />
-                              </button>
-                            ) : isPXK ? (
-                              <button
-                                type="button"
-                                disabled={uploadingSlipOrderId === ord.id}
-                                onClick={() => handleTriggerSlipUpload(ord)}
-                                className="w-7 h-7 flex items-center justify-center rounded-lg text-sky-600 hover:text-sky-700 hover:bg-sky-50 disabled:opacity-50 transition cursor-pointer"
-                                title="Tải ảnh PXK lên Cloudinary"
-                              >
-                                {uploadingSlipOrderId === ord.id ? (
-                                  <LoadingOutlined className="text-sm" />
-                                ) : (
-                                  <CloudUploadOutlined className="text-sm" />
-                                )}
-                              </button>
-                            ) : null}
-
-                            {/* 5. NÚT XEM ĐƠN (CHỈ XEM KHÔNG TỰ ĐỘNG IN) */}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenSlip(ord, false)}
-                              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition cursor-pointer"
-                              title={
-                                isPXK
-                                  ? "Xem trước phiếu xuất kho"
-                                  : "Xem trước phiếu giao hàng"
-                              }
-                            >
-                              <EyeOutlined className="text-sm" />
-                            </button>
-                          </div>
-                        </td>
-
-                        {/* Cột 2: Mã PGH / PXK */}
-                        <td className="px-4 pt-3 pb-1 align-top whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`font-black tracking-wide text-sm ${
-                                isPXK
-                                  ? "text-emerald-700 font-mono"
-                                  : "text-slate-900"
-                              }`}
-                            >
-                              {ord.code}
-                            </span>
-
-                            {ord.hasTagE && !isPXK && (
-                              <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[10px] font-black border border-rose-200">
-                                E
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Cột 3: Ngày */}
-                        <td className="px-3 pt-3 pb-1 align-top font-semibold text-slate-700 whitespace-nowrap text-xs">
-                          {formatDisplayDate(ord.dateStr)}
-                        </td>
-
-                        {/* Cột 4: Khách hàng (CHỮ TO LÊN) */}
-                        <td className="px-4 pt-3 pb-1 align-top">
-                          <div className="text-sm font-extrabold text-slate-900 uppercase tracking-wide">
-                            {ord.customerName}
-                          </div>
-                        </td>
-
-                        {/* Cột 5: Địa điểm (CHỮ TO LÊN) */}
-                        <td className="px-4 pt-3 pb-1 align-top">
-                          <div className="text-sm font-bold text-slate-900">
-                            {ord.locationName}
-                          </div>
-                          {ord.locationAddress && (
-                            <div className="text-[11px] text-slate-500 font-normal mt-0.5">
-                              {ord.locationAddress}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Cột 6: Tổng tiền */}
-                        <td className="px-4 pt-3 pb-1 align-top text-right font-black text-sm text-slate-900 whitespace-nowrap">
-                          {calcOrderTotals(ord).afterVat.toLocaleString("vi-VN")}
-                        </td>
-
-                        {/* Cột 7: Checkbox (chặn click lan truyền ra tr) */}
-                        <td
-                          rowSpan={2}
-                          onClick={(e) => e.stopPropagation()}
-                          className="px-3 py-3 align-middle text-center border-b border-slate-100 cursor-default"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => handleToggleSelectRow(ord.id)}
-                            className="w-4 h-4 rounded text-blue-600 cursor-pointer"
-                          />
-                        </td>
-                      </tr>
-
-                      {/* DÒNG 2: SẢN PHẨM (Bấm vào cũng in phiếu ngay cho nhanh) */}
-                      <tr
-                        onClick={() => handleOpenSlip(ord, true)}
-                        onMouseEnter={() => setHoveredOrderId(ord.id)}
-                        onMouseLeave={() => setHoveredOrderId(null)}
-                        className={`transition-colors duration-150 border-b border-slate-100 cursor-pointer ${
-                          isChecked
-                            ? isPXK
-                              ? "bg-[#d1fae5] border-l-4 border-l-emerald-600"
-                              : "bg-blue-50/80 border-l-4 border-l-blue-600"
-                            : isPXK
-                              ? `${isHovered ? "bg-[#d1fae5]" : "bg-[#ecfdf5]"} border-l-4 border-l-emerald-500`
-                              : `${isHovered ? "bg-slate-50" : "bg-white"}`
-                        }`}
-                        title="Bấm vào để in phiếu ngay"
-                      >
-                        <td
-                          colSpan={5}
-                          className="px-4 pb-3 pt-0 text-[11px] text-slate-500 font-normal leading-relaxed border-b border-slate-100"
-                        >
-                          {ord.items
-                            .map(
-                              (it) =>
-                                `${it.name} x${it.quantity}${it.returnedQty ? ` (Trả ${it.returnedQty})` : ""} ${it.unit}`,
-                            )
-                            .join(" · ")}
-                        </td>
-                      </tr>
-                    </React.Fragment>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td
-                    colSpan={7}
-                    className="px-4 py-12 text-center text-slate-400"
-                  >
-                    Không tìm thấy phiếu nào phù hợp với bộ lọc
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <OrderTableDesktop
+          filteredOrdersCount={filteredOrders.length}
+          paginatedOrders={paginatedOrders}
+          selectedOrderIds={selectedOrderIds}
+          hoveredOrderId={hoveredOrderId}
+          pxkLookup={pxkLookup}
+          uploadingSlipOrderId={uploadingSlipOrderId}
+          onHoverOrder={setHoveredOrderId}
+          onSelectAll={handleSelectAll}
+          onToggleSelectRow={handleToggleSelectRow}
+          onOpenSlip={handleOpenSlip}
+          onDeleteOrder={setDeletingOrder}
+          onEditOrder={(ord) =>
+            navigate(`/orders/edit/${ord.id}`, {
+              state: { order: ord, from: "list" },
+            })
+          }
+          onCopyOrder={handleCopyOrderTomorrow}
+          onRequestCreatePXK={handleRequestCreatePXK}
+          onOpenSlipImage={handleOpenSlipImage}
+          onTriggerSlipUpload={handleTriggerSlipUpload}
+        />
 
         {/* THANH PHÂN TRANG (50, 100, 200) */}
         <div className="bg-slate-50/90 border-t border-slate-200 px-3 sm:px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
@@ -2086,14 +1497,59 @@ export const DeliverySlipListPage: React.FC = () => {
         isOpen={isKitchenModalOpen}
         onClose={() => setIsKitchenModalOpen(false)}
         items={kitchenSummary}
-        title="TỔNG HỢP SỐ LƯỢNG THỰC TẾ ĐI GIAO (TỔNG ĐƠN HÀNG)"
-        subtitle="Tổng số lượng hàng hóa thực tế cần chuẩn bị đi giao từ các phiếu giao hàng đã duyệt (đã trừ hàng trả)"
+        title={
+          kitchenDeliveryFilter === "approved"
+            ? "TỔNG ĐƠN — ĐÃ DUYỆT"
+            : kitchenDeliveryFilter === "undelivered"
+              ? "TỔNG ĐƠN — CHƯA GIAO"
+              : "TỔNG ĐƠN HÀNG"
+        }
+        subtitle="Số lượng hàng cần chuẩn bị đi giao (đã trừ hàng trả)"
         reportDate={getTodayDateStr()}
         deliveryDate={`Hôm nay (${getTodayDateStr()})`}
         totalOrdersCount={
-          filteredOrders.filter(
-            (o) => o.kind !== "pxk" && !o.code.startsWith("PXK"),
-          ).length
+          kitchenDeliveryFilter === "approved"
+            ? kitchenApprovedPghCount
+            : kitchenDeliveryFilter === "undelivered"
+              ? kitchenUndeliveredPghCount
+              : kitchenAllPghCount
+        }
+        headerFilterNode={
+          <div className="flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setKitchenDeliveryFilter("all")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                kitchenDeliveryFilter === "all"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Tất cả ({kitchenAllPghCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setKitchenDeliveryFilter("approved")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                kitchenDeliveryFilter === "approved"
+                  ? "bg-amber-500 text-white shadow-2xs"
+                  : "text-slate-600 hover:text-amber-700"
+              }`}
+            >
+              Đã duyệt ({kitchenApprovedPghCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setKitchenDeliveryFilter("undelivered")}
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                kitchenDeliveryFilter === "undelivered"
+                  ? "bg-rose-600 text-white shadow-2xs"
+                  : "text-slate-600 hover:text-rose-700"
+              }`}
+            >
+              Chưa giao ({kitchenUndeliveredPghCount})
+            </button>
+          </div>
         }
       />
 
@@ -2175,6 +1631,11 @@ export const DeliverySlipListPage: React.FC = () => {
         orders={filteredOrders}
         allOrders={orders}
         onPxkCreated={() => setOrders(getUnifiedOrdersList())}
+        onOpenKitchenReport={(mode) => {
+          setKitchenModalOrders(null);
+          setKitchenDeliveryFilter(mode);
+          setIsKitchenModalOpen(true);
+        }}
         dateLabel={
           dateRange.from && dateRange.to
             ? formatDisplayDate(dateRange.from) === formatDisplayDate(dateRange.to)

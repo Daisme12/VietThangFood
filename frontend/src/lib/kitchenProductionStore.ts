@@ -84,6 +84,7 @@ export interface SharedApprovedOrderRecord {
   parentCode?: string;
   kind?: 'pgh' | 'pxk';
   dateStr: string;
+  createdAt?: string;
   customerName: string;
   locationName: string;
   locationAddress: string;
@@ -95,9 +96,102 @@ export interface SharedApprovedOrderRecord {
   shippingFee?: number;
   note?: string;
   slipImageUrl?: string | null;
+  isDeliveryApproved?: boolean;
   hasTagE?: boolean;
   totalAmount: number;
   items: SharedApprovedOrderItem[];
+}
+
+export type PghDeliveryState = 'pending' | 'approved' | 'pxk_created';
+
+export interface PxkCodeLookup {
+  pxkCodes: Set<string>;
+  pxkParentCodes: Set<string>;
+}
+
+/**
+ * Tạo tập tra cứu nhanh các mã PGH đã có Phiếu Xuất Kho (PXK) tương ứng.
+ */
+export function buildPxkCodeLookup(
+  orders: SharedApprovedOrderRecord[],
+): PxkCodeLookup {
+  const pxkCodes = new Set<string>();
+  const pxkParentCodes = new Set<string>();
+  for (const o of orders) {
+    const isPXK =
+      o.kind === 'pxk' || String(o.code || '').toUpperCase().startsWith('PXK');
+    if (
+      isPXK &&
+      (o as any).isHidden !== true &&
+      (o as any).status !== 'cancelled'
+    ) {
+      if (o.code) pxkCodes.add(o.code);
+      if (o.parentCode) pxkParentCodes.add(o.parentCode);
+    }
+  }
+  return { pxkCodes, pxkParentCodes };
+}
+
+/**
+ * Xác định trạng thái giao hàng của 1 Phiếu Giao Hàng (PGH):
+ * - 'pxk_created': đã tạo PXK (ưu tiên cao nhất)
+ * - 'approved': đã bấm Duyệt giao (chưa tạo PXK)
+ * - 'pending': chưa duyệt giao & chưa có PXK
+ */
+export function getPghDeliveryState(
+  order: SharedApprovedOrderRecord,
+  lookup: PxkCodeLookup,
+): PghDeliveryState {
+  if (lookup.pxkCodes.has(order.code) || lookup.pxkParentCodes.has(order.code)) {
+    return 'pxk_created';
+  }
+  if (order.isDeliveryApproved === true) {
+    return 'approved';
+  }
+  return 'pending';
+}
+
+/**
+ * Nếu là PGH chưa giao (chưa duyệt giao & chưa có PXK) và đã quá 3 ngày kể từ ngày lên đơn (createdAt, fallback dateStr),
+ * trả về số ngày tồn chưa giao (> 3), ngược lại trả về 0.
+ */
+export function getOverdueUndeliveredDays(
+  order: SharedApprovedOrderRecord,
+  lookup: PxkCodeLookup,
+): number {
+  const isPXK =
+    order.kind === 'pxk' || String(order.code || '').toUpperCase().startsWith('PXK');
+  if (isPXK) return 0;
+  if (getPghDeliveryState(order, lookup) !== 'pending') return 0;
+
+  let createdDate: Date | null = null;
+  if (order.createdAt) {
+    const parsed = new Date(order.createdAt);
+    if (!Number.isNaN(parsed.getTime())) createdDate = parsed;
+  }
+  if (!createdDate && order.dateStr) {
+    const m = order.dateStr.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (m) {
+      createdDate = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    }
+  }
+  if (!createdDate) return 0;
+
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const startOfCreated = new Date(
+    createdDate.getFullYear(),
+    createdDate.getMonth(),
+    createdDate.getDate(),
+  ).getTime();
+  const diffDays = Math.floor(
+    (startOfToday - startOfCreated) / (24 * 60 * 60 * 1000),
+  );
+  return diffDays > 3 ? diffDays : 0;
 }
 
 const STORAGE_KEY_BUFFER = 'vietthang_safety_buffer_config_v2';
@@ -259,6 +353,7 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
       parentCode: o.parentOrderCode ?? undefined,
       kind: o.kind === 'pxk' || String(o.code).startsWith('PXK') ? 'pxk' : 'pgh',
       dateStr: o.orderDate ? formatDisplayDate(new Date(o.orderDate)) : getTodayDateStr(),
+      createdAt: o.createdAt ?? undefined,
       customerName: o.customer?.name ?? o.customerName ?? '',
       locationName: o.location?.name ?? o.locationName ?? '',
       locationAddress: o.location?.address ?? o.locationAddress ?? '',
@@ -270,6 +365,7 @@ export async function syncOrdersFromBackend(force = false): Promise<void> {
       shippingFee: Number(o.shippingFee ?? 0),
       note: o.note ?? '',
       slipImageUrl: o.slipImageUrl ?? null,
+      isDeliveryApproved: o.isDeliveryApproved === true,
       totalAmount: Number(o.totalAmount ?? 0),
       items: (o.items ?? []).map((it: any) => ({
         id: String(it.id),

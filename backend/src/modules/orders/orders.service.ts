@@ -14,6 +14,15 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { CloudinaryService } from './cloudinary.service';
+import { OrderRolloverService } from './order-rollover.service';
+import {
+  generateNextInvoiceCode,
+  generateNextOrderCode,
+  getShipperProductFeesMap,
+  HUNDRED_DEC,
+  resolveOrderShippingFee,
+  ZERO_DEC,
+} from './utils/order-helpers.util';
 import {
   CancelOrderDto,
   CreateOrderDto,
@@ -22,15 +31,13 @@ import {
   UpdateOrderDto,
 } from './dto/create-order.dto';
 
-const ZERO_DEC = new Prisma.Decimal(0);
-const HUNDRED_DEC = new Prisma.Decimal(100);
-
 @Injectable()
 export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly inventoryService?: InventoryService,
     @Optional() private readonly cloudinaryService?: CloudinaryService,
+    @Optional() private readonly rolloverService?: OrderRolloverService,
   ) {}
 
   /**
@@ -97,7 +104,9 @@ export class OrdersService {
       shipFeeType: o.shipFeeType ?? null,
       shippingFee: Number(o.shippingFee ?? 0).toFixed(2),
       isPaid: o.isPaid,
+      isDeliveryApproved: o.isDeliveryApproved,
       orderDate: o.orderDate.toISOString().slice(0, 10),
+      createdAt: o.createdAt.toISOString(),
       deliveryAt: o.deliveryAt.toISOString(),
       status: o.status,
       checkLevel: o.checkLevel,
@@ -234,7 +243,7 @@ export class OrdersService {
       );
       const totalAmount = roundedBeforeVat.add(roundedVat);
 
-      const code = await this.generateNextOrderCode(tx, dto.orderDate);
+      const code = await generateNextOrderCode(tx, dto.orderDate);
 
       const resolvedShipperId = dto.shipperId ?? location.shipperId ?? null;
       let resolvedShipperName = dto.shipperName?.trim() || null;
@@ -298,120 +307,6 @@ export class OrdersService {
   }
 
   /**
-   * Đọc bảng giá ship theo từng sản phẩm của từng Shipper từ bảng settings (key: shipper_product_fees_v1).
-   * Cấu trúc: { [shipperId]: { [productId]: unitFee } }
-   */
-  private async getShipperProductFeesMap(
-    tx: Prisma.TransactionClient | PrismaService,
-  ): Promise<Record<string, Record<string, number>>> {
-    try {
-      const row = await tx.setting.findUnique({
-        where: { settingKey: 'shipper_product_fees_v1' },
-      });
-      if (!row?.settingValue) return {};
-      const parsed = JSON.parse(row.settingValue);
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-
-  /**
-   * Tính toán phí ship cho PXK theo 2 loại:
-   * - fixed (Khoán): lấy fixedShipFee của Điểm giao hàng (mỗi PXK = 1 chuyến)
-   * - per_qty (Theo số lượng từng sản phẩm): ∑ (SL giao của SP_i × Giá ship SP_i), fallback về unitFee mặc định của Shipper.
-   *   LƯU Ý: Chỉ tính trên SL giao (qtyOrdered), KHÔNG tính hàng trả (qtyReturned).
-   */
-  private async resolveOrderShippingFee(
-    tx: Prisma.TransactionClient,
-    params: {
-      shipperId?: number | null;
-      shipperName?: string | null;
-      locationId: number;
-      totalDeliveredQty: number;
-      items?: Array<{ productId: number; qtyDelivered: number }>;
-      productFeesMap?: Record<string, Record<string, number>>;
-    },
-  ): Promise<{
-    shipperId: number | null;
-    shipperName: string | null;
-    shipFeeType: 'fixed' | 'per_qty';
-    shippingFee: Prisma.Decimal;
-  }> {
-    const location = await tx.customerLocation.findUnique({
-      where: { id: params.locationId },
-      include: { shipper: true },
-    });
-
-    let shipper =
-      params.shipperId
-        ? await tx.shipper.findUnique({ where: { id: params.shipperId } })
-        : null;
-
-    if (!shipper && params.shipperName?.trim()) {
-      const cleanName = params.shipperName.trim();
-      shipper = await tx.shipper.findFirst({
-        where: { name: cleanName, isHidden: false },
-      });
-    }
-
-    if (!shipper && !params.shipperName?.trim() && location?.shipper) {
-      shipper = location.shipper;
-    }
-
-    const resolvedShipperId = shipper?.id ?? params.shipperId ?? null;
-    const resolvedShipperName =
-      params.shipperName?.trim() || shipper?.name || null;
-
-    if (shipper?.feeType === 'per_qty') {
-      const defaultUnitFee = Number(shipper.unitFee ?? 0);
-      let rawFee = 0;
-
-      if (params.items && params.items.length > 0) {
-        const allFees =
-          params.productFeesMap ?? (await this.getShipperProductFeesMap(tx));
-        const shipperFees = allFees[String(shipper.id)] ?? {};
-        for (const it of params.items) {
-          const qty = Math.max(0, Number(it.qtyDelivered) || 0);
-          if (qty <= 0) continue;
-          const customRate = shipperFees[String(it.productId)];
-          const rate =
-            customRate !== undefined &&
-            customRate !== null &&
-            Number.isFinite(Number(customRate))
-              ? Math.max(0, Number(customRate))
-              : defaultUnitFee;
-          rawFee += qty * rate;
-        }
-      } else {
-        const qty = Math.max(0, Number(params.totalDeliveredQty) || 0);
-        rawFee = defaultUnitFee * qty;
-      }
-
-      const fee = new Prisma.Decimal(rawFee).toDecimalPlaces(
-        2,
-        Prisma.Decimal.ROUND_HALF_UP,
-      );
-      return {
-        shipperId: resolvedShipperId,
-        shipperName: resolvedShipperName,
-        shipFeeType: 'per_qty',
-        shippingFee: fee,
-      };
-    }
-
-    const fixedFee = new Prisma.Decimal(
-      Number(location?.fixedShipFee ?? 0),
-    ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-    return {
-      shipperId: resolvedShipperId,
-      shipperName: resolvedShipperName,
-      shipFeeType: 'fixed',
-      shippingFee: fixedFee,
-    };
-  }
-
-  /**
    * Tạo Phiếu xuất kho (PXK) trực tiếp từ Phiếu giao hàng (PGH) và lưu vào DB.
    */
   async createPxkFromOrder(
@@ -465,7 +360,7 @@ export class OrdersService {
         (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
         0,
       );
-      const shipCalc = await this.resolveOrderShippingFee(tx, {
+      const shipCalc = await resolveOrderShippingFee(tx, {
         shipperId: parent.shipperId,
         shipperName: parent.shipperName,
         locationId: parent.locationId,
@@ -720,7 +615,7 @@ export class OrdersService {
           (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
           0,
         );
-        const shipCalc = await this.resolveOrderShippingFee(tx, {
+        const shipCalc = await resolveOrderShippingFee(tx, {
           shipperId: nextShipperId,
           shipperName: nextShipperName,
           locationId: nextLocationId,
@@ -1267,7 +1162,7 @@ export class OrdersService {
         }> = [];
 
         const now = new Date();
-        const deliveryCode = await this.generateNextInvoiceCode(tx, now);
+        const deliveryCode = await generateNextInvoiceCode(tx, now);
 
         let deliveredBeforeVat = ZERO_DEC;
         let deliveredVat = ZERO_DEC;
@@ -1469,813 +1364,75 @@ export class OrdersService {
   }
 
   /**
-   * Sinh mã đơn hàng tự động đơn giản 4 chữ số tăng dần (VD: 0001, 0002, 0003...).
+   * Đánh dấu / huỷ đánh dấu "Đã duyệt giao" cho 1 hoặc nhiều PGH (không tự tạo PXK).
    */
-  private async generateNextOrderCode(
-    tx: Prisma.TransactionClient,
-    _orderDateStr: string,
-  ): Promise<string> {
-    const existingOrders = await tx.order?.findMany?.({
-      select: { code: true },
-    });
-
-    let maxSeq = 0;
-    for (const row of existingOrders ?? []) {
-      const baseCode = (row.code || '').split('-')[0].trim();
-      if (/^\d+$/.test(baseCode)) {
-        const num = parseInt(baseCode, 10);
-        if (!Number.isNaN(num) && num > maxSeq) {
-          maxSeq = num;
-        }
-      }
+  async setDeliveryApproved(orderIds: number[], approved: boolean) {
+    const validIds = Array.from(
+      new Set(
+        (orderIds || [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    );
+    if (validIds.length === 0) {
+      throw new BadRequestException('Danh sách mã đơn hàng không hợp lệ.');
     }
 
-    return String(maxSeq + 1).padStart(4, '0');
-  }
-
-  /**
-   * Sinh mã phiếu xuất kho tự động gọn: Năm(2 số)Tháng(2 số) + STT tăng dần trong tháng (VD: PXK2611-0001).
-   * Qua tháng mới tự động reset lại từ 0001.
-   */
-  private async generateNextInvoiceCode(
-    tx: Prisma.TransactionClient,
-    dateObj: Date,
-  ): Promise<string> {
-    const year2 = String(dateObj.getFullYear()).slice(-2);
-    const month2 = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const ym = `${year2}${month2}`;
-
-    const prefixRow = await tx.setting?.findUnique?.({
-      where: { settingKey: 'invoice_prefix' },
-    });
-    const invoicePrefix = prefixRow?.settingValue?.trim() || 'PXK';
-    const basePrefix = `${invoicePrefix}${ym}-`;
-
-    const existingInvoices = await tx.order?.findMany?.({
+    const result = await this.prisma.order.updateMany({
       where: {
-        deliveryCode: { startsWith: basePrefix },
-      },
-      select: { deliveryCode: true },
-    });
-
-    let maxSeq = 0;
-    for (const row of existingInvoices ?? []) {
-      if (!row.deliveryCode) continue;
-      const suffix = row.deliveryCode.slice(basePrefix.length);
-      const num = parseInt(suffix, 10);
-      if (!Number.isNaN(num) && num > maxSeq) {
-        maxSeq = num;
-      }
-    }
-
-    const nextSeq = String(maxSeq + 1).padStart(4, '0');
-    return `${basePrefix}${nextSeq}`;
-  }
-
-  private getVnTodayIso(): string {
-    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
-    const yyyy = vnNow.getUTCFullYear();
-    const mm = String(vnNow.getUTCMonth() + 1).padStart(2, '0');
-    const dd = String(vnNow.getUTCDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  }
-
-  private addDaysIso(isoDate: string, days: number): string {
-    const [y, m, d] = isoDate.split('-').map(Number);
-    const dt = new Date(Date.UTC(y, m - 1, d + days));
-    const yyyy = dt.getUTCFullYear();
-    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-    const dd = String(dt.getUTCDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  }
-
-  /**
-   * Chuẩn hóa mã phiếu để đối chiếu PGH ↔ PXK (bỏ tiền tố PXK-/PGH- và khoảng trắng).
-   */
-  private normalizeSlipCode(code?: string | null): string {
-    return (code || '')
-      .trim()
-      .toUpperCase()
-      .replace(/^(?:PXK|PGH)[-_]?/, '');
-  }
-
-  /**
-   * Lọc chặt chẽ các PGH của 1 ngày thực sự CHƯA có PXK (dùng chung cho cả preview lẫn rollover):
-   * - Loại bỏ PGH đã hủy, đã giao (delivered), hoặc mã bắt đầu bằng PXK.
-   * - Kiểm tra PXK khớp theo: parentOrderId, mã gốc (kể cả có/không tiền tố PXK-),
-   *   và PXK mồ côi cùng ngày + cùng địa điểm giao (parentOrderId = null).
-   */
-  private async findUnfulfilledPghsForDate(
-    tx: Prisma.TransactionClient | PrismaService,
-    targetIso: string,
-    onlyOrderIds?: string[],
-  ) {
-    const dayStart = new Date(`${targetIso}T00:00:00.000Z`);
-    const dayEnd = new Date(`${targetIso}T23:59:59.999Z`);
-
-    const filteredBigIntIds =
-      Array.isArray(onlyOrderIds) && onlyOrderIds.length > 0
-        ? onlyOrderIds
-            .map((id) => {
-              try {
-                return BigInt(String(id).trim());
-              } catch {
-                return null;
-              }
-            })
-            .filter((v): v is bigint => v !== null)
-        : null;
-
-    const pghs = await tx.order.findMany({
-      where: {
+        id: { in: validIds.map((id) => BigInt(id)) },
+        isHidden: false,
         kind: 'pgh',
-        isHidden: false,
-        status: { notIn: [OrderStatus.cancelled, OrderStatus.delivered] },
-        orderDate: { gte: dayStart, lte: dayEnd },
-        ...(filteredBigIntIds && filteredBigIntIds.length > 0
-          ? { id: { in: filteredBigIntIds } }
-          : {}),
       },
-      include: {
-        customer: { select: { id: true, name: true } },
-        location: { select: { id: true, name: true } },
-        items: true,
-      },
-      orderBy: [{ id: 'asc' }],
-    });
-
-    const validPghs = pghs.filter(
-      (p) => !p.code.trim().toUpperCase().startsWith('PXK'),
-    );
-    if (validPghs.length === 0) return [];
-
-    const pghIds = validPghs.map((p) => p.id);
-    const pghCodes = validPghs.map((p) => p.code);
-    const pghPrefixedCodes = validPghs.flatMap((p) => {
-      const norm = this.normalizeSlipCode(p.code);
-      return [norm, `PXK-${norm}`, `PXK${norm}`];
-    });
-    const allCandidateCodes = Array.from(new Set([...pghCodes, ...pghPrefixedCodes]));
-    const pghLocationIds = Array.from(new Set(validPghs.map((p) => p.locationId)));
-
-    const existingPxks = await tx.order.findMany({
-      where: {
-        isHidden: false,
-        status: { not: OrderStatus.cancelled },
-        AND: [
-          { OR: [{ kind: 'pxk' }, { code: { startsWith: 'PXK' } }] },
-          {
-            OR: [
-              { parentOrderId: { in: pghIds } },
-              { code: { in: allCandidateCodes } },
-              {
-                orderDate: { gte: dayStart, lte: dayEnd },
-                locationId: { in: pghLocationIds },
-              },
-            ],
-          },
-        ],
-      },
-      select: {
-        parentOrderId: true,
-        code: true,
-        locationId: true,
-        orderDate: true,
+      data: {
+        isDeliveryApproved: Boolean(approved),
       },
     });
-
-    const fulfilledParentIds = new Set(
-      existingPxks
-        .map((x) => x.parentOrderId?.toString())
-        .filter(Boolean) as string[],
-    );
-    const fulfilledCodes = new Set(
-      existingPxks.map((x) => x.code.trim().toUpperCase()),
-    );
-    const fulfilledNormCodes = new Set(
-      existingPxks.map((x) => this.normalizeSlipCode(x.code)).filter(Boolean),
-    );
-    // PXK tạo trực tiếp cùng ngày (không có parentOrderId và không khớp mã PGH nào) -> khớp theo locationId cùng ngày
-    const pghNormCodeSet = new Set(
-      validPghs.map((p) => this.normalizeSlipCode(p.code)).filter(Boolean),
-    );
-    const orphanSameDayLocationIds = new Set(
-      existingPxks
-        .filter((x) => {
-          const sameDay = x.orderDate.toISOString().slice(0, 10) === targetIso;
-          if (!sameDay) return false;
-          if (x.parentOrderId) return false;
-          const xNorm = this.normalizeSlipCode(x.code);
-          return !pghNormCodeSet.has(xNorm);
-        })
-        .map((x) => x.locationId),
-    );
-
-    return validPghs.filter((p) => {
-      if (fulfilledParentIds.has(p.id.toString())) return false;
-      if (fulfilledCodes.has(p.code.trim().toUpperCase())) return false;
-      const pNorm = this.normalizeSlipCode(p.code);
-      if (pNorm && fulfilledNormCodes.has(pNorm)) return false;
-      if (orphanSameDayLocationIds.has(p.locationId)) return false;
-      return true;
-    });
-  }
-
-  /**
-   * Lấy danh sách PGH của 1 ngày (mặc định: hôm nay giờ VN) đang hiển thị và CHƯA có PXK nào.
-   */
-  async getUnfulfilledPghForDate(sourceDateIso?: string) {
-    const targetIso =
-      sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
-        ? sourceDateIso.trim()
-        : this.getVnTodayIso();
-
-    const unfulfilled = await this.findUnfulfilledPghsForDate(
-      this.prisma,
-      targetIso,
-    );
 
     return {
-      sourceDate: targetIso,
-      items: unfulfilled.map((p) => ({
-        id: p.id.toString(),
-        code: p.code,
-        customerName: p.customer?.name ?? '',
-        locationName: p.location?.name ?? '',
-        totalQty: p.items.reduce(
-          (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
-          0,
-        ),
-        totalAmount: Number(p.totalAmount ?? 0),
-        note: p.note ?? null,
-      })),
+      updatedCount: result.count,
+      orderIds: validIds.map(String),
+      approved: Boolean(approved),
     };
   }
 
-  /**
-   * Copy toàn bộ PGH chưa có PXK của 1 ngày (mặc định: hôm nay giờ VN) sang ngày hôm sau,
-   * giữ nguyên toàn bộ ghi chú cũ (note), và tự động ẩn các PGH gốc của ngày hôm nay.
-   */
+
+  async getUnfulfilledPghForDate(sourceDateIso?: string) {
+    return this.rolloverService!.getUnfulfilledPghForDate(sourceDateIso);
+  }
+
   async rolloverUnfulfilledPghToNextDay(
     userId: number,
     sourceDateIso?: string,
     targetDateIso?: string,
     qtyOverrides?: Record<string, Record<string, number>>,
-    orderIds?: string[],
+    onlyOrderIds?: string[],
   ) {
-    const sourceIso =
-      sourceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(sourceDateIso.trim())
-        ? sourceDateIso.trim()
-        : this.getVnTodayIso();
-    const targetIso =
-      targetDateIso && /^\d{4}-\d{2}-\d{2}$/.test(targetDateIso.trim())
-        ? targetDateIso.trim()
-        : this.addDaysIso(sourceIso, 1);
-    if (sourceIso === targetIso) {
-      throw new BadRequestException(
-        'Ngày chuyển và ngày copy sang không được trùng nhau.',
-      );
-    }
-    const targetDateObj = new Date(`${targetIso}T00:00:00.000Z`);
-
-    return this.prisma.$transaction(async (tx) => {
-      const unfulfilled = await this.findUnfulfilledPghsForDate(
-        tx,
-        sourceIso,
-        orderIds,
-      );
-
-      if (unfulfilled.length === 0) {
-        return {
-          sourceDate: sourceIso,
-          targetDate: targetIso,
-          movedCount: 0,
-          movedOrders: [] as Array<{
-            oldCode: string;
-            newCode: string;
-            locationName: string;
-            totalQty: number;
-          }>,
-        };
-      }
-
-      const movedOrders: Array<{
-        oldCode: string;
-        newCode: string;
-        locationName: string;
-        totalQty: number;
-      }> = [];
-
-      for (const pgh of unfulfilled) {
-        const orderOv = qtyOverrides?.[pgh.id.toString()];
-        const clonedItems: Array<{
-          productId: number;
-          qtyOrdered: Prisma.Decimal;
-          qtyReturned: Prisma.Decimal;
-          unitPrice: Prisma.Decimal;
-          vatRate: Prisma.Decimal;
-          note: string | null;
-        }> = [];
-
-        let totalBeforeVat = ZERO_DEC;
-        let totalVat = ZERO_DEC;
-        let clonedTotalQty = 0;
-
-        let hasQtyOverride = false;
-        const itemUpdates: Array<{ id: bigint; qtyOrdered: Prisma.Decimal }> = [];
-        const itemIdsToDelete: bigint[] = [];
-
-        for (const it of pgh.items) {
-          const overrideVal = orderOv?.[it.id.toString()];
-          const origQtyNum = Math.max(0, Number(it.qtyOrdered ?? 0));
-          const finalQtyNum =
-            overrideVal !== undefined
-              ? Math.max(0, Number(overrideVal) || 0)
-              : origQtyNum;
-          if (overrideVal !== undefined && finalQtyNum !== origQtyNum) {
-            hasQtyOverride = true;
-          }
-          if (finalQtyNum <= 0) {
-            itemIdsToDelete.push(it.id);
-            continue;
-          }
-
-          const qtyDec = new Prisma.Decimal(finalQtyNum).toDecimalPlaces(3);
-          if (overrideVal !== undefined && finalQtyNum !== origQtyNum) {
-            itemUpdates.push({ id: it.id, qtyOrdered: qtyDec });
-          }
-
-          const rawReturnedNum = Math.max(0, Number(it.qtyReturned ?? 0));
-          const qtyRetDec = new Prisma.Decimal(rawReturnedNum).toDecimalPlaces(3);
-          const billableDec = qtyDec.sub(qtyRetDec);
-          const lineBefore = billableDec.mul(it.unitPrice);
-          const lineVat = lineBefore.mul(it.vatRate).div(HUNDRED_DEC);
-          totalBeforeVat = totalBeforeVat.add(lineBefore);
-          totalVat = totalVat.add(lineVat);
-          clonedTotalQty += finalQtyNum;
-
-          clonedItems.push({
-            productId: it.productId,
-            qtyOrdered: qtyDec,
-            qtyReturned: qtyRetDec,
-            unitPrice: it.unitPrice,
-            vatRate: it.vatRate,
-            note: it.note ?? null,
-          });
-        }
-
-        if (clonedItems.length === 0) {
-          continue;
-        }
-
-        totalBeforeVat = totalBeforeVat.toDecimalPlaces(
-          2,
-          Prisma.Decimal.ROUND_HALF_UP,
-        );
-        totalVat = totalVat.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-        const totalAmount = totalBeforeVat.add(totalVat);
-
-        // Chuyển ngày trực tiếp trên chính PGH gốc để GIỮ NGUYÊN MÃ ĐƠN (không tạo bản ghi trùng mã)
-        if (hasQtyOverride) {
-          if (itemIdsToDelete.length > 0) {
-            await tx.orderItem.deleteMany({
-              where: { id: { in: itemIdsToDelete } },
-            });
-          }
-          for (const upd of itemUpdates) {
-            await tx.orderItem.update({
-              where: { id: upd.id },
-              data: { qtyOrdered: upd.qtyOrdered },
-            });
-          }
-        }
-
-        await tx.order.update({
-          where: { id: pgh.id },
-          data: {
-            orderDate: targetDateObj,
-            deliveryAt: targetDateObj,
-            ...(hasQtyOverride
-              ? {
-                  totalBeforeVat,
-                  totalVat,
-                  totalAmount,
-                }
-              : {}),
-          },
-        });
-
-        movedOrders.push({
-          oldCode: pgh.code,
-          newCode: pgh.code,
-          locationName: pgh.location?.name ?? '',
-          totalQty: clonedTotalQty,
-        });
-      }
-
-      return {
-        sourceDate: sourceIso,
-        targetDate: targetIso,
-        movedCount: movedOrders.length,
-        movedOrders,
-      };
-    });
+    return this.rolloverService!.rolloverUnfulfilledPghToNextDay(
+      userId,
+      sourceDateIso,
+      targetDateIso,
+      qtyOverrides,
+      onlyOrderIds,
+    );
   }
 
-  /**
-   * Tạo hàng loạt PXK từ trang đối soát ảnh Phiếu Giao Hàng (có hỗ trợ sửa SL giao thực tế & SL trả, chống tạo trùng).
-   */
   async createPxkBatchWithAdjustments(
-    orders: Array<{
-      orderId: number;
-      note?: string;
-      shipperId?: number;
-      skipShippingFee?: boolean;
-      slipImageBase64?: string;
-      slipImageMimeType?: string;
-      slipImageUrl?: string;
-      items: Array<{
-        productId: number;
-        qtyDelivered: number;
-        qtyReturned?: number;
-      }>;
-    }>,
+    entries: Parameters<OrderRolloverService['createPxkBatchWithAdjustments']>[0],
     userId: number,
   ) {
-    const createdCodes: string[] = [];
-    const skipped: Array<{ orderId: number; reason: string }> = [];
-    const datesToSync = new Map<string, Date>();
-    let totalShippingFee = 0;
-
-    for (const req of orders) {
-      try {
-        const parentId = BigInt(req.orderId);
-        // Upload ảnh phiếu lên Cloudinary trước khi mở transaction (nếu có ảnh và PGH chưa có PXK)
-        let resolvedSlipImageUrl: string | null =
-          typeof req.slipImageUrl === 'string' && req.slipImageUrl.trim()
-            ? req.slipImageUrl.trim()
-            : null;
-        if (!resolvedSlipImageUrl && req.slipImageBase64 && this.cloudinaryService) {
-          const preCheckParent = await this.prisma.order.findFirst({
-            where: { id: parentId, isHidden: false },
-            select: { id: true, code: true },
-          });
-          if (preCheckParent) {
-            const existingPre = await this.prisma.order.findFirst({
-              where: {
-                kind: 'pxk',
-                isHidden: false,
-                status: { not: OrderStatus.cancelled },
-                OR: [{ parentOrderId: preCheckParent.id }, { code: preCheckParent.code }],
-              },
-              select: { id: true },
-            });
-            if (!existingPre) {
-              const uploaded = await this.cloudinaryService.uploadPxkSlipImage(
-                req.slipImageBase64,
-                {
-                  mimeType: req.slipImageMimeType,
-                  orderCode: preCheckParent.code,
-                },
-              );
-              if (uploaded?.secureUrl) {
-                resolvedSlipImageUrl = uploaded.secureUrl;
-              }
-            }
-          }
-        }
-
-        const result = await this.prisma.$transaction(async (tx) => {
-          const parent = await tx.order.findFirst({
-            where: { id: parentId, isHidden: false },
-            include: { items: true },
-          });
-          if (!parent) {
-            return { skippedReason: `Không tìm thấy PGH #${req.orderId}` };
-          }
-
-          // Chống tạo trùng 2 PXK cho cùng 1 PGH
-          const existingPxk = await tx.order.findFirst({
-            where: {
-              kind: 'pxk',
-              isHidden: false,
-              status: { not: OrderStatus.cancelled },
-              OR: [{ parentOrderId: parent.id }, { code: parent.code }],
-            },
-            select: { id: true, code: true },
-          });
-          if (existingPxk) {
-            return {
-              skippedReason: `PGH #${parent.code} đã có PXK (#${existingPxk.code})`,
-            };
-          }
-
-          const parentItemMap = new Map(
-            parent.items.map((it) => [it.productId, it]),
-          );
-          let totalBeforeVat = ZERO_DEC;
-          let totalVat = ZERO_DEC;
-          let totalDeliveredQty = 0;
-
-          const pxkItemsData: Array<{
-            productId: number;
-            qtyOrdered: Prisma.Decimal;
-            qtyReturned: Prisma.Decimal;
-            unitPrice: Prisma.Decimal;
-            vatRate: Prisma.Decimal;
-            qtyFromStock: Prisma.Decimal;
-            qtyToProduce: Prisma.Decimal;
-            qtyDelivered: Prisma.Decimal;
-            qtyShort: Prisma.Decimal;
-            note: string | null;
-          }> = [];
-
-          for (const itReq of req.items) {
-            const baseItem = parentItemMap.get(itReq.productId);
-            if (!baseItem) continue;
-            const qtyOrdered = new Prisma.Decimal(
-              Math.max(0, Number(itReq.qtyDelivered) || 0),
-            ).toDecimalPlaces(3);
-            const qtyReturned =
-              itReq.qtyReturned !== undefined && itReq.qtyReturned !== null
-                ? new Prisma.Decimal(
-                    Math.max(0, Number(itReq.qtyReturned) || 0),
-                  ).toDecimalPlaces(3)
-                : new Prisma.Decimal(
-                    Math.max(0, Number(baseItem.qtyReturned ?? 0)),
-                  ).toDecimalPlaces(3);
-            const netQty = qtyOrdered.sub(qtyReturned);
-            const lineBefore = netQty.mul(baseItem.unitPrice);
-            const lineVat = lineBefore.mul(baseItem.vatRate).div(HUNDRED_DEC);
-
-            totalBeforeVat = totalBeforeVat.add(lineBefore);
-            totalVat = totalVat.add(lineVat);
-            totalDeliveredQty += Number(qtyOrdered);
-
-            pxkItemsData.push({
-              productId: baseItem.productId,
-              qtyOrdered,
-              qtyReturned,
-              unitPrice: baseItem.unitPrice,
-              vatRate: baseItem.vatRate,
-              qtyFromStock: qtyOrdered,
-              qtyToProduce: ZERO_DEC,
-              qtyDelivered: netQty,
-              qtyShort: Prisma.Decimal.max(
-                ZERO_DEC,
-                baseItem.qtyOrdered.sub(qtyOrdered),
-              ),
-              note: baseItem.note ?? null,
-            });
-          }
-
-          if (pxkItemsData.length === 0) {
-            return { skippedReason: `PGH #${parent.code} không có dòng sản phẩm hợp lệ` };
-          }
-
-          totalBeforeVat = totalBeforeVat.toDecimalPlaces(
-            2,
-            Prisma.Decimal.ROUND_HALF_UP,
-          );
-          totalVat = totalVat.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-          const totalAmount = totalBeforeVat.add(totalVat);
-
-          const overrideShipperId =
-            !req.skipShippingFee &&
-            req.shipperId &&
-            Number.isFinite(Number(req.shipperId))
-              ? Number(req.shipperId)
-              : null;
-          const shipCalc = req.skipShippingFee
-            ? {
-                shipperId: null,
-                shipperName: null,
-                shipFeeType: 'fixed' as const,
-                shippingFee: ZERO_DEC,
-              }
-            : await this.resolveOrderShippingFee(tx, {
-                shipperId: overrideShipperId ?? parent.shipperId,
-                shipperName: overrideShipperId ? null : parent.shipperName,
-                locationId: parent.locationId,
-                totalDeliveredQty,
-                items: pxkItemsData.map((it) => ({
-                  productId: it.productId,
-                  qtyDelivered: Math.max(0, Number(it.qtyOrdered ?? 0)),
-                })),
-              });
-
-          const created = await tx.order.create({
-            data: {
-              code: parent.code,
-              kind: 'pxk',
-              orderType: parent.orderType,
-              parentOrderId: parent.id,
-              customerId: parent.customerId,
-              locationId: parent.locationId,
-              shipperId: shipCalc.shipperId,
-              shipperName: shipCalc.shipperName,
-              shipFeeType: shipCalc.shipFeeType,
-              shippingFee: shipCalc.shippingFee,
-              orderDate: parent.orderDate,
-              deliveryAt: parent.deliveryAt,
-              status: OrderStatus.delivered,
-              checkLevel: parent.checkLevel,
-              slipImageUrl: resolvedSlipImageUrl,
-              note: req.note !== undefined ? req.note : parent.note || null,
-              totalBeforeVat,
-              totalVat,
-              totalAmount,
-              createdBy: userId,
-              items: {
-                create: pxkItemsData,
-              },
-            },
-            include: { items: true },
-          });
-
-          // Nếu PXK được gán shipper mới (VD từ Nhóm Tele Ship), đồng bộ luôn lên PGH gốc
-          if (
-            overrideShipperId &&
-            (parent.shipperId !== shipCalc.shipperId ||
-              parent.shipperName !== shipCalc.shipperName)
-          ) {
-            await tx.order.update({
-              where: { id: parent.id },
-              data: {
-                shipperId: shipCalc.shipperId,
-                shipperName: shipCalc.shipperName,
-              },
-            });
-          }
-
-          for (const it of created.items) {
-            const netQty = Prisma.Decimal.max(
-              ZERO_DEC,
-              it.qtyOrdered.sub(it.qtyReturned),
-            );
-            if (netQty.gt(ZERO_DEC)) {
-              await tx.product.update({
-                where: { id: it.productId },
-                data: { currentStock: { decrement: netQty } },
-              });
-            }
-          }
-
-          return {
-            createdCode: created.code,
-            orderDate: created.orderDate,
-            shippingFee: Number(shipCalc.shippingFee ?? 0),
-          };
-        });
-
-        if ('skippedReason' in result && result.skippedReason) {
-          skipped.push({ orderId: req.orderId, reason: result.skippedReason });
-        } else if ('createdCode' in result && result.createdCode) {
-          createdCodes.push(result.createdCode);
-          totalShippingFee += Number(result.shippingFee ?? 0);
-          datesToSync.set(
-            result.orderDate.toISOString().slice(0, 10),
-            result.orderDate,
-          );
-        }
-      } catch (err: any) {
-        skipped.push({
-          orderId: req.orderId,
-          reason: err?.message || 'Lỗi tạo PXK',
-        });
-      }
-    }
-
-    for (const d of datesToSync.values()) {
-      await this.inventoryService?.syncAutoProductionReceiptForDate(d, userId);
-    }
-
-    return {
-      createdCount: createdCodes.length,
-      createdCodes,
-      totalShippingFee,
-      skipped,
-    };
+    return this.rolloverService!.createPxkBatchWithAdjustments(entries, userId);
   }
 
-  /**
-   * Tính lại tiền ship cho toàn bộ PXK trong 1 tháng theo bảng giá ship hiện tại
-   * (áp dụng cả Khoán theo điểm lẫn Theo SL từng sản phẩm; bỏ qua PXK không gắn ship).
-   */
   async recalculateMonthShippingFees(year: number, month: number) {
-    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
-      throw new BadRequestException('Tháng/năm không hợp lệ.');
-    }
-    const startUtc = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
-    const endUtc = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
-
-    return this.prisma.$transaction(async (tx) => {
-      const productFeesMap = await this.getShipperProductFeesMap(tx);
-      const pxks = await tx.order.findMany({
-        where: {
-          kind: 'pxk',
-          isHidden: false,
-          status: { not: OrderStatus.cancelled },
-          orderDate: { gte: startUtc, lte: endUtc },
-        },
-        include: { items: { select: { productId: true, qtyOrdered: true } } },
-      });
-
-      let updatedCount = 0;
-      let totalShippingFee = 0;
-
-      for (const pxk of pxks) {
-        // Bỏ qua PXK Admin tự giao (không có shipperId và không có shipperName)
-        if (!pxk.shipperId && !(pxk.shipperName || '').trim()) {
-          continue;
-        }
-        const totalDeliveredQty = pxk.items.reduce(
-          (sum, it) => sum + Math.max(0, Number(it.qtyOrdered ?? 0)),
-          0,
-        );
-        const shipCalc = await this.resolveOrderShippingFee(tx, {
-          shipperId: pxk.shipperId,
-          shipperName: pxk.shipperName,
-          locationId: pxk.locationId,
-          totalDeliveredQty,
-          items: pxk.items.map((it) => ({
-            productId: it.productId,
-            qtyDelivered: Math.max(0, Number(it.qtyOrdered ?? 0)),
-          })),
-          productFeesMap,
-        });
-
-        await tx.order.update({
-          where: { id: pxk.id },
-          data: {
-            shipperId: shipCalc.shipperId,
-            shipperName: shipCalc.shipperName,
-            shipFeeType: shipCalc.shipFeeType,
-            shippingFee: shipCalc.shippingFee,
-          },
-        });
-        updatedCount += 1;
-        totalShippingFee += Number(shipCalc.shippingFee ?? 0);
-      }
-
-      return {
-        year,
-        month,
-        updatedCount,
-        totalShippingFee: Math.round(totalShippingFee),
-      };
-    });
+    return this.rolloverService!.recalculateMonthShippingFees(year, month);
   }
 
-  /**
-   * Upload ảnh phiếu giao hàng / PXK lên Cloudinary và lưu URL vào đơn hàng.
-   */
   async uploadOrderSlipImage(
     orderId: number,
     imageBase64: string,
     mimeType?: string,
   ) {
-    if (!this.cloudinaryService) {
-      throw new BadRequestException(
-        'Cloudinary chưa được cấu hình trên server.',
-      );
-    }
-    const cleanBase64 = (imageBase64 || '').trim();
-    if (!cleanBase64) {
-      throw new BadRequestException('Vui lòng chọn ảnh phiếu để tải lên.');
-    }
-
-    const orderBigIntId = BigInt(orderId);
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderBigIntId, isHidden: false },
-      select: { id: true, code: true },
-    });
-    if (!order) {
-      throw new NotFoundException(`Không tìm thấy phiếu #${orderId}.`);
-    }
-
-    const uploaded = await this.cloudinaryService.uploadPxkSlipImage(
-      cleanBase64,
-      {
-        mimeType: mimeType || 'image/jpeg',
-        orderCode: order.code,
-      },
-    );
-    if (!uploaded?.secureUrl) {
-      throw new BadRequestException(
-        'Không tải được ảnh lên Cloudinary. Vui lòng kiểm tra cấu hình CLOUDINARY trên server.',
-      );
-    }
-
-    await this.prisma.order.update({
-      where: { id: order.id },
-      data: { slipImageUrl: uploaded.secureUrl },
-    });
-
-    return {
-      id: order.id.toString(),
-      code: order.code,
-      slipImageUrl: uploaded.secureUrl,
-    };
+    return this.rolloverService!.uploadOrderSlipImage(orderId, imageBase64, mimeType);
   }
 }

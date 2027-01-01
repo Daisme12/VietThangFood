@@ -837,11 +837,11 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
     const dupCodes = duplicateOrders.map((o) => `#${o.code}`).join(', ');
 
     const header = hasDuplicate
-      ? `🚨 <b>CẢNH BÁO TRÙNG ĐỊA ĐIỂM — ĐƠN ZALO (CHỜ DUYỆT #${created.code})</b>`
+      ? `🔴🚨 <b><u>CẢNH BÁO TRÙNG ĐỊA ĐIỂM — ĐƠN ZALO (#${created.code})</u></b> 🚨🔴`
       : `📥 <b>ĐƠN MỚI TỪ ZALO (CHỜ DUYỆT #${created.code})</b>`;
 
     const subtitle = hasDuplicate
-      ? `• Nguồn: ${sourceName} (${senderName})\n🚨 <b>CẢNH BÁO:</b> Địa điểm này đã có <b>${duplicateOrders.length}</b> đơn khác (${dupCodes}) trong ngày / đang chờ duyệt. Vui lòng kiểm tra trước khi duyệt!`
+      ? `• Nguồn: ${sourceName} (${senderName})\n<blockquote>🔴 <b>CẢNH BÁO: Địa điểm này đã có ${duplicateOrders.length} đơn khác (${dupCodes}) trong ngày / đang chờ duyệt. Vui lòng kiểm tra kỹ trước khi duyệt!</b></blockquote>`
       : `• Nguồn: ${sourceName} (${senderName})`;
 
     const { text } = this.telegramWorkflows.formatAiOrderCardsPreview(

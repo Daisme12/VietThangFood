@@ -31,6 +31,7 @@ export interface KitchenReportModalProps {
   reportDate?: string;
   deliveryDate?: string;
   totalOrdersCount?: number;
+  headerFilterNode?: React.ReactNode;
 }
 
 export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
@@ -42,6 +43,7 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
   reportDate,
   deliveryDate,
   totalOrdersCount,
+  headerFilterNode,
 }) => {
   const [selectedProduct, setSelectedProduct] = useState<KitchenItemSummary | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -120,7 +122,7 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
 
   return createPortal(
     <div
-      className="kitchen-modal-root fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 lg:p-6 overflow-y-auto animate-in fade-in duration-150"
+      className="kitchen-modal-root fixed inset-0 z-[1400] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 lg:p-6 overflow-y-auto animate-in fade-in duration-150"
       onClick={onClose}
     >
       {/* CSS CHO BẢN IN A4 NGANG (CHỈ IN DUY NHẤT 1 TRANG, CHỮ TO RÕ) */}
@@ -210,14 +212,11 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
             <div className="h-9 w-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center text-lg shrink-0">
               <FireOutlined />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-black text-slate-900 uppercase tracking-wide">
+                <h2 className="text-base font-black text-slate-900 uppercase tracking-wide whitespace-nowrap">
                   {title}
                 </h2>
-                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-bold">
-                  Tổng đơn hàng
-                </span>
               </div>
               <p className="text-xs text-slate-500 font-medium line-clamp-1">
                 {subtitle}
@@ -225,8 +224,9 @@ export const KitchenReportModal: React.FC<KitchenReportModalProps> = ({
             </div>
           </div>
 
-          {/* Bên phải: TỔNG ĐƠN HÀNG CẠNH ĐẤY LÀ NÚT IN Ở ĐẦU */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Bên phải: BỘ LỌC NHANH + TỔNG ĐƠN HÀNG + NÚT IN Ở ĐẦU */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {headerFilterNode}
             {/* Thông tin Tổng đơn hàng */}
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3.5 py-1.5 rounded-xl text-xs">
               <span className="text-slate-500 font-medium">Tổng đơn hàng:</span>

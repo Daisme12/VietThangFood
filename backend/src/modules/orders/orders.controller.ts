@@ -87,6 +87,20 @@ export class OrdersController {
   }
 
   /**
+   * Đánh dấu / huỷ đánh dấu "Đã duyệt giao" cho danh sách PGH (không tự tạo PXK).
+   * PATCH /api/v1/orders/delivery-approval
+   */
+  @Patch('delivery-approval')
+  async setDeliveryApproval(
+    @Body() body: { orderIds?: number[]; approved?: boolean },
+  ) {
+    return this.ordersService.setDeliveryApproved(
+      body?.orderIds ?? [],
+      body?.approved !== false,
+    );
+  }
+
+  /**
    * Chuyển toàn bộ PGH hôm nay chưa có PXK sang ngày mai và tự động ẩn PGH gốc của hôm nay.
    * POST /api/v1/orders/rollover-unfulfilled
    */

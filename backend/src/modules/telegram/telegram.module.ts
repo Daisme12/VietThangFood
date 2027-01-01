@@ -7,6 +7,10 @@ import { TelegramReportsService } from './telegram-reports.service';
 import { TelegramShipService } from './telegram-ship.service';
 import { TelegramService } from './telegram.service';
 import { TelegramWorkflowsService } from './telegram-workflows.service';
+import { TelegramFinanceWorkflow } from './workflows/telegram-finance.workflow';
+import { TelegramOrderWorkflow } from './workflows/telegram-order.workflow';
+import { TelegramPxkWorkflow } from './workflows/telegram-pxk.workflow';
+import { TelegramShipperWorkflow } from './workflows/telegram-shipper.workflow';
 
 @Module({
   imports: [OrdersModule, ReportsModule],
@@ -14,6 +18,10 @@ import { TelegramWorkflowsService } from './telegram-workflows.service';
   providers: [
     TelegramReportsService,
     TelegramAgentService,
+    TelegramOrderWorkflow,
+    TelegramPxkWorkflow,
+    TelegramFinanceWorkflow,
+    TelegramShipperWorkflow,
     TelegramWorkflowsService,
     TelegramService,
     TelegramShipService,

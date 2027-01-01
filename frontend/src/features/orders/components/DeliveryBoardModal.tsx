@@ -1,13 +1,18 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircleOutlined,
   CloseOutlined,
   FileExcelOutlined,
+  FireOutlined,
   LoadingOutlined,
   PrinterOutlined,
   TableOutlined,
 } from '@ant-design/icons';
 import {
+  buildPxkCodeLookup,
+  getOverdueUndeliveredDays,
+  getPghDeliveryState,
+  PghDeliveryState,
   SharedApprovedOrderRecord,
   syncOrdersFromBackend,
 } from '../../../lib/kitchenProductionStore';
@@ -26,19 +31,41 @@ interface DeliveryBoardModalProps {
   allOrders?: SharedApprovedOrderRecord[];
   dateLabel?: string;
   onPxkCreated?: () => void;
+  onOpenKitchenReport?: (mode: 'all' | 'approved' | 'undelivered') => void;
 }
 
-interface DeliveryBoardGroup {
+interface DeliveryBoardRow {
   key: string;
+  orderId: string;
+  orderCode: string;
   locationName: string;
   address: string;
-  pghOrders: Array<{ id: string; code: string; hasPxk: boolean }>;
-  pendingPghOrders: Array<{ id: string; code: string }>;
+  createdDateStr: string;
+  createdTimeStr: string;
+  createdTs: number;
+  deliveryState: PghDeliveryState;
+  hasAllPxk: boolean;
   isDelivered: boolean;
-  items: Array<{
-    productName: string;
-    qty: number;
-  }>;
+  overdueDays: number;
+  totalQty: number;
+}
+
+function formatCreatedDateParts(
+  createdAt?: string,
+  fallbackDateStr?: string,
+): { date: string; time: string } {
+  if (createdAt) {
+    const d = new Date(createdAt);
+    if (!Number.isNaN(d.getTime())) {
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      return { date: `${dd}/${mm}/${yyyy}`, time: `${hh}:${min}` };
+    }
+  }
+  return { date: fallbackDateStr || '—', time: '' };
 }
 
 export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
@@ -48,13 +75,30 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
   allOrders,
   dateLabel,
   onPxkCreated,
+  onOpenKitchenReport,
 }) => {
   const { list: masterLocations } = useMasterList<MasterLocation>(MASTER_KEYS.locations);
   const [exporting, setExporting] = useState(false);
   // Lớp 1 chống double-click: khóa đồng bộ tức thì bằng Ref (0ms) + state hiển thị loading
   const inFlightKeysRef = useRef<Set<string>>(new Set());
   const [creatingKeys, setCreatingKeys] = useState<Record<string, boolean>>({});
-  const [locallyDeliveredKeys, setLocallyDeliveredKeys] = useState<Record<string, boolean>>({});
+  const [localApprovalOverride, setLocalApprovalOverride] = useState<Record<string, boolean>>({});
+  const [sortBy, setSortBy] = useState<'default' | 'createdAt' | 'status'>('default');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const handleToggleSort = (field: 'createdAt' | 'status') => {
+    if (sortBy === field) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir('asc');
+    }
+  };
+
+  // Xoá override tạm mỗi khi danh sách orders từ server cập nhật (tránh lệch trạng thái realtime)
+  useEffect(() => {
+    setLocalApprovalOverride({});
+  }, [orders]);
 
   const locationAddressMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -66,18 +110,10 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
     return map;
   }, [masterLocations]);
 
-  // Chỉ lấy Phiếu Giao Hàng (PGH) đang hiển thị (không lấy PGH đã xóa/ẩn hoặc đã hủy) theo bộ lọc hiện tại
-  const { groups, grandTotalQty, pghOrderCount, deliveredGroupCount } = useMemo(() => {
+  // Tách riêng từng Phiếu Giao Hàng (PGH) thành 1 dòng (kèm Mã đơn & Ngày lên đơn thực tế)
+  const { groups, grandTotalQty, pghOrderCount, deliveredGroupCount, overdueCount } = useMemo(() => {
     const sourceForPxkCheck = allOrders && allOrders.length > 0 ? allOrders : orders;
-    const pxkCodes = new Set<string>();
-    const pxkParentCodes = new Set<string>();
-    for (const o of sourceForPxkCheck) {
-      const isPXK = o.kind === 'pxk' || String(o.code || '').toUpperCase().startsWith('PXK');
-      if (isPXK && (o as any).isHidden !== true && (o as any).status !== 'cancelled') {
-        if (o.code) pxkCodes.add(o.code);
-        if (o.parentCode) pxkParentCodes.add(o.parentCode);
-      }
-    }
+    const pxkLookup = buildPxkCodeLookup(sourceForPxkCheck);
 
     const pghOrders = orders.filter(
       (o) =>
@@ -87,136 +123,123 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
         (o as any).status !== 'cancelled',
     );
 
-    const groupMap = new Map<
-      string,
-      {
-        key: string;
-        locationName: string;
-        address: string;
-        pghOrders: Array<{ id: string; code: string; hasPxk: boolean }>;
-        itemsMap: Map<string, { productName: string; qty: number }>;
-      }
-    >();
+    const list: DeliveryBoardRow[] = [];
+    let totalQtyAll = 0;
+    let deliveredCount = 0;
+    let overdueTotal = 0;
 
     for (const ord of pghOrders) {
       const locName = (ord.locationName || ord.customerName || 'Chưa rõ địa điểm').trim();
-      const key = locName.toLowerCase();
+      const locKey = locName.toLowerCase();
       const resolvedAddr =
-        (ord.locationAddress || '').trim() || locationAddressMap.get(key) || '';
-      const hasPxk = pxkCodes.has(ord.code) || pxkParentCodes.has(ord.code);
+        (ord.locationAddress || '').trim() || locationAddressMap.get(locKey) || '';
+      const deliveryState = getPghDeliveryState(ord, pxkLookup);
+      const hasAllPxk = deliveryState === 'pxk_created';
+      const override = localApprovalOverride[ord.id];
+      const isDelivered =
+        hasAllPxk ||
+        (override !== undefined ? override : deliveryState === 'approved');
+      const overdueDays = isDelivered
+        ? 0
+        : getOverdueUndeliveredDays(ord, pxkLookup);
 
-      let entry = groupMap.get(key);
-      if (!entry) {
-        entry = {
-          key,
-          locationName: locName,
-          address: resolvedAddr,
-          pghOrders: [],
-          itemsMap: new Map(),
-        };
-        groupMap.set(key, entry);
-      } else if (!entry.address && resolvedAddr) {
-        entry.address = resolvedAddr;
-      }
-
-      if (!entry.pghOrders.some((p) => p.id === ord.id)) {
-        entry.pghOrders.push({ id: ord.id, code: ord.code, hasPxk });
-      }
-
+      let ordQty = 0;
       for (const it of ord.items || []) {
-        const qty = Number(it.quantity) || 0;
-        if (qty <= 0) continue;
-        const prodName = (it.name || it.sku || 'Sản phẩm').trim();
-        const prodKey = prodName.toLowerCase();
-        const existingItem = entry.itemsMap.get(prodKey);
-        if (existingItem) {
-          existingItem.qty = Number((existingItem.qty + qty).toFixed(2));
-        } else {
-          entry.itemsMap.set(prodKey, { productName: prodName, qty });
-        }
+        const q = Number(it.quantity) || 0;
+        if (q > 0) ordQty += q;
       }
+      totalQtyAll += ordQty;
+      if (isDelivered) deliveredCount++;
+      if (overdueDays > 0) overdueTotal++;
+
+      const createdParts = formatCreatedDateParts(ord.createdAt, ord.dateStr);
+      const createdTs = ord.createdAt
+        ? new Date(ord.createdAt).getTime() || 0
+        : 0;
+      list.push({
+        key: ord.id,
+        orderId: ord.id,
+        orderCode: ord.code,
+        locationName: locName,
+        address: resolvedAddr,
+        createdDateStr: createdParts.date,
+        createdTimeStr: createdParts.time,
+        createdTs,
+        deliveryState,
+        hasAllPxk,
+        isDelivered,
+        overdueDays,
+        totalQty: Number(ordQty.toFixed(2)),
+      });
     }
 
-    const list: DeliveryBoardGroup[] = [];
-    let totalQty = 0;
-    let deliveredCount = 0;
-    for (const g of groupMap.values()) {
-      const items = Array.from(g.itemsMap.values());
-      if (items.length === 0) continue;
-      for (const it of items) totalQty += it.qty;
-      const pendingPghOrders = g.pghOrders.filter((p) => !p.hasPxk);
-      const isDelivered =
-        pendingPghOrders.length === 0 || Boolean(locallyDeliveredKeys[g.key]);
-      if (isDelivered) deliveredCount++;
-      list.push({
-        key: g.key,
-        locationName: g.locationName,
-        address: g.address,
-        pghOrders: g.pghOrders,
-        pendingPghOrders,
-        isDelivered,
-        items,
+    if (sortBy === 'createdAt') {
+      list.sort((a, b) =>
+        sortDir === 'asc'
+          ? a.createdTs - b.createdTs
+          : b.createdTs - a.createdTs,
+      );
+    } else if (sortBy === 'status') {
+      const rank = (r: DeliveryBoardRow) =>
+        r.hasAllPxk ? 2 : r.isDelivered ? 1 : 0;
+      list.sort((a, b) => {
+        const diff = rank(a) - rank(b);
+        if (diff !== 0) return sortDir === 'asc' ? diff : -diff;
+        return a.createdTs - b.createdTs;
       });
     }
 
     return {
       groups: list,
-      grandTotalQty: Number(totalQty.toFixed(2)),
+      grandTotalQty: Number(totalQtyAll.toFixed(2)),
       pghOrderCount: pghOrders.length,
       deliveredGroupCount: deliveredCount,
+      overdueCount: overdueTotal,
     };
-  }, [orders, allOrders, locationAddressMap, locallyDeliveredKeys]);
+  }, [orders, allOrders, locationAddressMap, localApprovalOverride, sortBy, sortDir]);
 
-  const handleConfirmDeliverAndCreatePxk = async (group: DeliveryBoardGroup) => {
-    // Lớp 1: Chặn tuyệt đối double-click bằng Ref đồng bộ (0ms)
-    if (
-      group.isDelivered ||
-      group.pendingPghOrders.length === 0 ||
-      inFlightKeysRef.current.has(group.key)
-    ) {
+  const handleToggleApproveDelivery = async (
+    row: DeliveryBoardRow,
+    nextApproved: boolean,
+  ) => {
+    if (row.hasAllPxk || inFlightKeysRef.current.has(row.key)) {
       return;
     }
 
-    inFlightKeysRef.current.add(group.key);
-    setCreatingKeys((prev) => ({ ...prev, [group.key]: true }));
+    const numId = Number(row.orderId);
+    if (!Number.isInteger(numId) || numId <= 0) return;
+
+    inFlightKeysRef.current.add(row.key);
+    setCreatingKeys((prev) => ({ ...prev, [row.key]: true }));
 
     try {
-      let createdCount = 0;
-      for (const pgh of group.pendingPghOrders) {
-        const res = await httpRequest<{ alreadyExisted?: boolean }>(
-          `/orders/${pgh.id}/create-pxk`,
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              code: pgh.code,
-              preventDuplicate: true,
-            }),
-          },
-        );
-        if (!res?.alreadyExisted) {
-          createdCount++;
-        }
-      }
+      await httpRequest('/orders/delivery-approval', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          orderIds: [numId],
+          approved: nextApproved,
+        }),
+      });
 
-      setLocallyDeliveredKeys((prev) => ({ ...prev, [group.key]: true }));
-      await syncOrdersFromBackend();
+      setLocalApprovalOverride((prev) => ({ ...prev, [row.key]: nextApproved }));
+      await syncOrdersFromBackend(true);
       onPxkCreated?.();
       showNotify(
         'success',
-        createdCount > 0
-          ? `Đã xác nhận giao & tạo ${createdCount} PXK cho ${group.locationName}!`
-          : `${group.locationName} đã được tạo PXK trước đó.`,
+        nextApproved
+          ? `Đã duyệt giao phiếu #${row.orderCode} (${row.locationName})!`
+          : `Đã huỷ duyệt giao phiếu #${row.orderCode} (${row.locationName}).`,
       );
     } catch (err: any) {
       showNotify(
         'error',
-        err?.message || `Không thể tạo PXK cho ${group.locationName}!`,
+        err?.message || `Không thể cập nhật trạng thái duyệt cho #${row.orderCode}!`,
       );
     } finally {
-      inFlightKeysRef.current.delete(group.key);
+      inFlightKeysRef.current.delete(row.key);
       setCreatingKeys((prev) => {
         const next = { ...prev };
-        delete next[group.key];
+        delete next[row.key];
         return next;
       });
     }
@@ -233,8 +256,10 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
       const ws = wb.addWorksheet('Bang Giao Hang');
 
       ws.columns = [
-        { header: 'TÊN ĐỊA ĐIỂM', key: 'location', width: 34 },
-        { header: 'ĐỊA CHỈ CỦA ĐỊA ĐIỂM', key: 'address', width: 56 },
+        { header: 'MÃ ĐƠN', key: 'code', width: 14 },
+        { header: 'TÊN ĐỊA ĐIỂM', key: 'location', width: 32 },
+        { header: 'ĐỊA CHỈ CỦA ĐỊA ĐIỂM', key: 'address', width: 48 },
+        { header: 'NGÀY LÊN ĐƠN', key: 'createdDate', width: 18 },
       ];
 
       const thinBorder: any = {
@@ -262,10 +287,17 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
         const isShaded = gIdx % 2 === 1;
         const row = ws.getRow(currentRowIdx);
         row.height = 24;
-        row.values = [group.locationName, group.address || '—'];
+        row.values = [
+          group.orderCode,
+          group.locationName,
+          group.address || '—',
+          group.createdTimeStr
+            ? `${group.createdDateStr} ${group.createdTimeStr}`
+            : group.createdDateStr,
+        ];
         row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
           cell.font = {
-            bold: colNumber === 1,
+            bold: colNumber === 1 || colNumber === 2,
             size: 11,
             color: { argb: 'FF0F172A' },
           };
@@ -289,7 +321,7 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
       // Dòng tổng cộng
       const totalRow = ws.getRow(currentRowIdx);
       totalRow.height = 26;
-      totalRow.values = ['TỔNG CỘNG', `${groups.length} địa điểm`];
+      totalRow.values = ['TỔNG CỘNG', `${groups.length} đơn PGH`, '', ''];
       totalRow.eachCell({ includeEmpty: true }, (cell) => {
         cell.font = { bold: true, size: 12, color: { argb: 'FF0F172A' } };
         cell.fill = {
@@ -333,9 +365,14 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
     const rowsHtml = groups
       .map((g, gIdx) => {
         const bg = gIdx % 2 === 1 ? '#f8fafc' : '#ffffff';
+        const createdText = g.createdTimeStr
+          ? `${g.createdDateStr} ${g.createdTimeStr}`
+          : g.createdDateStr;
         return `<tbody class="loc-group"><tr style="background:${bg};">
+          <td style="text-align:center;font-weight:800;white-space:nowrap;">#${escapeHtml(g.orderCode)}</td>
           <td class="col-loc">${escapeHtml(g.locationName)}</td>
           <td class="col-addr">${escapeHtml(g.address || '—')}</td>
+          <td style="text-align:center;white-space:nowrap;">${escapeHtml(createdText)}</td>
         </tr></tbody>`;
       })
       .join('');
@@ -483,7 +520,7 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
     </div>
     <div class="meta-box">
       ${dateLabel ? `<div><strong>Ngày giao:</strong> ${escapeHtml(dateLabel)}</div>` : ''}
-      <div><strong>${groups.length}</strong> địa điểm • <strong>${pghOrderCount}</strong> phiếu giao hàng</div>
+      <div><strong>${pghOrderCount}</strong> phiếu giao hàng</div>
       <div class="meta-badge">Tổng SL: ${grandTotalQty.toLocaleString('vi-VN')}</div>
     </div>
   </div>
@@ -491,15 +528,17 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
   <table>
     <thead>
       <tr>
-        <th style="width:38%;">Tên địa điểm</th>
-        <th style="width:62%;">Địa chỉ của địa điểm</th>
+        <th style="width:12%;">Mã đơn</th>
+        <th style="width:28%;">Tên địa điểm</th>
+        <th style="width:42%;">Địa chỉ của địa điểm</th>
+        <th style="width:18%;">Ngày lên đơn</th>
       </tr>
     </thead>
     ${rowsHtml}
     <tfoot>
       <tr>
-        <td style="text-align:right;padding-right:16px;text-transform:uppercase;letter-spacing:0.5px;">Tổng cộng</td>
-        <td style="text-align:center;">${groups.length} địa điểm (${pghOrderCount} PGH)</td>
+        <td colspan="3" style="text-align:right;padding-right:16px;text-transform:uppercase;letter-spacing:0.5px;">Tổng cộng</td>
+        <td style="text-align:center;">${pghOrderCount} đơn PGH</td>
       </tr>
     </tfoot>
   </table>
@@ -566,7 +605,7 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
               </h3>
               <p className="text-[11px] text-slate-300">
                 {dateLabel ? `Lọc: ${dateLabel} • ` : ''}
-                {groups.length} địa điểm ({pghOrderCount} PGH) • Đã giao:{' '}
+                {pghOrderCount} đơn PGH • Đã duyệt/giao:{' '}
                 <strong className="text-amber-300">
                   {deliveredGroupCount}/{groups.length}
                 </strong>{' '}
@@ -574,11 +613,31 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
                 <strong className="text-emerald-300">
                   {grandTotalQty.toLocaleString('vi-VN')}
                 </strong>
+                {overdueCount > 0 && (
+                  <>
+                    {' '}•{' '}
+                    <strong className="text-rose-400">
+                      ⚠️ {overdueCount} đơn quá 3 ngày chưa giao
+                    </strong>
+                  </>
+                )}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenKitchenReport && (
+              <button
+                type="button"
+                disabled={groups.length === 0}
+                onClick={() => onOpenKitchenReport('all')}
+                className="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-45 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+                title="Xem tổng đơn bếp (có bộ lọc Tất cả / Đã duyệt / Chưa giao)"
+              >
+                <FireOutlined />
+                <span>Tổng ĐH bếp</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={exporting || groups.length === 0}
@@ -619,61 +678,142 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
               <table className="w-full border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-slate-900 text-white uppercase text-[11px] tracking-wide">
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[30%]">
+                    <th className="border border-slate-700 px-3 py-2.5 text-center w-[10%]">
+                      Mã đơn
+                    </th>
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[26%]">
                       Tên địa điểm
                     </th>
-                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[50%]">
+                    <th className="border border-slate-700 px-3.5 py-2.5 text-center w-[36%]">
                       Địa chỉ của địa điểm
                     </th>
-                    <th className="border border-slate-700 px-3 py-2.5 text-center w-[20%]">
-                      Thao tác
+                    <th
+                      onClick={() => handleToggleSort('createdAt')}
+                      className="border border-slate-700 px-3 py-2.5 text-center w-[14%] cursor-pointer select-none hover:text-amber-200 transition-colors"
+                      title="Bấm để sắp xếp theo ngày lên đơn (Cũ nhất ↔ Mới nhất)"
+                    >
+                      <span className="inline-flex items-center justify-center gap-1">
+                        <span>Ngày lên đơn</span>
+                        <span className="text-[10px] text-amber-300">
+                          {sortBy === 'createdAt'
+                            ? sortDir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '⇅'}
+                        </span>
+                      </span>
+                    </th>
+                    <th
+                      onClick={() => handleToggleSort('status')}
+                      className="border border-slate-700 px-3 py-2.5 text-center w-[14%] cursor-pointer select-none hover:text-amber-200 transition-colors"
+                      title="Bấm để sắp xếp theo trạng thái (Chưa duyệt ↔ Đã duyệt / PXK)"
+                    >
+                      <span className="inline-flex items-center justify-center gap-1">
+                        <span>Thao tác</span>
+                        <span className="text-[10px] text-amber-300">
+                          {sortBy === 'status'
+                            ? sortDir === 'asc'
+                              ? '▲'
+                              : '▼'
+                            : '⇅'}
+                        </span>
+                      </span>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {groups.map((group, gIdx) => {
-                    const rowBg = group.isDelivered
-                      ? 'bg-emerald-50/40'
-                      : gIdx % 2 === 1
-                        ? 'bg-slate-50'
-                        : 'bg-white';
+                    const isOverdue = group.overdueDays > 0;
+                    const rowBg = group.hasAllPxk
+                      ? 'bg-[#ecfdf5]'
+                      : group.isDelivered
+                        ? 'bg-amber-50/70'
+                        : isOverdue
+                          ? 'bg-rose-50'
+                          : gIdx % 2 === 1
+                            ? 'bg-slate-50'
+                            : 'bg-white';
                     const isCreating = Boolean(creatingKeys[group.key]);
                     return (
                       <tr key={group.key} className={rowBg}>
-                        <td className="border border-slate-800 px-3.5 py-3 text-center align-middle font-bold text-slate-900">
+                        <td
+                          className={`border border-slate-800 px-2.5 py-3 text-center align-middle font-mono font-black whitespace-nowrap ${
+                            isOverdue ? 'text-rose-700' : 'text-slate-900'
+                          }`}
+                        >
+                          #{group.orderCode}
+                        </td>
+                        <td
+                          className={`border border-slate-800 px-3.5 py-3 text-center align-middle font-bold ${
+                            isOverdue ? 'text-rose-900' : 'text-slate-900'
+                          }`}
+                        >
                           {group.locationName}
                         </td>
                         <td className="border border-slate-800 px-3.5 py-3 text-center align-middle text-slate-800 leading-snug">
                           {group.address || '—'}
                         </td>
+                        <td className="border border-slate-800 px-2.5 py-3 text-center align-middle whitespace-nowrap">
+                          <div
+                            className={`font-bold text-xs ${
+                              isOverdue ? 'text-rose-700' : 'text-slate-800'
+                            }`}
+                          >
+                            {group.createdDateStr}
+                          </div>
+                          {group.createdTimeStr && (
+                            <div
+                              className={`text-[10px] ${
+                                isOverdue ? 'text-rose-500' : 'text-slate-500'
+                              }`}
+                            >
+                              {group.createdTimeStr}
+                            </div>
+                          )}
+                          {isOverdue && (
+                            <div className="mt-1 inline-block rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                              ⚠️ Quá {group.overdueDays} ngày
+                            </div>
+                          )}
+                        </td>
                         <td className="border border-slate-800 px-2.5 py-2.5 text-center align-middle">
-                          {group.isDelivered ? (
+                          {group.hasAllPxk ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-extrabold whitespace-nowrap">
                               <CheckCircleOutlined />
                               <span>Đã tạo PXK</span>
                             </span>
+                          ) : group.isDelivered ? (
+                            <button
+                              type="button"
+                              disabled={isCreating}
+                              onClick={() => void handleToggleApproveDelivery(group, false)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-extrabold whitespace-nowrap cursor-pointer transition disabled:opacity-60"
+                              title="Đã duyệt giao (bấm để huỷ duyệt nếu nhầm)"
+                            >
+                              {isCreating ? (
+                                <LoadingOutlined />
+                              ) : (
+                                <CheckCircleOutlined />
+                              )}
+                              <span>Đã duyệt</span>
+                            </button>
                           ) : (
                             <button
                               type="button"
                               disabled={isCreating}
-                              onClick={() => void handleConfirmDeliverAndCreatePxk(group)}
-                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
-                              title="Xác nhận đã giao hàng & tự động tạo nhanh PXK (chống tạo trùng)"
+                              onClick={() => void handleToggleApproveDelivery(group, true)}
+                              className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+                              title="Duyệt giao hàng (đổi màu vàng đơn PGH, không tự tạo PXK)"
                             >
                               {isCreating ? (
                                 <>
                                   <LoadingOutlined />
-                                  <span>Đang tạo PXK...</span>
+                                  <span>Đang duyệt...</span>
                                 </>
                               ) : (
                                 <>
                                   <CheckCircleOutlined />
-                                  <span>
-                                    Xác nhận giao
-                                    {group.pendingPghOrders.length > 1
-                                      ? ` (${group.pendingPghOrders.length})`
-                                      : ''}
-                                  </span>
+                                  <span>Duyệt</span>
                                 </>
                               )}
                             </button>
@@ -686,13 +826,13 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
                 <tfoot>
                   <tr className="bg-slate-200/90 font-black text-slate-900">
                     <td
-                      colSpan={2}
+                      colSpan={4}
                       className="border border-slate-800 px-4 py-2.5 text-right uppercase text-xs tracking-wide"
                     >
-                      Tổng cộng: {groups.length} địa điểm ({pghOrderCount} PGH)
+                      Tổng cộng: {pghOrderCount} đơn PGH
                     </td>
                     <td className="border border-slate-800 px-3 py-2.5 text-center text-xs text-emerald-800">
-                      {deliveredGroupCount}/{groups.length} đã giao
+                      {deliveredGroupCount}/{groups.length} đã duyệt/giao
                     </td>
                   </tr>
                 </tfoot>

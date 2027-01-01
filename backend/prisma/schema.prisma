@@ -287,6 +287,7 @@ model Order {
   checkLevel         CheckLevel?      @map("check_level")
   isPaid             Boolean          @default(false) @map("is_paid")
   paidAt             DateTime?        @map("paid_at") @db.DateTime(0)
+  isDeliveryApproved Boolean          @default(false) @map("is_delivery_approved")
   note               String?          @db.Text
   cancelReason       String?          @map("cancel_reason") @db.VarChar(500)
   cancelledAt        DateTime?        @map("cancelled_at") @db.DateTime(0)
