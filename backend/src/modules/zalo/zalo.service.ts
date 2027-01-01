@@ -744,7 +744,14 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
     fallbackLocationId: number | null,
     senderName: string,
     userId: number,
-  ): Promise<{ id: string; code: string; locationName: string; itemCount: number } | null> {
+  ): Promise<{
+    id: string;
+    code: string;
+    locationId: number;
+    locationName: string;
+    orderDate: string;
+    itemCount: number;
+  } | null> {
     const customerId = card.customerId || fallbackCustomerId;
     const locationId = card.locationId || fallbackLocationId;
     const validItems = card.items.filter(
@@ -784,7 +791,9 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
     return {
       id: created.id,
       code: created.code,
+      locationId,
       locationName: card.locationName || card.rawLocationText || `Cơ sở #${locationId}`,
+      orderDate,
       itemCount: validItems.length,
     };
   }
@@ -792,13 +801,49 @@ export class ZaloService implements OnModuleInit, OnModuleDestroy {
   private async notifyTelegramDraftCreated(
     sourceName: string,
     senderName: string,
-    created: { id: string; code: string; locationName: string; itemCount: number },
+    created: {
+      id: string;
+      code: string;
+      locationId: number;
+      locationName: string;
+      orderDate: string;
+      itemCount: number;
+    },
     card: ParsedAiOrderCard,
   ): Promise<void> {
+    // Kiểm tra địa điểm này đã có đơn khác trong ngày hoặc đang chờ duyệt chưa
+    const duplicateOrders = await this.prisma.order.findMany({
+      where: {
+        locationId: created.locationId,
+        id: { not: BigInt(created.id) },
+        isHidden: false,
+        kind: 'pgh',
+        status: { not: 'cancelled' },
+        OR: [
+          { orderDate: new Date(created.orderDate) },
+          { status: { in: ['pending', 'draft'] } },
+        ],
+      },
+      select: { code: true },
+      orderBy: { id: 'desc' },
+      take: 10,
+    });
+
+    const hasDuplicate = duplicateOrders.length > 0;
+    const dupCodes = duplicateOrders.map((o) => `#${o.code}`).join(', ');
+
+    const header = hasDuplicate
+      ? `🚨 <b>CẢNH BÁO TRÙNG ĐỊA ĐIỂM — ĐƠN ZALO (CHỜ DUYỆT #${created.code})</b>`
+      : `📥 <b>ĐƠN MỚI TỪ ZALO (CHỜ DUYỆT #${created.code})</b>`;
+
+    const subtitle = hasDuplicate
+      ? `• Nguồn: ${sourceName} (${senderName})\n🚨 <b>CẢNH BÁO:</b> Địa điểm này đã có <b>${duplicateOrders.length}</b> đơn khác (${dupCodes}) trong ngày / đang chờ duyệt. Vui lòng kiểm tra trước khi duyệt!`
+      : `• Nguồn: ${sourceName} (${senderName})`;
+
     const { text } = this.telegramWorkflows.formatAiOrderCardsPreview(
       [card],
-      `📥 <b>ĐƠN MỚI TỪ ZALO (CHỜ DUYỆT #${created.code})</b>`,
-      `• Nguồn: ${sourceName} (${senderName})`,
+      header,
+      subtitle,
     );
     await this.sendTelegramAlert(text, {
       inline_keyboard: [

@@ -13,9 +13,15 @@ import {
   SaveOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
-import { formatCurrencyVnd } from "../../../lib/formatters";
+import {
+  formatCurrencyVnd,
+  getTodayDateStr,
+} from "../../../lib/formatters";
 import { getApiBaseUrl, httpRequest } from "../../../lib/httpClient";
-import { syncOrdersFromBackend } from "../../../lib/kitchenProductionStore";
+import {
+  getUnifiedOrdersList,
+  syncOrdersFromBackend,
+} from "../../../lib/kitchenProductionStore";
 import { subscribeRealtimeChanges } from "../../../lib/realtimeClient";
 import { SearchableFilterSelect } from "../../../components/ui/SearchableFilterSelect";
 import { ZaloIcon } from "../../../components/ui/ZaloIcon";
@@ -248,6 +254,52 @@ export const ZaloOrderApprovalPage: React.FC = () => {
         orderFileMap.has(o.id),
     );
   }, [draftOrders, orderFileMap]);
+
+  // Phát hiện địa điểm bị ra đơn >= 2 lần (trùng trong danh sách chờ duyệt Zalo hoặc đã có đơn hôm nay trên hệ thống)
+  const duplicateWarningByOrderId = useMemo(() => {
+    const byLocId = new Map<number, BackendOrderRow[]>();
+    for (const ord of visibleDraftOrders) {
+      const list = byLocId.get(ord.locationId) || [];
+      list.push(ord);
+      byLocId.set(ord.locationId, list);
+    }
+
+    const todayStr = getTodayDateStr();
+    const todayPghByLocName = new Map<string, string[]>();
+    for (const u of getUnifiedOrdersList()) {
+      if (u.kind === "pxk" || u.code.startsWith("PXK")) continue;
+      if (u.dateStr !== todayStr) continue;
+      const normName = (u.locationName || "").trim().toLowerCase();
+      if (!normName) continue;
+      const arr = todayPghByLocName.get(normName) || [];
+      arr.push(u.code);
+      todayPghByLocName.set(normName, arr);
+    }
+
+    const result = new Map<
+      string,
+      { otherCodes: string[]; totalCount: number }
+    >();
+    for (const ord of visibleDraftOrders) {
+      const samePending = (byLocId.get(ord.locationId) || []).filter(
+        (x) => x.id !== ord.id,
+      );
+      const normName = (ord.locationName || "").trim().toLowerCase();
+      const sameTodayCodes = (todayPghByLocName.get(normName) || []).filter(
+        (code) => code !== ord.code,
+      );
+      const otherCodes = Array.from(
+        new Set([...samePending.map((x) => x.code), ...sameTodayCodes]),
+      );
+      if (otherCodes.length > 0) {
+        result.set(ord.id, {
+          otherCodes,
+          totalCount: otherCodes.length + 1,
+        });
+      }
+    }
+    return result;
+  }, [visibleDraftOrders]);
 
   const filteredLogs = useMemo(() => {
     if (!logStatusFilter) return logs;
@@ -773,12 +825,25 @@ export const ZaloOrderApprovalPage: React.FC = () => {
               {visibleDraftOrders.map((ord) => {
                 const fileInfo = orderFileMap.get(ord.id);
                 const isBusy = busyOrderId === ord.id;
+                const dupInfo = duplicateWarningByOrderId.get(ord.id);
                 return (
                   <div
                     key={ord.id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/40 p-4 transition hover:border-sky-300"
+                    className={`flex flex-col justify-between rounded-xl p-4 transition ${
+                      dupInfo
+                        ? "border-2 border-rose-500 bg-rose-50/50 shadow-sm"
+                        : "border border-slate-200 bg-slate-50/40 hover:border-sky-300"
+                    }`}
                   >
                     <div>
+                      {dupInfo && (
+                        <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-100 px-3 py-1.5 text-xs font-bold text-rose-800">
+                          <span>
+                            ⚠️ CẢNH BÁO TRÙNG ĐỊA ĐIỂM ({dupInfo.totalCount} đơn): Trùng với{" "}
+                            {dupInfo.otherCodes.map((c) => `#${c}`).join(", ")}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
