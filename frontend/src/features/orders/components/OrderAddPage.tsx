@@ -657,14 +657,17 @@ export const OrderAddPage: React.FC = () => {
       }
 
       const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
+      const activeProds = masterProds.filter((p) => p.active !== false);
       const [dd, mm, yyyy] = selectedDateStr.split('/');
       const isoDate =
         dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
       const mappedItems = selectedList
         .map((it) => {
-          const matched = masterProds.find(
-            (p) => p.code === it.sku || p.name === it.name,
-          );
+          const matched =
+            activeProds.find((p) => p.code === it.sku) ||
+            activeProds.find((p) => p.name === it.name) ||
+            masterProds.find((p) => p.code === it.sku) ||
+            masterProds.find((p) => p.name === it.name);
           const numProdId = matched ? Number(matched.id) : Number(it.id);
           if (!Number.isNaN(numProdId) && numProdId > 0) {
             return {
@@ -732,14 +735,17 @@ export const OrderAddPage: React.FC = () => {
       }
 
       const masterProds = readMasterList<MasterProduct>(MASTER_KEYS.products);
+      const activeProds = masterProds.filter((p) => p.active !== false);
       const [dd, mm, yyyy] = selectedDateStr.split('/');
       const isoDate =
         dd && mm && yyyy ? `${yyyy}-${mm}-${dd}` : new Date().toISOString().slice(0, 10);
       const mappedItems = selectedList
         .map((it) => {
-          const matched = masterProds.find(
-            (p) => p.code === it.sku || p.name === it.name,
-          );
+          const matched =
+            activeProds.find((p) => p.code === it.sku) ||
+            activeProds.find((p) => p.name === it.name) ||
+            masterProds.find((p) => p.code === it.sku) ||
+            masterProds.find((p) => p.name === it.name);
           const numProdId = matched ? Number(matched.id) : Number(it.id);
           if (!Number.isNaN(numProdId) && numProdId > 0) {
             return {

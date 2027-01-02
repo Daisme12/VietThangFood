@@ -26,9 +26,11 @@ export interface OrderTableDesktopProps {
   hoveredOrderId: string | null;
   pxkLookup: PxkCodeLookup;
   uploadingSlipOrderId: string | null;
+  togglingDeliveryOrderId: string | null;
   onHoverOrder: (id: string | null) => void;
   onSelectAll: (checked: boolean) => void;
   onToggleSelectRow: (id: string) => void;
+  onToggleDeliveryApproval: (ord: SharedApprovedOrderRecord) => void;
   onOpenSlip: (ord: SharedApprovedOrderRecord, autoPrint: boolean) => void;
   onDeleteOrder: (ord: SharedApprovedOrderRecord) => void;
   onEditOrder: (ord: SharedApprovedOrderRecord) => void;
@@ -45,9 +47,11 @@ export const OrderTableDesktop: React.FC<OrderTableDesktopProps> = ({
   hoveredOrderId,
   pxkLookup,
   uploadingSlipOrderId,
+  togglingDeliveryOrderId,
   onHoverOrder,
   onSelectAll,
   onToggleSelectRow,
+  onToggleDeliveryApproval,
   onOpenSlip,
   onDeleteOrder,
   onEditOrder,
@@ -240,11 +244,17 @@ export const OrderTableDesktop: React.FC<OrderTableDesktopProps> = ({
                       )}
                     </td>
 
-                    <td className="px-3 pt-3 pb-1 align-top text-center whitespace-nowrap">
+                    <td
+                      onClick={(e) => e.stopPropagation()}
+                      className="px-3 pt-3 pb-1 align-top text-center whitespace-nowrap cursor-default"
+                    >
                       {renderDeliveryStateBadge(
                         isPXK,
                         deliveryState,
                         overdueDays,
+                        false,
+                        () => onToggleDeliveryApproval(ord),
+                        togglingDeliveryOrderId === ord.id,
                       )}
                     </td>
 

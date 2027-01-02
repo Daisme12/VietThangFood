@@ -233,6 +233,41 @@ export class OrderRolloverService {
         totalQty: number;
       }> = [];
 
+      // Chuẩn bị bảng quy đổi: nếu PGH cũ còn dính sản phẩm đã Ngừng (isHidden = true),
+      // tự động đổi sang sản phẩm Đang dùng có cùng tên chuẩn hóa (giữ nguyên đơn giá cũ)
+      const allItemProductIds = Array.from(
+        new Set(unfulfilled.flatMap((p) => p.items.map((it) => it.productId))),
+      );
+      const hiddenToActiveProductId = new Map<number, number>();
+      if (allItemProductIds.length > 0) {
+        const hiddenProducts = await tx.product.findMany({
+          where: { id: { in: allItemProductIds }, isHidden: true },
+          select: { id: true, name: true },
+        });
+        if (hiddenProducts.length > 0) {
+          const activeProducts = await tx.product.findMany({
+            where: { isHidden: false },
+            select: { id: true, name: true },
+            orderBy: { id: 'asc' },
+          });
+          const normName = (s: string) =>
+            (s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          const activeByName = new Map<string, number>();
+          for (const ap of activeProducts) {
+            const k = normName(ap.name);
+            if (k && !activeByName.has(k)) {
+              activeByName.set(k, ap.id);
+            }
+          }
+          for (const hp of hiddenProducts) {
+            const replacementId = activeByName.get(normName(hp.name));
+            if (replacementId && replacementId !== hp.id) {
+              hiddenToActiveProductId.set(hp.id, replacementId);
+            }
+          }
+        }
+      }
+
       for (const pgh of unfulfilled) {
         const orderOv = qtyOverrides?.[pgh.id.toString()];
         const clonedItems: Array<{
@@ -249,7 +284,11 @@ export class OrderRolloverService {
         let clonedTotalQty = 0;
 
         let hasQtyOverride = false;
-        const itemUpdates: Array<{ id: bigint; qtyOrdered: Prisma.Decimal }> = [];
+        const itemUpdates: Array<{
+          id: bigint;
+          qtyOrdered?: Prisma.Decimal;
+          productId?: number;
+        }> = [];
         const itemIdsToDelete: bigint[] = [];
 
         for (const it of pgh.items) {
@@ -268,8 +307,18 @@ export class OrderRolloverService {
           }
 
           const qtyDec = new Prisma.Decimal(finalQtyNum).toDecimalPlaces(3);
-          if (overrideVal !== undefined && finalQtyNum !== origQtyNum) {
-            itemUpdates.push({ id: it.id, qtyOrdered: qtyDec });
+          const remappedProductId = hiddenToActiveProductId.get(it.productId);
+          const effectiveProductId = remappedProductId ?? it.productId;
+          const needQtyUpdate =
+            overrideVal !== undefined && finalQtyNum !== origQtyNum;
+          if (needQtyUpdate || remappedProductId !== undefined) {
+            itemUpdates.push({
+              id: it.id,
+              ...(needQtyUpdate ? { qtyOrdered: qtyDec } : {}),
+              ...(remappedProductId !== undefined
+                ? { productId: remappedProductId }
+                : {}),
+            });
           }
 
           const rawReturnedNum = Math.max(0, Number(it.qtyReturned ?? 0));
@@ -282,7 +331,7 @@ export class OrderRolloverService {
           clonedTotalQty += finalQtyNum;
 
           clonedItems.push({
-            productId: it.productId,
+            productId: effectiveProductId,
             qtyOrdered: qtyDec,
             qtyReturned: qtyRetDec,
             unitPrice: it.unitPrice,
@@ -303,18 +352,23 @@ export class OrderRolloverService {
         const totalAmount = totalBeforeVat.add(totalVat);
 
         // Chuyển ngày trực tiếp trên chính PGH gốc để GIỮ NGUYÊN MÃ ĐƠN (không tạo bản ghi trùng mã)
-        if (hasQtyOverride) {
-          if (itemIdsToDelete.length > 0) {
-            await tx.orderItem.deleteMany({
-              where: { id: { in: itemIdsToDelete } },
-            });
-          }
-          for (const upd of itemUpdates) {
-            await tx.orderItem.update({
-              where: { id: upd.id },
-              data: { qtyOrdered: upd.qtyOrdered },
-            });
-          }
+        if (hasQtyOverride && itemIdsToDelete.length > 0) {
+          await tx.orderItem.deleteMany({
+            where: { id: { in: itemIdsToDelete } },
+          });
+        }
+        for (const upd of itemUpdates) {
+          await tx.orderItem.update({
+            where: { id: upd.id },
+            data: {
+              ...(upd.qtyOrdered !== undefined
+                ? { qtyOrdered: upd.qtyOrdered }
+                : {}),
+              ...(upd.productId !== undefined
+                ? { productId: upd.productId }
+                : {}),
+            },
+          });
         }
 
         await tx.order.update({

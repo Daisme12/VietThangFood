@@ -143,6 +143,9 @@ export const DeliverySlipListPage: React.FC = () => {
     () => initialSavedFilter.filterType ?? "all",
   );
   const [onlyUndelivered, setOnlyUndelivered] = useState<boolean>(false);
+  const [togglingDeliveryOrderId, setTogglingDeliveryOrderId] = useState<
+    string | null
+  >(null);
   const [filterRegion, setFilterRegion] = useState<string>(
     () => initialSavedFilter.filterRegion ?? "",
   );
@@ -612,6 +615,55 @@ export const DeliverySlipListPage: React.FC = () => {
   };
 
   const pxkLookup = useMemo(() => buildPxkCodeLookup(orders), [orders]);
+
+  const handleToggleDeliveryApproval = async (ord: ApprovedOrderRecord) => {
+    const isPXK = ord.kind === "pxk" || ord.code.startsWith("PXK");
+    if (isPXK || togglingDeliveryOrderId === ord.id) return;
+    const state = getPghDeliveryState(ord, pxkLookup);
+    if (state === "pxk_created") return;
+
+    const numId = Number(ord.id);
+    if (!Number.isInteger(numId) || numId <= 0) return;
+
+    const nextApproved = state !== "approved";
+    setTogglingDeliveryOrderId(ord.id);
+    // Cập nhật giao diện tức thì (optimistic)
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === ord.id ? { ...o, isDeliveryApproved: nextApproved } : o,
+      ),
+    );
+    try {
+      await httpRequest("/orders/delivery-approval", {
+        method: "PATCH",
+        body: JSON.stringify({
+          orderIds: [numId],
+          approved: nextApproved,
+        }),
+      });
+      void syncOrdersFromBackend(true).then(() => {
+        setOrders(getUnifiedOrdersList());
+      });
+      showNotify(
+        "success",
+        nextApproved
+          ? `Đã chuyển #${ord.code} sang Dự kiến giao!`
+          : `Đã chuyển #${ord.code} về Chưa giao.`,
+      );
+    } catch (err: any) {
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === ord.id ? { ...o, isDeliveryApproved: !nextApproved } : o,
+        ),
+      );
+      showNotify(
+        "error",
+        err?.message || `Không thể cập nhật trạng thái giao cho #${ord.code}.`,
+      );
+    } finally {
+      setTogglingDeliveryOrderId(null);
+    }
+  };
 
   // Lọc danh sách theo các tiêu chí cơ sở (chưa áp dụng nút lọc "Chưa giao")
   const baseFilteredOrders = useMemo(() => {
@@ -1356,8 +1408,12 @@ export const DeliverySlipListPage: React.FC = () => {
           selectedOrderIds={selectedOrderIds}
           pxkLookup={pxkLookup}
           uploadingSlipOrderId={uploadingSlipOrderId}
+          togglingDeliveryOrderId={togglingDeliveryOrderId}
           onSelectAll={handleSelectAll}
           onToggleSelectRow={handleToggleSelectRow}
+          onToggleDeliveryApproval={(ord) =>
+            void handleToggleDeliveryApproval(ord)
+          }
           onOpenSlip={handleOpenSlip}
           onDeleteOrder={setDeletingOrder}
           onEditOrder={(ord) =>
@@ -1378,9 +1434,13 @@ export const DeliverySlipListPage: React.FC = () => {
           hoveredOrderId={hoveredOrderId}
           pxkLookup={pxkLookup}
           uploadingSlipOrderId={uploadingSlipOrderId}
+          togglingDeliveryOrderId={togglingDeliveryOrderId}
           onHoverOrder={setHoveredOrderId}
           onSelectAll={handleSelectAll}
           onToggleSelectRow={handleToggleSelectRow}
+          onToggleDeliveryApproval={(ord) =>
+            void handleToggleDeliveryApproval(ord)
+          }
           onOpenSlip={handleOpenSlip}
           onDeleteOrder={setDeletingOrder}
           onEditOrder={(ord) =>

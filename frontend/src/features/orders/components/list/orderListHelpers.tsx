@@ -17,6 +17,8 @@ export function renderDeliveryStateBadge(
   deliveryState: PghDeliveryState | null,
   overdueDays = 0,
   compact = false,
+  onToggle?: () => void,
+  busy = false,
 ): React.ReactNode {
   const sizeCls = compact
     ? "px-2 py-0.5 text-[10px]"
@@ -42,28 +44,48 @@ export function renderDeliveryStateBadge(
   }
   if (deliveryState === "approved") {
     return (
-      <span
-        className={`${sizeCls} rounded-full font-extrabold bg-amber-100 text-amber-800 border border-amber-300`}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle?.();
+        }}
+        className={`${sizeCls} rounded-full font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300 transition cursor-pointer disabled:opacity-60`}
+        title="Bấm để chuyển lại về Chưa giao"
       >
-        Đã duyệt giao
-      </span>
+        {busy ? "Đang lưu..." : "Dự kiến giao"}
+      </button>
     );
   }
   if (overdueDays > 0) {
     return (
-      <span
-        className={`${sizeCls} rounded-full font-extrabold bg-rose-600 text-white border border-rose-700`}
-        title={`Đơn đã lên quá ${overdueDays} ngày chưa giao`}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle?.();
+        }}
+        className={`${sizeCls} rounded-full font-extrabold bg-rose-600 hover:bg-rose-700 text-white border border-rose-700 transition cursor-pointer disabled:opacity-60`}
+        title={`Đơn đã lên quá ${overdueDays} ngày chưa giao — bấm để chuyển sang Dự kiến giao`}
       >
-        ⚠️ Quá {overdueDays} ngày
-      </span>
+        {busy ? "Đang lưu..." : `⚠️ Quá ${overdueDays} ngày`}
+      </button>
     );
   }
   return (
-    <span
-      className={`${sizeCls} rounded-full font-bold bg-slate-100 text-slate-600 border border-slate-200`}
+    <button
+      type="button"
+      disabled={busy}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle?.();
+      }}
+      className={`${sizeCls} rounded-full font-bold bg-slate-100 hover:bg-amber-100 hover:text-amber-800 hover:border-amber-300 text-slate-600 border border-slate-200 transition cursor-pointer disabled:opacity-60`}
+      title="Bấm nhanh để chuyển sang Dự kiến giao"
     >
-      Chưa giao
-    </span>
+      {busy ? "Đang lưu..." : "Chưa giao"}
+    </button>
   );
 }

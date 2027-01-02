@@ -128,6 +128,7 @@ model Product {
   note              String?            @db.VarChar(255)
   isHidden          Boolean            @default(false) @map("is_hidden")
   createdAt         DateTime           @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt         DateTime           @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
   orderItems             OrderItem[]
   category               Category                @relation(fields: [categoryId], references: [id])
   recipeItems            RecipeItem[]

@@ -42,7 +42,7 @@ export const ProductOrderLocationsModal: React.FC<ProductOrderLocationsModalProp
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 lg:p-6 overflow-y-auto animate-in fade-in duration-150"
+      className="fixed inset-0 z-[1500] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-5 lg:p-6 overflow-y-auto animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div

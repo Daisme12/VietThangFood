@@ -25,8 +25,10 @@ export interface OrderListMobileProps {
   selectedOrderIds: string[];
   pxkLookup: PxkCodeLookup;
   uploadingSlipOrderId: string | null;
+  togglingDeliveryOrderId: string | null;
   onSelectAll: (checked: boolean) => void;
   onToggleSelectRow: (id: string) => void;
+  onToggleDeliveryApproval: (ord: SharedApprovedOrderRecord) => void;
   onOpenSlip: (ord: SharedApprovedOrderRecord, autoPrint: boolean) => void;
   onDeleteOrder: (ord: SharedApprovedOrderRecord) => void;
   onEditOrder: (ord: SharedApprovedOrderRecord) => void;
@@ -42,8 +44,10 @@ export const OrderListMobile: React.FC<OrderListMobileProps> = ({
   selectedOrderIds,
   pxkLookup,
   uploadingSlipOrderId,
+  togglingDeliveryOrderId,
   onSelectAll,
   onToggleSelectRow,
+  onToggleDeliveryApproval,
   onOpenSlip,
   onDeleteOrder,
   onEditOrder,
@@ -122,6 +126,8 @@ export const OrderListMobile: React.FC<OrderListMobileProps> = ({
                       deliveryState,
                       overdueDays,
                       true,
+                      () => onToggleDeliveryApproval(ord),
+                      togglingDeliveryOrderId === ord.id,
                     )}
                   <span className="text-[11px] font-semibold text-slate-500">
                     {formatDisplayDate(ord.dateStr)}

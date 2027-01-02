@@ -795,7 +795,7 @@ export const DeliveryBoardModal: React.FC<DeliveryBoardModalProps> = ({
                               ) : (
                                 <CheckCircleOutlined />
                               )}
-                              <span>Đã duyệt</span>
+                              <span>Dự kiến giao</span>
                             </button>
                           ) : (
                             <button
